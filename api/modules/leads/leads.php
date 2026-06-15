@@ -1,6 +1,6 @@
 <?php
 // leads.php
-require_once 'db.php';
+require_once __DIR__ . '/../../core/db.php';
 
 header('Content-Type: application/json');
 
@@ -102,7 +102,7 @@ switch ($method) {
             try {
                 $fields = [];
                 $params = [];
-                $allowedFields = ['name', 'email', 'contact_number', 'source', 'status', 'value', 'agent', 'delegation_status', 'remarks'];
+                $allowedFields = ['name', 'email', 'contact_number', 'source', 'status', 'value', 'agent', 'delegation_status', 'remarks', 'sales_status', 'received_payment', 'payment_status', 'payment_method', 'transaction_reference', 'payment_date', 'finalization_remarks'];
                 foreach ($allowedFields as $field) {
                     if (array_key_exists($field, $data)) {
                         $fields[] = "`$field` = ?";

@@ -1,6 +1,6 @@
 <?php
-require_once 'db.php';
-require_once 'mailer.php';
+require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/mailer.php';
 
 $method = $_SERVER['REQUEST_METHOD'];
 

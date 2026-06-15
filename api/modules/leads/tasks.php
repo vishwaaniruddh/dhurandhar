@@ -1,6 +1,6 @@
 <?php
 // tasks.php
-require_once 'db.php';
+require_once __DIR__ . '/../../core/db.php';
 
 header('Content-Type: application/json');
 

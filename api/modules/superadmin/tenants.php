@@ -1,7 +1,7 @@
 <?php
 // tenants.php
-require_once 'db.php';
-require_once 'mailer.php';
+require_once __DIR__ . '/../../core/db.php';
+require_once __DIR__ . '/../../core/mailer.php';
 
 header('Content-Type: application/json');
 
