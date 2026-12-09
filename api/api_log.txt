@@ -1,0 +1,123 @@
+ 
+[2026-06-25 08:42:48] AUTH REQUEST
+Payload: {"email":"vishwaaniruddh@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjo2LCJ0ZW5hbnRfaWQiOm51bGwsInJvbGUiOiJTdXBlcmFkbWluIiwiZXhwIjoxNzgyNDU2MTY4LCJpYXQiOjE3ODIzNjk3Njh9.AM8udXezWD_IDcUr8UStnd6FWI2JxRowL3buKniU5oc","user":{"id":6,"first_name":"System","last_name":"Superadmin","email":"vishwaaniruddh@gmail.com","contact":"","gender":"Other","address":"","profile_photo":null,"role":"Superadmin","created_at":"2026-06-13 13:14:52","tenant_id":null,"is_first_login":0,"tenant_name":null,"currency_name":null,"currency_symbol":null,"tenant_deleted":null}}
+
+[2026-06-25 08:44:42] AUTH REQUEST
+Payload: {"email":"mithunat81@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjoxMCwidGVuYW50X2lkIjoyLCJyb2xlIjoiQWRtaW4iLCJleHAiOjE3ODI0NTYyODIsImlhdCI6MTc4MjM2OTg4Mn0.yJvs7uwrZ89SRbMnwuw9m97XwLWSIBm7GQXb-_AXnf0","user":{"id":10,"first_name":"Mithun","last_name":"Desai","email":"mithunat81@gmail.com","contact":"+919870978709","gender":"Male","address":"Jagriti","profile_photo":null,"role":"Admin","created_at":"2026-06-13 14:51:50","tenant_id":2,"is_first_login":0,"tenant_name":"mithundesai@sarsspl.com","currency_name":"Indian Rupee","currency_symbol":"\u20b9","tenant_deleted":0}}
+
+[2026-06-25 09:25:54] AUTH REQUEST
+Payload: {"email":"vishwaaniruddh@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjo2LCJ0ZW5hbnRfaWQiOm51bGwsInJvbGUiOiJTdXBlcmFkbWluIiwiZXhwIjoxNzgyNDU4NzU1LCJpYXQiOjE3ODIzNzIzNTV9.K-HFFFFdGz9yfIq0rv_hztDKVdJ-SO_FnEGmW3rrvYU","user":{"id":6,"first_name":"System","last_name":"Superadmin","email":"vishwaaniruddh@gmail.com","contact":"","gender":"Other","address":"","profile_photo":null,"role":"Superadmin","created_at":"2026-06-13 13:14:52","tenant_id":null,"is_first_login":0,"tenant_name":null,"currency_name":null,"currency_symbol":null,"tenant_deleted":null}}
+
+[2026-06-25 10:24:46] AUTH REQUEST
+Payload: {"email":"vishwaaniruddh@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjo2LCJ0ZW5hbnRfaWQiOm51bGwsInJvbGUiOiJTdXBlcmFkbWluIiwiZXhwIjoxNzgyNDYyMjg3LCJpYXQiOjE3ODIzNzU4ODd9.TMXTSP6Er-W02fX8hY8d64DaSZdu0e98H6sXo_2t230","user":{"id":6,"first_name":"System","last_name":"Superadmin","email":"vishwaaniruddh@gmail.com","contact":"","gender":"Other","address":"","profile_photo":null,"role":"Superadmin","created_at":"2026-06-13 13:14:52","tenant_id":null,"is_first_login":0,"tenant_name":null,"currency_name":null,"currency_symbol":null,"tenant_deleted":null}}
+
+[2026-06-25 11:35:51] AUTH REQUEST
+Payload: {"email":"vishwaaniruddh@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjo2LCJ0ZW5hbnRfaWQiOm51bGwsInJvbGUiOiJTdXBlcmFkbWluIiwiZXhwIjoxNzgyNDY2NTUxLCJpYXQiOjE3ODIzODAxNTF9.VfUCs5emAAmSBLTF7OGhspbdRP8z-dhMl0OwwLJXTig","user":{"id":6,"first_name":"System","last_name":"Superadmin","email":"vishwaaniruddh@gmail.com","contact":"","gender":"Other","address":"","profile_photo":null,"role":"Superadmin","created_at":"2026-06-13 13:14:52","tenant_id":null,"is_first_login":0,"tenant_name":null,"currency_name":null,"currency_symbol":null,"tenant_deleted":null}}
+
+[2026-06-30 18:53:13] AUTH REQUEST
+Payload: {"email":"vishalyadav@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjoxMywidGVuYW50X2lkIjoxLCJyb2xlIjoiU2FsZXMgQXNzb2NpYXRlIiwiZXhwIjoxNzgyOTI0NzkzLCJpYXQiOjE3ODI4MzgzOTN9.PWO6-tGwnhvJSExDy2opIixlAw4gty5a9W5h0FNIA7M","user":{"id":13,"first_name":"Vishal","last_name":"Yadav","email":"vishalyadav@gmail.com","contact":"9090909090","gender":"Male","address":"Mumbai","profile_photo":null,"role":"Sales Associate","created_at":"2026-06-15 13:03:27","tenant_id":1,"is_first_login":0,"tenant_name":"SAR","currency_name":"Indian Rupee","currency_symbol":"\u20b9","tenant_deleted":0}}
+
+[2026-07-02 07:25:01] AUTH REQUEST
+Payload: {"email":"vishwaaniruddh@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjo2LCJ0ZW5hbnRfaWQiOm51bGwsInJvbGUiOiJTdXBlcmFkbWluIiwiZXhwIjoxNzgzMDU2MzAxLCJpYXQiOjE3ODI5Njk5MDF9.GR8hI_gSqcT8isHSOQlarR_BCbUHBMTCLaafgHIsJ6U","user":{"id":6,"first_name":"System","last_name":"Superadmin","email":"vishwaaniruddh@gmail.com","contact":"","gender":"Other","address":"","profile_photo":null,"role":"Superadmin","created_at":"2026-06-13 13:14:52","tenant_id":null,"is_first_login":0,"tenant_name":null,"currency_name":null,"currency_symbol":null,"tenant_deleted":null}}
+
+[2026-09-08 09:57:16] AUTH REQUEST
+Payload: []
+Response (400): {"success":false,"error":"Email and Password are required."}
+
+[2026-09-08 09:57:27] AUTH REQUEST
+Payload: {"email":"vishwaaniruddh@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjo2LCJ0ZW5hbnRfaWQiOm51bGwsInJvbGUiOiJTdXBlcmFkbWluIiwiZXhwIjoxNzg4OTQwNjQ4LCJpYXQiOjE3ODg4NTQyNDh9.881kNEDsJQPS7YZqLrY3KqyFAzIGGbcaEkz8MyxU_jE","user":{"id":6,"first_name":"System","last_name":"Superadmin","email":"vishwaaniruddh@gmail.com","contact":"","gender":"Other","address":"","profile_photo":null,"role":"Superadmin","created_at":"2026-06-13 13:14:52","tenant_id":null,"is_first_login":0,"tenant_name":null,"currency_name":null,"currency_symbol":null,"tenant_deleted":null}}
+
+[2026-09-08 10:08:55] AUTH REQUEST
+Payload: {"email":"vishwaaniruddh@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjo2LCJ0ZW5hbnRfaWQiOm51bGwsInJvbGUiOiJTdXBlcmFkbWluIiwiZXhwIjoxNzg4OTQxMzM1LCJpYXQiOjE3ODg4NTQ5MzV9.ByEnJDOknCvNwDv-67uktUBHbnjp4pmf2E8nKtiTj24","user":{"id":6,"first_name":"System","last_name":"Superadmin","email":"vishwaaniruddh@gmail.com","contact":"","gender":"Other","address":"","profile_photo":null,"role":"Superadmin","created_at":"2026-06-13 13:14:52","tenant_id":null,"is_first_login":0,"tenant_name":null,"currency_name":null,"currency_symbol":null,"tenant_deleted":null}}
+
+[2026-09-09 12:24:07] AUTH REQUEST
+Payload: {"email":"vishwaaniruddh@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjo2LCJ0ZW5hbnRfaWQiOm51bGwsInJvbGUiOiJTdXBlcmFkbWluIiwiZXhwIjoxNzg5MDM1ODQ4LCJpYXQiOjE3ODg5NDk0NDh9.nWX5NOYp7rghmNsmlYXuwkkpeswE0Bl_kN0y7qWqW9I","user":{"id":6,"first_name":"System","last_name":"Superadmin","email":"vishwaaniruddh@gmail.com","contact":"","gender":"Other","address":"","profile_photo":null,"role":"Superadmin","created_at":"2026-06-13 13:14:52","tenant_id":null,"is_first_login":0,"tenant_name":null,"currency_name":null,"currency_symbol":null,"tenant_deleted":null}}
+
+[2026-09-09 12:35:04] AUTH REQUEST
+Payload: {"email":"vishwaaniruddh@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjo2LCJ0ZW5hbnRfaWQiOm51bGwsInJvbGUiOiJTdXBlcmFkbWluIiwiZXhwIjoxNzg5MDM2NTA1LCJpYXQiOjE3ODg5NTAxMDV9.SVHNd2XRwlBAKEtpid3CKpfTrFN3b1WAvUC6_DD3n6s","user":{"id":6,"first_name":"System","last_name":"Superadmin","email":"vishwaaniruddh@gmail.com","contact":"","gender":"Other","address":"","profile_photo":null,"role":"Superadmin","created_at":"2026-06-13 13:14:52","tenant_id":null,"is_first_login":0,"tenant_name":null,"currency_name":null,"currency_symbol":null,"tenant_deleted":null}}
+
+[2026-09-09 12:39:13] AUTH REQUEST
+Payload: {"email":"vishwaaniruddh@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjo2LCJ0ZW5hbnRfaWQiOm51bGwsInJvbGUiOiJTdXBlcmFkbWluIiwiZXhwIjoxNzg5MDM2NzU0LCJpYXQiOjE3ODg5NTAzNTR9.cb-Y2qEgQFn8TabRpsKjiDlMEjYUgOlYDI-A_DzKbkE","user":{"id":6,"first_name":"System","last_name":"Superadmin","email":"vishwaaniruddh@gmail.com","contact":"","gender":"Other","address":"","profile_photo":null,"role":"Superadmin","created_at":"2026-06-13 13:14:52","tenant_id":null,"is_first_login":0,"tenant_name":null,"currency_name":null,"currency_symbol":null,"tenant_deleted":null}}
+
+[2026-09-10 07:56:16] AUTH REQUEST
+Payload: {"email":"vishwaaniruddh@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjo2LCJ0ZW5hbnRfaWQiOm51bGwsInJvbGUiOiJTdXBlcmFkbWluIiwiZXhwIjoxNzg5MTA2MTc3LCJpYXQiOjE3ODkwMTk3Nzd9.rsX94190tlT_A-0uXJRdfAJK-SKgNDAiBFzHAVw6Fww","user":{"id":6,"first_name":"System","last_name":"Superadmin","email":"vishwaaniruddh@gmail.com","contact":"","gender":"Other","address":"","profile_photo":null,"role":"Superadmin","created_at":"2026-06-13 13:14:52","tenant_id":null,"is_first_login":0,"tenant_name":null,"currency_name":null,"currency_symbol":null,"tenant_deleted":null}}
+
+[2026-09-10 08:18:42] AUTH REQUEST
+Payload: {"email":"newaniruddh7@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjo5LCJ0ZW5hbnRfaWQiOjEsInJvbGUiOiJBZG1pbiIsImV4cCI6MTc4OTEwNzUyMywiaWF0IjoxNzg5MDIxMTIzfQ.vwCx0RcQ0A_QcJlmG53pczS-9m_tiZNnuBZHtfQ-nsU","user":{"id":9,"first_name":"Aniruddh","last_name":"Vishwakarma","email":"newaniruddh7@gmail.com","contact":"702188983","gender":"Male","address":"some address","profile_photo":null,"role":"Admin","created_at":"2026-06-13 14:37:09","tenant_id":1,"is_first_login":0,"tenant_name":"SAR","currency_name":"Indian Rupee","currency_symbol":"\u20b9","tenant_deleted":0}}
+
+[2026-09-10 08:19:30] AUTH REQUEST
+Payload: {"email":"newaniruddh7@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjo5LCJ0ZW5hbnRfaWQiOjEsInJvbGUiOiJBZG1pbiIsImV4cCI6MTc4OTEwNzU3MSwiaWF0IjoxNzg5MDIxMTcxfQ.jYIQtWM4xiaa_LAPZVhX7158LjJpRM1Pa_QDMSzFM2I","user":{"id":9,"first_name":"Aniruddh","last_name":"Vishwakarma","email":"newaniruddh7@gmail.com","contact":"702188983","gender":"Male","address":"some address","profile_photo":null,"role":"Admin","created_at":"2026-06-13 14:37:09","tenant_id":1,"is_first_login":0,"tenant_name":"SAR","currency_name":"Indian Rupee","currency_symbol":"\u20b9","tenant_deleted":0}}
+
+[2026-09-10 12:26:12] AUTH REQUEST
+Payload: {"email":"newaniruddh7@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjo5LCJ0ZW5hbnRfaWQiOjEsInJvbGUiOiJBZG1pbiIsImV4cCI6MTc4OTEyMjM3MywiaWF0IjoxNzg5MDM1OTczfQ.0MGkewfWthutMLcnZsFCRUNrQOKt75hZUFFJ_L3neRk","user":{"id":9,"first_name":"Aniruddh","last_name":"Vishwakarma","email":"newaniruddh7@gmail.com","contact":"702188983","gender":"Male","address":"some address","profile_photo":null,"role":"Admin","created_at":"2026-06-13 14:37:09","tenant_id":1,"is_first_login":0,"tenant_name":"SAR","currency_name":"Indian Rupee","currency_symbol":"\u20b9","tenant_deleted":0}}
+
+[2026-09-10 12:44:12] AUTH REQUEST
+Payload: {"email":"newaniruddh7@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjo5LCJ0ZW5hbnRfaWQiOjEsInJvbGUiOiJBZG1pbiIsImV4cCI6MTc4OTEyMzQ1MywiaWF0IjoxNzg5MDM3MDUzfQ.eOcqrarMvwe884KCEibBxzyYe6EniD8amFufFfuWbjE","user":{"id":9,"first_name":"Aniruddh","last_name":"Vishwakarma","email":"newaniruddh7@gmail.com","contact":"702188983","gender":"Male","address":"some address","profile_photo":null,"role":"Admin","created_at":"2026-06-13 14:37:09","tenant_id":1,"is_first_login":0,"tenant_name":"SAR","currency_name":"Indian Rupee","currency_symbol":"\u20b9","tenant_deleted":0}}
+
+[2026-09-24 13:55:09] AUTH REQUEST
+Payload: {"email":"newaniruddh7@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjo5LCJ0ZW5hbnRfaWQiOjEsInJvbGUiOiJBZG1pbiIsImV4cCI6MTc5MDMzNzMwOSwiaWF0IjoxNzkwMjUwOTA5fQ.iDIxgj8XReZrHlwS_FHdpPZ6dZpe-WA9lPdpgSSHPBI","user":{"id":9,"first_name":"Aniruddh","last_name":"Vishwakarma","email":"newaniruddh7@gmail.com","contact":"702188983","gender":"Male","address":"some address","profile_photo":null,"role":"Admin","created_at":"2026-06-13 14:37:09","tenant_id":1,"is_first_login":0,"tenant_name":"SAR","currency_name":"Indian Rupee","currency_symbol":"\u20b9","tenant_deleted":0}}
+
+[2026-10-23 14:16:41] AUTH REQUEST
+Payload: {"email":"newaniruddh7@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjo5LCJ0ZW5hbnRfaWQiOjEsInJvbGUiOiJBZG1pbiIsImV4cCI6MTc5Mjg0NDIwMiwiaWF0IjoxNzkyNzU3ODAyfQ.J4ssc9hIp7rlAHXCzPxSonSojHp-KNf6C7HIm_Zsqo0","user":{"id":9,"first_name":"Aniruddh","last_name":"Vishwakarma","email":"newaniruddh7@gmail.com","contact":"702188983","gender":"Male","address":"some address","profile_photo":null,"role":"Admin","created_at":"2026-06-13 14:37:09","tenant_id":1,"is_first_login":0,"tenant_name":"SAR","currency_name":"Indian Rupee","currency_symbol":"\u20b9","tenant_deleted":0}}
+
+[2026-10-23 14:31:16] AUTH REQUEST
+Payload: {"email":"vishwaaniruddh@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjo2LCJ0ZW5hbnRfaWQiOm51bGwsInJvbGUiOiJTdXBlcmFkbWluIiwiZXhwIjoxNzkyODQ1MDc3LCJpYXQiOjE3OTI3NTg2Nzd9.VGakd2WYnfC3i3TXR2carZYEH5jJHm5yUTZyplH2dGA","user":{"id":6,"first_name":"System","last_name":"Superadmin","email":"vishwaaniruddh@gmail.com","contact":"","gender":"Other","address":"","profile_photo":null,"role":"Superadmin","created_at":"2026-06-13 13:14:52","tenant_id":null,"is_first_login":0,"tenant_name":null,"currency_name":null,"currency_symbol":null,"tenant_deleted":null}}
+
+[2026-10-26 08:26:25] AUTH REQUEST
+Payload: {"email":"vishwaaniruddh@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjo2LCJ0ZW5hbnRfaWQiOm51bGwsInJvbGUiOiJTdXBlcmFkbWluIiwiZXhwIjoxNzkzMDg1OTg2LCJpYXQiOjE3OTI5OTk1ODZ9.ACqIpQbmnCQySCXkQwiD9tPPC34q6qHKxg0F5PQoJzI","user":{"id":6,"first_name":"System","last_name":"Superadmin","email":"vishwaaniruddh@gmail.com","contact":"","gender":"Other","address":"","profile_photo":null,"role":"Superadmin","created_at":"2026-06-13 13:14:52","tenant_id":null,"is_first_login":0,"tenant_name":null,"currency_name":null,"currency_symbol":null,"tenant_deleted":null}}
+
+[2026-10-26 08:31:39] AUTH REQUEST
+Payload: {"email":"vishwaaniruddh@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjo2LCJ0ZW5hbnRfaWQiOm51bGwsInJvbGUiOiJTdXBlcmFkbWluIiwiZXhwIjoxNzkzMDg2MzAwLCJpYXQiOjE3OTI5OTk5MDB9.QH9OYUuROEPKAAMfiywfSVlqC1INlTuMIBWV-3JwQ-A","user":{"id":6,"first_name":"System","last_name":"Superadmin","email":"vishwaaniruddh@gmail.com","contact":"","gender":"Other","address":"","profile_photo":null,"role":"Superadmin","created_at":"2026-06-13 13:14:52","tenant_id":null,"is_first_login":0,"tenant_name":null,"currency_name":null,"currency_symbol":null,"tenant_deleted":null}}
+
+[2026-10-30 13:51:24] AUTH REQUEST
+Payload: {"email":"vishwaaniruddh@gmail.com","password":"rootroot"}
+[2026-10-30 13:51:27] AUTH REQUEST
+Payload: {"email":"vishwaaniruddh@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjo2LCJ0ZW5hbnRfaWQiOm51bGwsInJvbGUiOiJTdXBlcmFkbWluIiwiZXhwIjoxNzkzNDUxMDg3LCJpYXQiOjE3OTMzNjQ2ODd9.V6WKK0631En515NCiD8nZNOLq9k0zuvjh5MTORYJgtg","user":{"id":6,"first_name":"System","last_name":"Superadmin","email":"vishwaaniruddh@gmail.com","contact":"","gender":"Other","address":"","profile_photo":null,"role":"Superadmin","created_at":"2026-06-13 13:14:52","tenant_id":null,"is_first_login":0,"tenant_name":null,"currency_name":null,"currency_symbol":null,"tenant_deleted":null}}
+
+[2026-10-30 17:08:06] AUTH REQUEST
+Payload: {"email":"vishwaaniruddh@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjo2LCJ0ZW5hbnRfaWQiOm51bGwsInJvbGUiOiJTdXBlcmFkbWluIiwiZXhwIjoxNzkzNDYyODg2LCJpYXQiOjE3OTMzNzY0ODZ9.Dbbs6qCeHtP2hdqAKwYNtreSBlFTm0gbt4tAan-GgmA","user":{"id":6,"first_name":"System","last_name":"Superadmin","email":"vishwaaniruddh@gmail.com","contact":"","gender":"Other","address":"","profile_photo":null,"role":"Superadmin","created_at":"2026-06-13 13:14:52","tenant_id":null,"is_first_login":0,"tenant_name":null,"currency_name":null,"currency_symbol":null,"tenant_deleted":null}}
+
+[2026-10-30 18:43:45] AUTH REQUEST
+Payload: {"email":"vishwaaniruddh@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjo2LCJ0ZW5hbnRfaWQiOm51bGwsInJvbGUiOiJTdXBlcmFkbWluIiwiZXhwIjoxNzkzNDY4NjI1LCJpYXQiOjE3OTMzODIyMjV9.aTsimF3oTLxnswZi3hhIl9uRzh4buNFjiI-7CGC_sME","user":{"id":6,"first_name":"System","last_name":"Superadmin","email":"vishwaaniruddh@gmail.com","contact":"","gender":"Other","address":"","profile_photo":null,"role":"Superadmin","created_at":"2026-06-13 13:14:52","tenant_id":null,"is_first_login":0,"tenant_name":null,"currency_name":null,"currency_symbol":null,"tenant_deleted":null}}
+
+[2026-10-31 08:57:19] AUTH REQUEST
+Payload: {"email":"vishwaaniruddh@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjo2LCJ0ZW5hbnRfaWQiOm51bGwsInJvbGUiOiJTdXBlcmFkbWluIiwiZXhwIjoxNzkzNTE5ODM5LCJpYXQiOjE3OTM0MzM0Mzl9.SZNcC0OUmkqEyYuUtb9Da2-VVQh6b9hdlIaJjd5g5ig","user":{"id":6,"first_name":"System","last_name":"Superadmin","email":"vishwaaniruddh@gmail.com","contact":"","gender":"Other","address":"","profile_photo":null,"role":"Superadmin","created_at":"2026-06-13 13:14:52","tenant_id":null,"is_first_login":0,"tenant_name":null,"currency_name":null,"currency_symbol":null,"tenant_deleted":null}}
+
+[2026-10-31 08:58:42] AUTH REQUEST
+Payload: {"email":"vishwaaniruddh@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjo2LCJ0ZW5hbnRfaWQiOm51bGwsInJvbGUiOiJTdXBlcmFkbWluIiwiZXhwIjoxNzkzNTE5OTIzLCJpYXQiOjE3OTM0MzM1MjN9.NWDHqyByZfRHw48vtrw8VQnhO951ejkJ3MCc6zmTqPA","user":{"id":6,"first_name":"System","last_name":"Superadmin","email":"vishwaaniruddh@gmail.com","contact":"","gender":"Other","address":"","profile_photo":null,"role":"Superadmin","created_at":"2026-06-13 13:14:52","tenant_id":null,"is_first_login":0,"tenant_name":null,"currency_name":null,"currency_symbol":null,"tenant_deleted":null}}
+
+[2026-10-31 15:40:05] AUTH REQUEST
+Payload: {"email":"vishwaaniruddh@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjo2LCJ0ZW5hbnRfaWQiOm51bGwsInJvbGUiOiJTdXBlcmFkbWluIiwiZXhwIjoxNzkzNTQ0MDA2LCJpYXQiOjE3OTM0NTc2MDZ9.BfPGiLblMGgZDPMZgXCidCMjxy8z_RTV5_nC_jglN_Q","user":{"id":6,"first_name":"System","last_name":"Superadmin","email":"vishwaaniruddh@gmail.com","contact":"","gender":"Other","address":"","profile_photo":null,"role":"Superadmin","created_at":"2026-06-13 13:14:52","tenant_id":null,"is_first_login":0,"tenant_name":null,"currency_name":null,"currency_symbol":null,"tenant_deleted":null}}
+
+[2026-10-31 21:34:04] AUTH REQUEST
+Payload: {"email":"vishwaaniruddh@gmail.com","password":"rootroot"}
+Response (200): {"success":true,"message":"Login successful","token":"eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJ1c2VyX2lkIjo2LCJ0ZW5hbnRfaWQiOm51bGwsInJvbGUiOiJTdXBlcmFkbWluIiwiZXhwIjoxNzkzNTY1MjQ1LCJpYXQiOjE3OTM0Nzg4NDV9.HPWn00AvynvwEiiVX7gIk3Ip0nJPC_zs5Ktw2riCCNo","session_id":"88b2eac22b697b15b81f4bc17741e213","user":{"id":6,"first_name":"System","last_name":"Superadmin","email":"vishwaaniruddh@gmail.com","contact":"","gender":"Other","address":"","profile_photo":null,"role":"Superadmin","created_at":"2026-06-13 13:14:52","tenant_id":null,"is_first_login":0,"tenant_name":null,"currency_name":null,"currency_symbol":null,"tenant_deleted":null}}
+
