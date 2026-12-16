@@ -1293,6 +1293,27 @@ if (basename(__FILE__) === basename($_SERVER['SCRIPT_FILENAME'] ?? '') || define
             $qStmt->execute($trailParams);
             $rows = $qStmt->fetchAll(PDO::FETCH_ASSOC);
 
+            // Fallback to legacy device_id = '' logs on historical dates when the selected device has 0 points and no other named device owns that range
+            if (empty($rows) && $hasExplicitDeviceFilter) {
+                $otherDevChk = $pdo->prepare("
+                    SELECT 1 FROM user_location_logs
+                    WHERE user_id = ? AND device_id <> '' AND captured_at >= ? AND captured_at <= ?
+                    LIMIT 1
+                ");
+                $otherDevChk->execute([$targetUserId, $startDt, $endDt]);
+                if (!$otherDevChk->fetchColumn()) {
+                    $legacyStmt = $pdo->prepare("
+                        SELECT id, device_id, device_name, latitude, longitude, accuracy, altitude, speed, heading, address, source, request_id, app_state, device_os, permission_mode, captured_at, dwell_until, heartbeat_count
+                        FROM user_location_logs
+                        WHERE user_id = ? AND device_id = '' AND captured_at >= ? AND captured_at <= ?
+                        ORDER BY captured_at ASC, id ASC
+                        LIMIT $limit
+                    ");
+                    $legacyStmt->execute([$targetUserId, $startDt, $endDt]);
+                    $rows = $legacyStmt->fetchAll(PDO::FETCH_ASSOC);
+                }
+            }
+
             $resolvedDevName = null;
             if ($targetDeviceId !== '') {
                 $dnStmt = $pdo->prepare("SELECT device_name FROM user_devices WHERE user_id = ? AND device_id = ? LIMIT 1");
@@ -1800,20 +1821,23 @@ if (basename(__FILE__) === basename($_SERVER['SCRIPT_FILENAME'] ?? '') || define
                 }
 
                 $nonEmptyKeys = array_filter(array_keys($candidateKeys), fn($k) => $k !== '');
+                $hasNonEmptyWindowPings = false;
+                $legacyPings = intval($userSumMap['']['pings_count'] ?? 0);
                 if (!empty($nonEmptyKeys)) {
-                    $hasNonEmptyWindowPings = false;
                     foreach ($nonEmptyKeys as $nek) {
                         if (intval($userSumMap[$nek]['pings_count'] ?? 0) > 0) {
                             $hasNonEmptyWindowPings = true;
                             break;
                         }
                     }
-                    $legacyPings = intval($userSumMap['']['pings_count'] ?? 0);
                     $hasLegacyCur = isset($userCurMap['']);
                     if (!$hasLegacyCur && !($legacyPings > 0 && !$hasNonEmptyWindowPings)) {
                         unset($candidateKeys['']);
                     }
                 }
+                $primaryLegacyRollupKey = (!$hasNonEmptyWindowPings && $legacyPings > 0 && !empty($nonEmptyKeys))
+                    ? reset($nonEmptyKeys)
+                    : null;
 
                 if (empty($candidateKeys)) {
                     $candidateKeys[''] = true;
@@ -1832,6 +1856,20 @@ if (basename(__FILE__) === basename($_SERVER['SCRIPT_FILENAME'] ?? '') || define
 
                     $storedPings = intval($dsRow['pings_count'] ?? 0);
                     $collapsedHb = intval($dsRow['heartbeats_collapsed'] ?? 0);
+                    $distVal = !$isFullDayTime
+                        ? floatval($windowDistByKey[$uid . '|' . $devId] ?? 0.0)
+                        : floatval($dsRow['distance_km'] ?? 0.0);
+
+                    if ($primaryLegacyRollupKey !== null && $devId === $primaryLegacyRollupKey && $storedPings === 0) {
+                        $legSum = $userSumMap[''] ?? null;
+                        if ($legSum) {
+                            $storedPings = intval($legSum['pings_count'] ?? 0);
+                            $collapsedHb = intval($legSum['heartbeats_collapsed'] ?? 0);
+                            $distVal = !$isFullDayTime
+                                ? floatval($windowDistByKey[$uid . '|'] ?? 0.0)
+                                : floatval($legSum['distance_km'] ?? 0.0);
+                        }
+                    }
 
                     $curPerm = $cur['permission_mode'] ?? null;
                     $effPermMode = ($curPerm && $curPerm !== 'unknown')
@@ -1845,9 +1883,6 @@ if (basename(__FILE__) === basename($_SERVER['SCRIPT_FILENAME'] ?? '') || define
                     $devOs = ($devMeta['os_name'] ?? null) ?: ($cur['device_os'] ?? null);
                     $shortDevId = getShortDeviceId($devId);
                     $devLabel = formatDeviceLabel($devName, $devId);
-                    $distVal = !$isFullDayTime
-                        ? floatval($windowDistByKey[$uid . '|' . $devId] ?? 0.0)
-                        : floatval($dsRow['distance_km'] ?? 0.0);
 
                     $out[] = [
                         'id' => $uid,

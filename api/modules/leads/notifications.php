@@ -4,6 +4,7 @@ require_once __DIR__ . '/../../core/db.php';
 require_once __DIR__ . '/../../core/auth_middleware.php';
 require_once __DIR__ . '/../../core/notification_helper.php';
 require_once __DIR__ . '/../../core/approval_helper.php';
+require_once __DIR__ . '/../hrms/work_updates_helper.php';
 
 header('Content-Type: application/json');
 
@@ -31,6 +32,9 @@ try {
             // Opportunistically purge any broken legacy mock notifications (e.g. referencing broken route /feature/leads/table)
             purgeLegacyDummyNotifications($pdo, $tenant_id, $userId);
 
+            // Opportunistically evaluate periodic HRMS Work Update overdue reminders for this user
+            evaluateAndEmitWorkUpdateNotification($pdo, $tenant_id, $userId, $userRole);
+
             // Opportunistically sync real records if user has zero notifications
             $chkCountStmt = $pdo->prepare("SELECT COUNT(*) FROM notifications WHERE user_id = ?");
             $chkCountStmt->execute([$userId]);
@@ -43,7 +47,7 @@ try {
                 'approvals' => ['approval_required', 'approval_decision'],
                 'leads' => ['lead_assigned', 'stage_change', 'delegation_request', 'web_lead'],
                 'payments' => ['payment_received'],
-                'tasks' => ['overdue_task', 'task_reminder']
+                'tasks' => ['overdue_task', 'task_reminder', 'work_update_due']
             ];
 
             // 1. Fetch counts across categories

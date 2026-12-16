@@ -5,14 +5,99 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>SAR Workforce</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <script type="module" crossorigin src="./assets/index-DNOJiAhS.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-CyLoyYRo.css">
+    
+    
+  
+  <script>
+    (function() {
+      let path = window.location.pathname;
+      if (path.endsWith('/') && path !== '/') {
+        path = path.slice(0, -1);
+      }
+      const routerPaths = [
+        '/superadmin/tenants',
+        '/superadmin/users',
+        '/superadmin/apps',
+        '/superadmin/analytics',
+        '/superadmin/comparison',
+        '/superadmin/db-sync',
+        '/superadmin/app-releases',
+        '/superadmin/contacts',
+        '/sa/dashboard',
+        '/sa/leads',
+        '/sa/pipeline',
+        '/sa/tasks',
+        '/sa/sales',
+        '/select-app',
+        '/reset-password',
+        '/employees',
+        '/offices',
+        '/tracking',
+        '/login',
+        '/leads',
+        '/pipeline',
+        '/sales',
+        '/contacts',
+        '/users',
+        '/reports',
+        '/settings',
+        '/chat',
+        '/meetings',
+        '/help'
+      ];
+      let basePath = '';
+      let matched = false;
+      for (const rPath of routerPaths) {
+        if (path.endsWith(rPath)) {
+          basePath = path.slice(0, -rPath.length);
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) {
+        const prefixIdx = ['/feature/', '/superadmin/', '/meetings/']
+          .map((p) => path.indexOf(p))
+          .filter((idx) => idx !== -1)
+          .sort((a, b) => a - b)[0];
+        if (prefixIdx !== undefined) {
+          basePath = path.slice(0, prefixIdx);
+          matched = true;
+        }
+      }
+      if (!matched && path !== '/') {
+        basePath = path;
+      }
+      window.__basePath__ = basePath;
+      
+      // Inject CSS
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.crossOrigin = 'anonymous';
+      link.href = basePath + '/assets/index-C6Srt-oB.css';
+      document.head.appendChild(link);
+
+      // Inject JS
+      const script = document.createElement('script');
+      script.type = 'module';
+      script.crossOrigin = 'anonymous';
+      script.src = basePath + '/assets/index-BpJB-4uG.js';
+      document.head.appendChild(script);
+
+      // Inject Favicon
+      const fav = document.createElement('link');
+      fav.rel = 'icon';
+      fav.type = 'image/svg+xml';
+      fav.href = basePath + '/favicon.svg';
+      document.head.appendChild(fav);
+    })();
+  </script>
+
   </head>
   <body>
     <div id="root"></div>
