@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import { apiBaseUrl } from '../../../utils/env.js';
 import { useHRMS } from '../context/HRMSContext';
 import { useAuth } from '../../../context/AuthContext';
@@ -11,7 +11,8 @@ import {
   Fingerprint, Settings, AlertTriangle, XCircle,
   Wifi, Sliders, Copy, CheckCheck,
   Server, Activity, Check, Plus, Edit2, Trash2,
-  ShieldCheck, Zap, Terminal, Radio, HelpCircle, Eye
+  ShieldCheck, Zap, Terminal, Radio, HelpCircle, Eye,
+  MapPin, Home, Building2, Navigation
 } from 'lucide-react';
 import { Card, CardContent } from '../../../components/ui/card';
 import { Badge } from '../../../components/ui/badge';
@@ -63,6 +64,7 @@ const statusConfig = {
 
 const Attendance = () => {
   const { t: _t } = useI18n();
+  const navigate = useNavigate();
   const { toast, tenantId } = useHRMS();
   const { user } = useAuth();
   const isHRMSAdmin = ['Admin', 'Manager', 'Superadmin'].includes(user?.role);
@@ -323,8 +325,23 @@ const Attendance = () => {
     biometric_device_port: 4370,
     biometric_device_key: '',
     auto_sync_enabled: 0,
-    webhook_secret: ''
+    webhook_secret: '',
+    geofence_enabled: 0,
+    geofence_radius_meters: 100,
+    allow_wfh: 1
   });
+
+  // Self Check-In (Office vs WFH + GPS Geofence) states
+  const [myEmpId, setMyEmpId] = useState(null);
+  const [myTodayRecord, setMyTodayRecord] = useState(null);
+  const [myOffice, setMyOffice] = useState(null);
+  const [punchModalOpen, setPunchModalOpen] = useState(false);
+  const [punchKind, setPunchKind] = useState('in'); // 'in' | 'out'
+  const [punchWorkMode, setPunchWorkMode] = useState('office'); // 'office' | 'wfh'
+  const [punchCoords, setPunchCoords] = useState(null);
+  const [punchLocating, setPunchLocating] = useState(false);
+  const [punchLocError, setPunchLocError] = useState('');
+  const [punchSubmitting, setPunchSubmitting] = useState(false);
 
   // Fetch active employees
   const fetchEmployees = useCallback(() => {
@@ -348,8 +365,12 @@ const Attendance = () => {
           (data.data || []).forEach(a => {
             map[a.employee_id] = {
               status: a.status,
+              work_mode: a.work_mode || '',
+              office_name: a.office_name || '',
               clock_in: a.clock_in || '',
               clock_out: a.clock_out || '',
+              clock_in_distance_m: a.clock_in_distance_m ?? null,
+              clock_out_distance_m: a.clock_out_distance_m ?? null,
               remarks: a.remarks || ''
             };
           });
@@ -391,12 +412,115 @@ const Attendance = () => {
             biometric_device_port: Number(data.data.biometric_device_port ?? 4370),
             biometric_device_key: data.data.biometric_device_key || '',
             auto_sync_enabled: Number(data.data.auto_sync_enabled ?? 0),
-            webhook_secret: data.data.webhook_secret || ''
+            webhook_secret: data.data.webhook_secret || '',
+            geofence_enabled: Number(data.data.geofence_enabled ?? 0),
+            geofence_radius_meters: Number(data.data.geofence_radius_meters ?? 100),
+            allow_wfh: Number(data.data.allow_wfh ?? 1)
           });
         }
       })
       .finally(() => setSettingsLoading(false));
   }, [tenantId]);
+
+  const fetchMyPunchContext = useCallback(() => {
+    const todayStr = new Date().toISOString().split('T')[0];
+    const q = isHRMSAdmin ? `date=${todayStr}&tenant_id=${tenantId}` : `date=${todayStr}&ess=1&tenant_id=${tenantId}`;
+    fetch(`${apiBaseUrl}/hrms/dashboard?${q}`)
+      .then(r => r.json())
+      .then(res => {
+        if (res.success && res.data) {
+          setMyEmpId(res.data.my_employee_id ?? null);
+          setMyTodayRecord(res.data.my_attendance || null);
+          setMyOffice(res.data.my_office || null);
+        }
+      })
+      .catch(() => {});
+  }, [isHRMSAdmin, tenantId]);
+
+  useEffect(() => {
+    fetchMyPunchContext();
+  }, [fetchMyPunchContext]);
+
+  const haversineMetersWeb = (lat1, lng1, lat2, lng2) => {
+    const toRad = d => (d * Math.PI) / 180;
+    const R = 6371000;
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lng2 - lng1);
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+    return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+  };
+
+  const fetchBrowserGps = useCallback(() => {
+    if (!navigator.geolocation) {
+      setPunchLocError(_t("Browser GPS geolocation is unavailable."));
+      return;
+    }
+    setPunchLocating(true);
+    setPunchLocError('');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setPunchCoords({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracy: Math.round(pos.coords.accuracy || 0),
+        });
+        setPunchLocating(false);
+      },
+      (err) => {
+        setPunchLocating(false);
+        setPunchLocError(err?.message || _t("Unable to get GPS location. Please allow location access in your browser."));
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+    );
+  }, [_t]);
+
+  const openPunchModal = (kind) => {
+    setPunchKind(kind);
+    setPunchWorkMode(kind === 'out' && myTodayRecord?.work_mode ? myTodayRecord.work_mode : 'office');
+    setPunchCoords(null);
+    setPunchLocError('');
+    setPunchModalOpen(true);
+    fetchBrowserGps();
+  };
+
+  const handleConfirmSelfPunch = () => {
+    const now = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    const timeStr = `${pad(now.getHours())}:${pad(now.getMinutes())}:00`;
+    const todayStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+
+    setPunchSubmitting(true);
+    const payload = {
+      self_punch: true,
+      punch_type: punchKind,
+      work_mode: punchWorkMode,
+      date: todayStr,
+      status: punchKind === 'in' ? 'Present' : (myTodayRecord?.status || 'Present'),
+      ...(punchKind === 'in' ? { clock_in: timeStr } : { clock_out: timeStr }),
+      latitude: punchCoords?.lat ?? null,
+      longitude: punchCoords?.lng ?? null,
+      tenant_id: tenantId,
+    };
+
+    fetch(`${apiBaseUrl}/hrms/attendance`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+      .then(r => r.json())
+      .then(res => {
+        if (res.success) {
+          toast.success(res.message || (punchKind === 'in' ? _t("Clocked in successfully!") : _t("Clocked out successfully!")));
+          setPunchModalOpen(false);
+          fetchMyPunchContext();
+          if (viewMode === 'daily') fetchDailyAttendance();
+        } else {
+          toast.error(res.error || _t("Punch failed."));
+        }
+      })
+      .catch(() => toast.error(_t("Network error while punching.")))
+      .finally(() => setPunchSubmitting(false));
+  };
 
   useEffect(() => {
     fetchSettings();
@@ -1024,6 +1148,62 @@ const Attendance = () => {
         </div>
       </div>
 
+      {/* My Self Check-In Bar (Web Clock In / Out with Office vs WFH + GPS Geofence) */}
+      <Card className="border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-4 shadow-2xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <Clock className="h-4 w-4 text-blue-600" />
+              <span className="text-sm font-bold text-neutral-900 dark:text-neutral-100">{_t("My Self Check-In")}</span>
+              <Badge variant="outline" className="text-[11px]">
+                {myTodayRecord?.status || _t("Not Marked")}
+              </Badge>
+              {myTodayRecord?.work_mode && (
+                <Badge
+                  variant="outline"
+                  className={`text-[11px] gap-1 ${
+                    myTodayRecord.work_mode === 'wfh'
+                      ? 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300'
+                      : 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300'
+                  }`}
+                >
+                  {myTodayRecord.work_mode === 'wfh' ? <Home className="h-3 w-3" /> : <Building2 className="h-3 w-3" />}
+                  {myTodayRecord.work_mode === 'wfh' ? _t("WFH") : (myTodayRecord.office_name || _t("Office"))}
+                </Badge>
+              )}
+              {Number(settingsForm.geofence_enabled) === 1 && (
+                <Badge variant="outline" className="text-[10px] text-emerald-700 border-emerald-200 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-300">
+                  <MapPin className="h-2.5 w-2.5 mr-1" />
+                  {_t("Geofence")}: {myOffice?.radius_meters || settingsForm.geofence_radius_meters || 100}m
+                </Badge>
+              )}
+            </div>
+            <p className="text-xs text-neutral-500">
+              {myEmpId === null
+                ? _t("Link your Employee profile in Employees to enable self clock-in/out.")
+                : `${_t("In:")} ${myTodayRecord?.clock_in || '—'} • ${_t("Out:")} ${myTodayRecord?.clock_out || '—'}${
+                    myOffice ? ` • ${_t("Office:")} ${myOffice.name}` : ''
+                  }`}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            {myEmpId === null ? null : !myTodayRecord?.clock_in ? (
+              <Button size="sm" onClick={() => openPunchModal('in')} className="h-8 gap-1.5 text-xs bg-blue-600 hover:bg-blue-700 text-white">
+                <Clock className="h-3.5 w-3.5" /> {_t("Clock In")}
+              </Button>
+            ) : !myTodayRecord?.clock_out ? (
+              <Button size="sm" onClick={() => openPunchModal('out')} className="h-8 gap-1.5 text-xs bg-neutral-900 hover:bg-neutral-800 text-white dark:bg-white dark:text-neutral-900">
+                <Clock className="h-3.5 w-3.5" /> {_t("Clock Out")}
+              </Button>
+            ) : (
+              <Badge variant="outline" className="text-xs bg-emerald-50 text-emerald-700 border-emerald-200">
+                {_t("Shift Completed")}
+              </Badge>
+            )}
+          </div>
+        </div>
+      </Card>
+
       {/* Daily Metrics Strip & Quick Operations */}
       {viewMode === 'daily' && (
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -1193,6 +1373,19 @@ const Attendance = () => {
                             <span className="font-semibold text-neutral-900 dark:text-neutral-100">
                               {emp.first_name} {emp.last_name}
                             </span>
+                            {entry.work_mode && (
+                              <span
+                                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+                                  entry.work_mode === 'wfh'
+                                    ? 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300'
+                                    : 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300'
+                                }`}
+                              >
+                                {entry.work_mode === 'wfh'
+                                  ? 'WFH'
+                                  : `Office${entry.clock_in_distance_m != null ? ` (${entry.clock_in_distance_m}m)` : ''}`}
+                              </span>
+                            )}
                           </div>
                         </td>
                         <td className="py-2.5 px-3 font-mono text-[11px]">
@@ -2284,6 +2477,15 @@ const Attendance = () => {
                 >
                   {_t("Cloud Webhook")}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setSettingsTab('geofence')}
+                  className={`px-2.5 py-1 text-xs rounded-md font-medium transition-all ${
+                    settingsTab === 'geofence' ? 'bg-white dark:bg-neutral-900 font-semibold shadow-2xs' : 'text-neutral-500'
+                  }`}
+                >
+                  {_t("Geofence & WFH")}
+                </button>
               </div>
             </div>
           </DialogHeader>
@@ -2478,6 +2680,97 @@ const Attendance = () => {
                       <li>{_t("Punch logs will instantly sync into this tenant account in real-time.")}</li>
                     </ol>
                   </div>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 4: GEOFENCE & WFH POLICY */}
+            {settingsTab === 'geofence' && (
+              <div className="space-y-4">
+                <div className="p-3.5 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800/40 flex items-center justify-between gap-3">
+                  <div>
+                    <span className="text-xs font-semibold text-neutral-900 dark:text-white block">
+                      {_t("Enforce Office Geofencing (Punch In & Punch Out)")}
+                    </span>
+                    <span className="text-[11px] text-neutral-500">
+                      {_t("Require employees selecting 'Office' to be within the allowed meter radius of their assigned office.")}
+                    </span>
+                  </div>
+                  <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={Number(settingsForm.geofence_enabled) === 1}
+                      onChange={e => setSettingsForm({ ...settingsForm, geofence_enabled: e.target.checked ? 1 : 0 })}
+                      className="sr-only peer"
+                    />
+                    <div className="w-9 h-5 bg-neutral-200 dark:bg-neutral-700 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-neutral-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-600"></div>
+                  </label>
+                </div>
+
+                <div className="space-y-2">
+                  <label className="text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                    {_t("Allowed Punch Radius (meters)")}
+                  </label>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Input
+                      type="number"
+                      min="10"
+                      max="50000"
+                      value={settingsForm.geofence_radius_meters}
+                      onChange={e => setSettingsForm({ ...settingsForm, geofence_radius_meters: e.target.value })}
+                      className="w-32"
+                    />
+                    {[50, 100, 200, 500].map(preset => (
+                      <Button
+                        key={preset}
+                        type="button"
+                        variant={Number(settingsForm.geofence_radius_meters) === preset ? 'default' : 'outline'}
+                        size="sm"
+                        className="h-8 text-xs"
+                        onClick={() => setSettingsForm({ ...settingsForm, geofence_radius_meters: preset })}
+                      >
+                        {preset}m
+                      </Button>
+                    ))}
+                  </div>
+                  <p className="text-[11px] text-neutral-500">
+                    {_t("Default is 100 meters. Individual offices can also specify a custom radius override.")}
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800/40 flex items-center justify-between gap-3">
+                  <div>
+                    <span className="text-xs font-semibold text-neutral-900 dark:text-white block">
+                      {_t("Allow Work From Home (WFH) Punch-In")}
+                    </span>
+                    <span className="text-[11px] text-neutral-500">
+                      {_t("Prompt employees to choose Work From Office or Work From Home when clocking in.")}
+                    </span>
+                  </div>
+                  <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={Number(settingsForm.allow_wfh) === 1}
+                      onChange={e => setSettingsForm({ ...settingsForm, allow_wfh: e.target.checked ? 1 : 0 })}
+                      className="sr-only peer"
+                    />
+                    <div className="w-9 h-5 bg-neutral-200 dark:bg-neutral-700 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-neutral-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-600"></div>
+                  </label>
+                </div>
+
+                <div className="flex items-center justify-between p-3 rounded-lg border border-dashed border-neutral-300 dark:border-neutral-700">
+                  <span className="text-xs text-neutral-600 dark:text-neutral-300">
+                    {_t("Configure office addresses and lat/long coordinates:")}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 text-xs gap-1.5"
+                    onClick={() => { setShowSettingsModal(false); navigate('/feature/hrms/offices'); }}
+                  >
+                    <MapPin className="h-3.5 w-3.5 text-blue-600" /> {_t("Manage Offices")}
+                  </Button>
                 </div>
               </div>
             )}
@@ -2752,6 +3045,133 @@ const Attendance = () => {
               </Button>
             </DialogFooter>
           </form>
+        </Dialog>
+      )}
+
+      {/* SELF PUNCH (OFFICE / WFH + GEOFENCE) DIALOG */}
+      {punchModalOpen && (
+        <Dialog open={punchModalOpen} onClose={() => setPunchModalOpen(false)} maxWidth="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Clock className="h-4 w-4 text-blue-600" />
+              {punchKind === 'in' ? _t("Clock In") : _t("Clock Out")}
+            </DialogTitle>
+            <DialogDescription>
+              {punchKind === 'in'
+                ? _t("Select whether you are working from Office or Work From Home (WFH).")
+                : _t("Confirm your location and complete clock-out for today.")}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 pt-2">
+            {punchKind === 'in' ? (
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setPunchWorkMode('office')}
+                  className={`p-3 rounded-xl border text-left transition-all ${
+                    punchWorkMode === 'office'
+                      ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/40 ring-1 ring-blue-600'
+                      : 'border-neutral-200 dark:border-neutral-800 hover:bg-neutral-50 dark:hover:bg-neutral-800/40'
+                  }`}
+                >
+                  <Building2 className={`h-5 w-5 mb-1.5 ${punchWorkMode === 'office' ? 'text-blue-600' : 'text-neutral-500'}`} />
+                  <div className="text-xs font-bold text-neutral-900 dark:text-neutral-100">{_t("From Office")}</div>
+                  <div className="text-[11px] text-neutral-500 truncate mt-0.5">
+                    {myOffice ? myOffice.name : _t("No office assigned")}
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={Number(settingsForm.allow_wfh) !== 1}
+                  onClick={() => setPunchWorkMode('wfh')}
+                  className={`p-3 rounded-xl border text-left transition-all ${
+                    Number(settingsForm.allow_wfh) !== 1
+                      ? 'opacity-50 cursor-not-allowed border-neutral-200 dark:border-neutral-800'
+                      : punchWorkMode === 'wfh'
+                        ? 'border-purple-600 bg-purple-50/70 dark:bg-purple-950/40 ring-1 ring-purple-600'
+                        : 'border-neutral-200 dark:border-neutral-800 hover:bg-neutral-50 dark:hover:bg-neutral-800/40'
+                  }`}
+                >
+                  <Home className={`h-5 w-5 mb-1.5 ${punchWorkMode === 'wfh' ? 'text-purple-600' : 'text-neutral-500'}`} />
+                  <div className="text-xs font-bold text-neutral-900 dark:text-neutral-100">{_t("Work From Home")}</div>
+                  <div className="text-[11px] text-neutral-500 mt-0.5">
+                    {Number(settingsForm.allow_wfh) === 1 ? _t("Remote check-in") : _t("Disabled by HR")}
+                  </div>
+                </button>
+              </div>
+            ) : (
+              <div className="p-3 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/40 flex items-center justify-between text-xs">
+                <span className="text-neutral-500">{_t("Today's Work Mode:")}</span>
+                <Badge variant="outline" className="font-semibold">
+                  {punchWorkMode === 'wfh' ? _t("Work From Home (WFH)") : (myOffice?.name || _t("From Office"))}
+                </Badge>
+              </div>
+            )}
+
+            {/* Live GPS Verification Box */}
+            {(() => {
+              const allowedRadius = Number(myOffice?.radius_meters || settingsForm.geofence_radius_meters || 100);
+              const distM =
+                punchCoords && myOffice?.latitude != null && myOffice?.longitude != null
+                  ? haversineMetersWeb(punchCoords.lat, punchCoords.lng, Number(myOffice.latitude), Number(myOffice.longitude))
+                  : null;
+              const geofenceActive = Number(settingsForm.geofence_enabled) === 1 && punchWorkMode === 'office';
+              const withinRange = distM !== null && distM <= allowedRadius;
+
+              return (
+                <div className="p-3 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/50 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold flex items-center gap-1.5 text-neutral-800 dark:text-neutral-200">
+                      <MapPin className="h-3.5 w-3.5 text-blue-600" />
+                      {_t("GPS Location")}
+                    </span>
+                    <Button type="button" variant="ghost" size="sm" onClick={fetchBrowserGps} disabled={punchLocating} className="h-6 px-2 text-[11px] gap-1">
+                      <Navigation className="h-3 w-3" /> {punchLocating ? _t("Locating...") : _t("Refresh")}
+                    </Button>
+                  </div>
+
+                  {punchLocError ? (
+                    <p className="text-[11px] text-rose-600">{punchLocError}</p>
+                  ) : punchCoords ? (
+                    <div className="space-y-1 text-[11px] text-neutral-600 dark:text-neutral-400">
+                      <div className="font-mono">
+                        {punchCoords.lat.toFixed(6)}, {punchCoords.lng.toFixed(6)} (±{punchCoords.accuracy}m)
+                      </div>
+                      {punchWorkMode === 'office' && myOffice && distM !== null && (
+                        <div className={`font-semibold ${withinRange ? 'text-emerald-600' : geofenceActive ? 'text-rose-600' : 'text-neutral-600'}`}>
+                          {distM}m {_t("from")} {myOffice.name} ({_t("limit")}: {allowedRadius}m) — {withinRange ? _t("Within range") : _t("Outside range")}
+                        </div>
+                      )}
+                      {punchWorkMode === 'office' && geofenceActive && !myOffice && (
+                        <div className="font-semibold text-rose-600">
+                          {_t("No office assigned to your employee profile. Contact HR or select WFH.")}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-neutral-500">{_t("Detecting current GPS coordinates...")}</p>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+
+          <DialogFooter className="pt-3">
+            <Button type="button" variant="outline" onClick={() => setPunchModalOpen(false)}>
+              {_t("Cancel")}
+            </Button>
+            <Button
+              type="button"
+              disabled={punchSubmitting || punchLocating}
+              onClick={handleConfirmSelfPunch}
+              className="gap-1.5 bg-blue-600 hover:bg-blue-700 text-white"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              {punchSubmitting ? _t("Submitting...") : punchKind === 'in' ? _t("Confirm Clock In") : _t("Confirm Clock Out")}
+            </Button>
+          </DialogFooter>
         </Dialog>
       )}
 

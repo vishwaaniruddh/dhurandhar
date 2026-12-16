@@ -145,6 +145,20 @@ function getNotificationConfig(type) {
         badge: 'Task Due',
         pillColor: 'bg-orange-100 text-orange-800'
       };
+    case 'work_update_due':
+      return {
+        icon: AlertTriangle,
+        bgColor: 'bg-rose-500/10 text-rose-600 border-rose-200',
+        badge: 'Work Update',
+        pillColor: 'bg-rose-100 text-rose-800'
+      };
+    case 'work_update_submitted':
+      return {
+        icon: CheckCircle2,
+        bgColor: 'bg-emerald-500/10 text-emerald-600 border-emerald-200',
+        badge: 'Work Update',
+        pillColor: 'bg-emerald-100 text-emerald-800'
+      };
     default:
       return {
         icon: Bell,

@@ -2,7 +2,7 @@
   "expo": {
     "name": "Dhurandhar ERP",
     "slug": "dhurandhar-erp",
-    "version": "1.0.5",
+    "version": "1.0.9",
     "scheme": "dhurandhar",
     "orientation": "portrait",
     "icon": "./assets/icon.png",

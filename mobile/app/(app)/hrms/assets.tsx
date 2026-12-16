@@ -18,11 +18,15 @@ import {
   UserCheck,
   RotateCcw,
   X,
+  ArrowLeft,
+  Smartphone,
+  Monitor,
 } from 'lucide-react-native';
+import { useRouter } from 'expo-router';
 import { apiFetch } from '../../../src/api/client';
 import { useAuth } from '../../../src/context/AuthContext';
 import { useTheme } from '../../../src/context/ThemeContext';
-import { Card, Badge, Button, FieldInput, KpiCard, KeyboardModal } from '../../../src/components/ui/Primitives';
+import { Card, Badge, Button, FieldInput, KeyboardModal, SearchBar } from '../../../src/components/ui/Primitives';
 import {
   ASSET_CATEGORIES,
   ASSET_CONDITIONS,
@@ -35,6 +39,7 @@ import { useI18n } from '../../../src/i18n/I18nContext';
 
 export default function HRMSAssetsScreen() {
   const { t: _t } = useI18n();
+  const router = useRouter();
   const { user } = useAuth();
   const { colors } = useTheme();
   const isAdmin = ['Admin', 'Manager', 'Superadmin'].includes(user?.role || '');
@@ -326,54 +331,119 @@ export default function HRMSAssetsScreen() {
     );
   }
 
+  const renderAssetCategoryIcon = (cat?: string) => {
+    const lower = (cat || '').toLowerCase();
+    if (lower.includes('phone') || lower.includes('mobile') || lower.includes('tablet')) {
+      return <Smartphone size={18} color={colors.accent} />;
+    }
+    if (lower.includes('monitor') || lower.includes('desktop')) {
+      return <Monitor size={18} color={colors.text} />;
+    }
+    if (lower.includes('laptop')) {
+      return <Laptop size={18} color={colors.accent} />;
+    }
+    return <Package size={18} color={colors.textMuted} />;
+  };
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <ScrollView keyboardShouldPersistTaps="handled"
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 36 }}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={loadData} />}
       >
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <Text style={{ fontSize: 18, fontWeight: '800', color: colors.text }}>{_t("IT Asset Inventory")}</Text>
+        {/* Stitch #24 Context Header: <- More | Asset Management | + Add */}
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+          <TouchableOpacity
+            activeOpacity={0.75}
+            onPress={() => router.push('/(app)/more' as any)}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 4 }}
+          >
+            <ArrowLeft size={16} color={colors.accent} />
+            <Text style={{ fontSize: 13, fontWeight: '700', color: colors.accent }}>{_t("More")}</Text>
+          </TouchableOpacity>
+          <Text style={{ fontSize: 17, fontWeight: '800', color: colors.text, flex: 1, textAlign: 'center' }} numberOfLines={1}>
+            {_t("Asset Management")}
+          </Text>
           <Button
-            title={_t("Add Asset")}
-            style={{ height: 36, paddingHorizontal: 12 }}
-            icon={<Plus size={14} color={colors.primaryText} />}
+            title={_t("Add")}
+            style={{ height: 34, paddingHorizontal: 12, backgroundColor: colors.accent }}
+            icon={<Plus size={14} color="#ffffff" />}
             onPress={openAddAsset}
           />
         </View>
 
-        {/* 4 KPI Cards */}
-        <View style={{ flexDirection: 'row', gap: 10 }}>
-          <KpiCard label={_t("Total Assets")} value={stats.total_assets ?? assets.length} icon={<Package size={15} color={colors.accent} />} />
-          <KpiCard label={_t("Assigned")} value={stats.assigned_assets ?? 0} icon={<UserCheck size={15} color={colors.info} />} />
-        </View>
-        <View style={{ flexDirection: 'row', gap: 10 }}>
-          <KpiCard label={_t("Available Stock")} value={stats.available_assets ?? 0} icon={<CheckCircle2 size={15} color={colors.success} />} />
-          <KpiCard label={_t("Under Repair")} value={stats.under_repair_assets ?? 0} icon={<Wrench size={15} color={colors.warning} />} />
+        {/* 4-Cell Inventory Summary Strip (Stitch #24) */}
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <Card style={{ flex: 1, paddingVertical: 10, paddingHorizontal: 8, gap: 2 }}>
+            <Text style={{ fontSize: 10, fontWeight: '700', color: colors.textMuted, textTransform: 'uppercase' }}>{_t("Total")}</Text>
+            <Text style={{ fontSize: 19, fontWeight: '800', color: colors.text, fontVariant: ['tabular-nums'] }}>
+              {stats.total_assets ?? assets.length}
+            </Text>
+          </Card>
+          <Card accentColor={colors.accent} style={{ flex: 1, paddingVertical: 10, paddingHorizontal: 8, gap: 2 }}>
+            <Text style={{ fontSize: 10, fontWeight: '700', color: colors.accent, textTransform: 'uppercase' }}>{_t("Assigned")}</Text>
+            <Text style={{ fontSize: 19, fontWeight: '800', color: colors.accent, fontVariant: ['tabular-nums'] }}>
+              {stats.assigned_assets ?? 0}
+            </Text>
+          </Card>
+          <Card style={{ flex: 1, paddingVertical: 10, paddingHorizontal: 8, gap: 2 }}>
+            <Text style={{ fontSize: 10, fontWeight: '700', color: colors.textMuted, textTransform: 'uppercase' }}>{_t("Available")}</Text>
+            <Text style={{ fontSize: 19, fontWeight: '800', color: colors.text, fontVariant: ['tabular-nums'] }}>
+              {stats.available_assets ?? 0}
+            </Text>
+          </Card>
+          <Card accentColor={colors.danger} style={{ flex: 1, paddingVertical: 10, paddingHorizontal: 8, gap: 2 }}>
+            <Text style={{ fontSize: 10, fontWeight: '700', color: colors.danger, textTransform: 'uppercase' }}>{_t("Maint.")}</Text>
+            <Text style={{ fontSize: 19, fontWeight: '800', color: colors.danger, fontVariant: ['tabular-nums'] }}>
+              {stats.under_repair_assets ?? 0}
+            </Text>
+          </Card>
         </View>
 
-        <FieldInput value={search} onChangeText={setSearch} placeholder={_t("Search code, brand/model, serial, location...")} />
+        {/* Voice Search Bar */}
+        <SearchBar
+          value={search}
+          onChangeText={setSearch}
+          placeholder={_t("Search asset ID, model, or assignee...")}
+          speechFieldId="assets-admin-search"
+        />
 
+        {/* Status Chips */}
+        <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7 }}>
+          {['All', ...ASSET_STATUSES].map((st) => {
+            const active = statusFilter === st;
+            return (
+              <TouchableOpacity
+                key={st}
+                activeOpacity={0.8}
+                onPress={() => setStatusFilter(st)}
+                style={{
+                  paddingHorizontal: 13,
+                  paddingVertical: 7,
+                  borderRadius: 999,
+                  backgroundColor: active ? colors.text : colors.card,
+                  borderWidth: 1,
+                  borderColor: active ? colors.text : colors.border,
+                }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '700', color: active ? colors.bg : colors.textMuted }}>
+                  {_t(st)}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+
+        {/* Category Filter Chips */}
         <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
           {['All', ...ASSET_CATEGORIES].map((cat) => (
             <Button
               key={cat}
-              title={cat}
+              title={cat === 'All' ? _t("All Categories") : cat}
               variant={categoryFilter === cat ? 'primary' : 'outline'}
               style={{ height: 28, paddingHorizontal: 10 }}
               onPress={() => setCategoryFilter(cat)}
-            />
-          ))}
-        </ScrollView>
-
-        <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-          {['All', ...ASSET_STATUSES].map((st) => (
-            <Button
-              key={st}
-              title={st}
-              variant={statusFilter === st ? 'primary' : 'outline'}
-              style={{ height: 28, paddingHorizontal: 10 }}
-              onPress={() => setStatusFilter(st)}
             />
           ))}
         </ScrollView>
@@ -385,82 +455,129 @@ export default function HRMSAssetsScreen() {
             </Text>
           </Card>
         ) : (
-          assets.map((item) => (
-            <Card key={String(item.id)} style={{ gap: 8 }}>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-                <View style={{ flex: 1 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <Laptop size={15} color={colors.info} />
-                    <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text }}>
+          assets.map((item) => {
+            const isAssigned = item.status === 'Assigned';
+            const isRepair = item.status === 'Under Repair';
+            return (
+              <Card key={String(item.id)} style={{ gap: 10, padding: 14 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 11 }}>
+                  <View
+                    style={{
+                      width: 40,
+                      height: 40,
+                      borderRadius: 10,
+                      backgroundColor: colors.cardMuted,
+                      borderWidth: 1,
+                      borderColor: colors.borderSubtle,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    {renderAssetCategoryIcon(item.category)}
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                      <Text style={{ fontSize: 11.5, fontWeight: '800', color: colors.textSubtle, fontVariant: ['tabular-nums'] }}>
+                        {item.asset_code}
+                      </Text>
+                      <Badge
+                        label={item.status || 'Available'}
+                        tone={isAssigned ? 'accent' : isRepair ? 'danger' : 'neutral'}
+                      />
+                    </View>
+                    <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text, marginTop: 2 }} numberOfLines={1}>
                       {item.brand_model || item.asset_code}
                     </Text>
+                    <Text style={{ fontSize: 11.5, color: colors.textMuted, marginTop: 1 }} numberOfLines={1}>
+                      {item.category} • {item.location || 'HQ'} {item.serial_number ? `• SN: ${item.serial_number}` : ''}
+                    </Text>
                   </View>
-                  <Text style={{ fontSize: 11, color: colors.textMuted, marginTop: 2 }}>
-                    {item.asset_code} • {item.category} • {item.location || 'HQ'}
-                  </Text>
-                  {item.serial_number ? (
-                    <Text style={{ fontSize: 10, color: colors.textSubtle }}>{_t("SN:")} {item.serial_number}</Text>
+                </View>
+
+                {/* Status / Assignee Sub-bar */}
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    paddingHorizontal: 10,
+                    paddingVertical: 8,
+                    borderRadius: 10,
+                    backgroundColor: colors.cardMuted,
+                  }}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                    {isAssigned ? (
+                      <UserCheck size={13} color={colors.accent} />
+                    ) : isRepair ? (
+                      <Wrench size={13} color={colors.danger} />
+                    ) : (
+                      <Package size={13} color={colors.textMuted} />
+                    )}
+                    <Text style={{ fontSize: 12, fontWeight: '600', color: colors.textMuted }} numberOfLines={1}>
+                      {item.assigned_employee_name
+                        ? item.assigned_employee_name
+                        : isRepair
+                        ? _t("IT Repair Queue")
+                        : _t("Ready in central stock")}
+                    </Text>
+                  </View>
+                  {item.assigned_employee_name ? (
+                    <Badge label={item.ack_status || 'Pending Ack'} tone={getStatusTone(item.ack_status || 'Pending')} />
                   ) : null}
                 </View>
-                <Badge label={item.status || 'Available'} tone={getStatusTone(item.status)} />
-              </View>
 
-              {item.assigned_employee_name ? (
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Badge label={`Holder: ${item.assigned_employee_name}`} tone="info" />
-                  <Badge label={item.ack_status || 'Pending Ack'} tone={getStatusTone(item.ack_status || 'Pending')} />
-                </View>
-              ) : null}
-
-              <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                <Button
-                  title={_t("Details")}
-                  variant="outline"
-                  style={{ height: 30, paddingHorizontal: 10 }}
-                  icon={<Eye size={12} color={colors.text} />}
-                  onPress={() => handleViewDetails(item)}
-                />
-                {item.status === 'Available' ? (
+                <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                   <Button
-                    title={_t("Assign")}
-                    style={{ height: 30, paddingHorizontal: 10 }}
-                    icon={<UserCheck size={12} color={colors.primaryText} />}
-                    onPress={() => {
-                      setAssignForm({
-                        employee_id: employees[0]?.id ? String(employees[0].id) : '',
-                        assigned_date: getLocalDateString(),
-                        expected_return_date: '',
-                        assignment_condition: item.asset_condition || 'Good',
-                        notes: '',
-                      });
-                      setAssignAsset(item);
-                    }}
-                  />
-                ) : null}
-                {item.status === 'Assigned' ? (
-                  <Button
-                    title={_t("Return")}
+                    title={_t("Details")}
                     variant="outline"
-                    style={{ height: 30, paddingHorizontal: 10 }}
-                    icon={<RotateCcw size={12} color={colors.warning} />}
-                    onPress={() => openReturnModal(item)}
+                    style={{ height: 32, paddingHorizontal: 10 }}
+                    icon={<Eye size={12} color={colors.text} />}
+                    onPress={() => handleViewDetails(item)}
                   />
-                ) : null}
-                <Button
-                  title={_t("Edit")}
-                  variant="outline"
-                  style={{ height: 30, paddingHorizontal: 10 }}
-                  icon={<Edit2 size={12} color={colors.text} />}
-                  onPress={() => openEditAsset(item)}
-                />
-                {item.status !== 'Assigned' ? (
-                  <TouchableOpacity onPress={() => handleDeleteAsset(item)} style={{ padding: 6 }}>
-                    <Trash2 size={15} color={colors.danger} />
-                  </TouchableOpacity>
-                ) : null}
-              </View>
-            </Card>
-          ))
+                  {item.status === 'Available' ? (
+                    <Button
+                      title={_t("Assign")}
+                      style={{ height: 32, paddingHorizontal: 12, backgroundColor: colors.accent }}
+                      icon={<UserCheck size={12} color="#ffffff" />}
+                      onPress={() => {
+                        setAssignForm({
+                          employee_id: employees[0]?.id ? String(employees[0].id) : '',
+                          assigned_date: getLocalDateString(),
+                          expected_return_date: '',
+                          assignment_condition: item.asset_condition || 'Good',
+                          notes: '',
+                        });
+                        setAssignAsset(item);
+                      }}
+                    />
+                  ) : null}
+                  {item.status === 'Assigned' ? (
+                    <Button
+                      title={_t("Return")}
+                      variant="outline"
+                      style={{ height: 32, paddingHorizontal: 10 }}
+                      icon={<RotateCcw size={12} color={colors.warning} />}
+                      onPress={() => openReturnModal(item)}
+                    />
+                  ) : null}
+                  <Button
+                    title={_t("Edit")}
+                    variant="outline"
+                    style={{ height: 32, paddingHorizontal: 10 }}
+                    icon={<Edit2 size={12} color={colors.text} />}
+                    onPress={() => openEditAsset(item)}
+                  />
+                  {item.status !== 'Assigned' ? (
+                    <TouchableOpacity onPress={() => handleDeleteAsset(item)} style={{ padding: 6 }}>
+                      <Trash2 size={15} color={colors.danger} />
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+              </Card>
+            );
+          })
         )}
       </ScrollView>
 

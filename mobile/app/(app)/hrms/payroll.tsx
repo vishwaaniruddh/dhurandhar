@@ -21,11 +21,13 @@ import {
   ChevronLeft,
   ChevronRight,
   Check,
+  Calendar,
+  Download,
 } from 'lucide-react-native';
 import { apiFetch } from '../../../src/api/client';
 import { useTheme } from '../../../src/context/ThemeContext';
 import { useAuth } from '../../../src/context/AuthContext';
-import { Card, Badge, Button, FieldInput, KpiCard, KeyboardModal } from '../../../src/components/ui/Primitives';
+import { Card, Badge, Button, FieldInput, KeyboardModal, SearchBar, SegmentedControl } from '../../../src/components/ui/Primitives';
 import {
   MONTH_NAMES,
   formatMoney,
@@ -39,7 +41,7 @@ import {
   ComponentFormModal,
   PayslipDetailModal,
 } from '../../../src/components/hrms/PayrollModals';
-import { confirmAction, notify } from '../../../src/utils/feedback';
+import { confirmAction, exportCsvContent, notify } from '../../../src/utils/feedback';
 import { useI18n } from '../../../src/i18n/I18nContext';
 
 type MainTab = 'payroll' | 'structures';
@@ -83,6 +85,8 @@ export default function HRMSPayrollScreen() {
   const [cloneTargets, setCloneTargets] = useState<number[]>([]);
   const [cloneSearch, setCloneSearch] = useState('');
   const [cloneUnassignedOnly, setCloneUnassignedOnly] = useState(false);
+  const [payrollSearch, setPayrollSearch] = useState('');
+  const [payrollFilter, setPayrollFilter] = useState<'all' | 'review' | 'paid'>('all');
 
   useEffect(() => {
     if (params.tab === 'structures') setActiveTab('structures');
@@ -135,9 +139,12 @@ export default function HRMSPayrollScreen() {
   }, [employees, cloneSource?.employee_id, cloneSearch, cloneUnassignedOnly, assignedEmployeeIds]);
 
   const handleRunPayroll = async () => {
+    const paidCount = runs.filter((r) => r.status === 'Paid').length;
     const ok = await confirmAction(
       _t("Process Payroll Run"),
-      `Generate payroll slips for all active structured staff for ${MONTH_NAMES[month - 1]} ${year}?`,
+      paidCount > 0
+        ? `Process payroll for ${MONTH_NAMES[month - 1]} ${year}? ${paidCount} already-Paid record(s) will be preserved unchanged; unpaid and newly structured staff will be calculated.`
+        : `Generate payroll slips for all active structured staff for ${MONTH_NAMES[month - 1]} ${year}?`,
       'Run Payroll'
     );
     if (!ok) return;
@@ -209,68 +216,256 @@ export default function HRMSPayrollScreen() {
     }
   };
 
+  const filteredRuns = useMemo(() => {
+    const q = payrollSearch.trim().toLowerCase();
+    return runs.filter((r) => {
+      if (payrollFilter === 'review' && r.status === 'Paid') return false;
+      if (payrollFilter === 'paid' && r.status !== 'Paid') return false;
+      if (!q) return true;
+      return `${r.employee_name || ''} ${r.emp_code || ''} ${r.department_name || ''} ${r.designation_name || ''}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [runs, payrollSearch, payrollFilter]);
+
+  const handleExportPayrollCsv = async () => {
+    const rows = [
+      ['Employee', 'Code', 'Department', 'Gross', 'Overtime', 'Deductions', 'Net Pay', 'Status'],
+      ...runs.map((r) => [
+        r.employee_name || '',
+        r.emp_code || '',
+        r.department_name || '',
+        Number(r.gross_salary || 0),
+        Number(r.overtime_pay || 0),
+        Number(r.total_deductions || 0),
+        Number(r.net_salary || 0),
+        r.status || 'Processed',
+      ]),
+    ];
+    const csv = rows.map((row) => row.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+    await exportCsvContent(`payroll-${year}-${String(month).padStart(2, '0')}.csv`, csv);
+  };
+
+  const unpaidCount = Math.max(runs.length - kpis.paidCount, 0);
+  const paidPct = runs.length > 0 ? Math.round((kpis.paidCount / runs.length) * 100) : 0;
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <View
         style={{
-          flexDirection: 'row',
-          gap: 8,
-          padding: 12,
+          paddingHorizontal: 14,
+          paddingVertical: 10,
           backgroundColor: colors.card,
           borderBottomWidth: 1,
           borderBottomColor: colors.border,
         }}
       >
-        <Button
-          title={isAdmin ? _t("Monthly Payroll") : _t("My Payslips")}
-          variant={activeTab === 'payroll' ? 'primary' : 'outline'}
-          style={{ flex: 1, height: 36 }}
-          onPress={() => setActiveTab('payroll')}
-        />
-        <Button
-          title={isAdmin ? _t("Structures & Engine") : _t("My Salary Package")}
-          variant={activeTab === 'structures' ? 'primary' : 'outline'}
-          style={{ flex: 1, height: 36 }}
-          onPress={() => setActiveTab('structures')}
+        <SegmentedControl
+          value={activeTab}
+          onChange={setActiveTab}
+          options={[
+            { key: 'payroll', label: isAdmin ? 'Monthly Payroll' : 'My Payslips' },
+            { key: 'structures', label: isAdmin ? 'Structures & Engine' : 'My Salary Package' },
+          ]}
         />
       </View>
 
-      <ScrollView keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 36 }}
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: isAdmin && activeTab === 'payroll' ? 92 : 36 }}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={loadData} />}
       >
         {/* MONTHLY PAYROLL TAB */}
         {activeTab === 'payroll' ? (
           <>
-            <Card style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 10 }}>
-              <Button
-                title=""
-                variant="outline"
-                style={{ width: 36, height: 32, paddingHorizontal: 0 }}
-                icon={<ChevronLeft size={16} color={colors.text} />}
-                onPress={() => {
-                  if (month === 1) {
-                    setMonth(12);
-                    setYear((y) => y - 1);
-                  } else setMonth((m) => m - 1);
-                }}
-              />
-              <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text }}>
-                {MONTH_NAMES[month - 1]} {year}
-              </Text>
-              <Button
-                title=""
-                variant="outline"
-                style={{ width: 36, height: 32, paddingHorizontal: 0 }}
-                icon={<ChevronRight size={16} color={colors.text} />}
-                onPress={() => {
-                  if (month === 12) {
-                    setMonth(1);
-                    setYear((y) => y + 1);
-                  } else setMonth((m) => m + 1);
-                }}
-              />
-            </Card>
+            {!isAdmin ? (
+              <Card style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 10 }}>
+                <Button
+                  title=""
+                  variant="outline"
+                  style={{ width: 36, height: 32, paddingHorizontal: 0 }}
+                  icon={<ChevronLeft size={16} color={colors.text} />}
+                  onPress={() => {
+                    if (month === 1) {
+                      setMonth(12);
+                      setYear((y) => y - 1);
+                    } else setMonth((m) => m - 1);
+                  }}
+                />
+                <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text }}>
+                  {MONTH_NAMES[month - 1]} {year}
+                </Text>
+                <Button
+                  title=""
+                  variant="outline"
+                  style={{ width: 36, height: 32, paddingHorizontal: 0 }}
+                  icon={<ChevronRight size={16} color={colors.text} />}
+                  onPress={() => {
+                    if (month === 12) {
+                      setMonth(1);
+                      setYear((y) => y + 1);
+                    } else setMonth((m) => m + 1);
+                  }}
+                />
+              </Card>
+            ) : (
+              <>
+                {/* Stitch #19 Header: Overline + Title + Period Stepper Pill */}
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', gap: 10 }}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 10.5, fontWeight: '800', letterSpacing: 0.8, textTransform: 'uppercase', color: colors.textSubtle }}>
+                      {_t("HRMS Admin")}
+                    </Text>
+                    <Text style={{ fontSize: 22, fontWeight: '800', color: colors.text, letterSpacing: -0.5, marginTop: 2 }}>
+                      {_t("Payroll Overview")}
+                    </Text>
+                  </View>
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 4,
+                      backgroundColor: colors.card,
+                      borderWidth: 1,
+                      borderColor: colors.border,
+                      borderRadius: 999,
+                      paddingHorizontal: 6,
+                      paddingVertical: 5,
+                    }}
+                  >
+                    <TouchableOpacity
+                      onPress={() => {
+                        if (month === 1) {
+                          setMonth(12);
+                          setYear((y) => y - 1);
+                        } else setMonth((m) => m - 1);
+                      }}
+                      style={{ padding: 4 }}
+                    >
+                      <ChevronLeft size={15} color={colors.textMuted} />
+                    </TouchableOpacity>
+                    <Calendar size={13} color={colors.accent} />
+                    <Text style={{ fontSize: 12, fontWeight: '800', color: colors.text, paddingHorizontal: 2 }} numberOfLines={1}>
+                      {MONTH_NAMES[month - 1].slice(0, 3)} {year}
+                    </Text>
+                    <TouchableOpacity
+                      onPress={() => {
+                        if (month === 12) {
+                          setMonth(1);
+                          setYear((y) => y + 1);
+                        } else setMonth((m) => m + 1);
+                      }}
+                      style={{ padding: 4 }}
+                    >
+                      <ChevronRight size={15} color={colors.textMuted} />
+                    </TouchableOpacity>
+                  </View>
+                </View>
+
+                {/* Net Payable Bento Card (Stitch #19) */}
+                <Card style={{ gap: 12, padding: 15 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textMuted, textTransform: 'uppercase', letterSpacing: 0.6 }}>
+                        {_t("Net Payable")}
+                      </Text>
+                      <Text style={{ fontSize: 28, fontWeight: '800', color: colors.text, fontVariant: ['tabular-nums'], letterSpacing: -0.8, marginTop: 2 }}>
+                        {formatMoney(kpis.net, currency)}
+                      </Text>
+                    </View>
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 5,
+                        paddingHorizontal: 9,
+                        paddingVertical: 4,
+                        borderRadius: 999,
+                        backgroundColor: colors.accentBg,
+                        borderWidth: 1,
+                        borderColor: colors.accentBorder,
+                      }}
+                    >
+                      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.accent }} />
+                      <Text style={{ fontSize: 11, fontWeight: '800', color: colors.accent }}>
+                        {runs.length > 0 && unpaidCount === 0 ? _t("All Disbursed") : _t("Cycle Active")}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <View style={{ flex: 1, padding: 11, borderRadius: 10, backgroundColor: colors.cardMuted, gap: 2 }}>
+                      <Text style={{ fontSize: 10.5, fontWeight: '600', color: colors.textMuted }}>{_t("Gross Pay")}</Text>
+                      <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text, fontVariant: ['tabular-nums'] }} numberOfLines={1} adjustsFontSizeToFit>
+                        {formatMoney(kpis.gross, currency)}
+                      </Text>
+                    </View>
+                    <View style={{ flex: 1, padding: 11, borderRadius: 10, backgroundColor: colors.dangerBg, gap: 2 }}>
+                      <Text style={{ fontSize: 10.5, fontWeight: '600', color: colors.danger }}>{_t("Total Deductions")}</Text>
+                      <Text style={{ fontSize: 15, fontWeight: '800', color: colors.danger, fontVariant: ['tabular-nums'] }} numberOfLines={1} adjustsFontSizeToFit>
+                        -{formatMoney(kpis.ded, currency)}
+                      </Text>
+                    </View>
+                  </View>
+                </Card>
+
+                {/* Processing Progress Card */}
+                <Card style={{ gap: 8, padding: 14 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Text style={{ fontSize: 13.5, fontWeight: '800', color: colors.text }}>{_t("Processing Progress")}</Text>
+                    <Text style={{ fontSize: 11.5, fontWeight: '700', color: unpaidCount > 0 ? colors.danger : colors.success }}>
+                      {unpaidCount > 0 ? `${unpaidCount} ${_t("pending review")}` : _t("Verified")}
+                    </Text>
+                  </View>
+                  <View style={{ height: 7, borderRadius: 999, backgroundColor: colors.cardMuted, overflow: 'hidden' }}>
+                    <View style={{ width: `${paidPct}%`, height: '100%', borderRadius: 999, backgroundColor: colors.accent }} />
+                  </View>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Text style={{ fontSize: 11.5, color: colors.textMuted }}>
+                      {kpis.paidCount} {_t("of")} {runs.length} {_t("disbursed")} {kpis.ot > 0 ? `• OT: ${formatMoney(kpis.ot, currency)}` : ''}
+                    </Text>
+                    <Text style={{ fontSize: 12, fontWeight: '800', color: colors.accent, fontVariant: ['tabular-nums'] }}>{paidPct}%</Text>
+                  </View>
+                </Card>
+
+                {/* Voice Search + Status Filter Chips */}
+                <SearchBar
+                  value={payrollSearch}
+                  onChangeText={setPayrollSearch}
+                  placeholder={_t("Search employee or role...")}
+                  speechFieldId="payroll-admin-search"
+                />
+
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                  {[
+                    { key: 'all' as const, label: `${_t("All")} (${runs.length})` },
+                    { key: 'review' as const, label: `${_t("Needs Review")} (${unpaidCount})` },
+                    { key: 'paid' as const, label: `${_t("Paid")} (${kpis.paidCount})` },
+                  ].map((chip) => {
+                    const active = payrollFilter === chip.key;
+                    return (
+                      <TouchableOpacity
+                        key={chip.key}
+                        activeOpacity={0.8}
+                        onPress={() => setPayrollFilter(chip.key)}
+                        style={{
+                          paddingHorizontal: 14,
+                          paddingVertical: 7,
+                          borderRadius: 999,
+                          backgroundColor: active ? colors.text : colors.card,
+                          borderWidth: 1,
+                          borderColor: active ? colors.text : colors.border,
+                        }}
+                      >
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: active ? colors.bg : colors.textMuted }}>
+                          {chip.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              </>
+            )}
 
             {!isAdmin ? (
               <>
@@ -308,73 +503,70 @@ export default function HRMSPayrollScreen() {
               </>
             ) : null}
 
-            {isAdmin ? (
-              <>
-                <View style={{ flexDirection: 'row', gap: 10 }}>
-                  <KpiCard label={_t("Total Gross")} value={formatMoney(kpis.gross, currency)} icon={<Wallet size={15} color={colors.accent} />} />
-                  <KpiCard label={_t("Overtime Pay")} value={formatMoney(kpis.ot, currency)} icon={<Timer size={15} color={colors.warning} />} />
-                </View>
-                <View style={{ flexDirection: 'row', gap: 10 }}>
-                  <KpiCard label={_t("Deductions")} value={formatMoney(kpis.ded, currency)} icon={<MinusCircle size={15} color={colors.danger} />} />
-                  <KpiCard
-                    label={_t("Net Take-Home")}
-                    value={formatMoney(kpis.net, currency)}
-                    subtitle={`${kpis.paidCount}/${runs.length} Disbursed`}
-                    icon={<CheckCircle2 size={15} color={colors.success} />}
-                  />
-                </View>
-                <Button
-                  title={`Run Payroll (${MONTH_NAMES[month - 1].slice(0, 3)} ${year})`}
-                  onPress={handleRunPayroll}
-                  icon={<Play size={14} color={colors.primaryText} />}
-                />
-              </>
-            ) : null}
-
-            {runs.length === 0 ? (
+            {(isAdmin ? filteredRuns : runs).length === 0 ? (
               <Card>
                 <Text style={{ textAlign: 'center', fontSize: 13, color: colors.textMuted, paddingVertical: 22 }}>
-                  {isAdmin ? _t("No payroll runs processed for") : _t("No payslip is available for")} {MONTH_NAMES[month - 1]} {year}.
+                  {isAdmin ? _t("No payroll runs found for") : _t("No payslip is available for")} {MONTH_NAMES[month - 1]} {year}.
                 </Text>
                 {!isAdmin ? <Text style={{ textAlign: 'center', fontSize: 11, color: colors.textSubtle, paddingBottom: 14 }}>{_t("When payroll is processed, your statement will show here.")}</Text> : null}
               </Card>
             ) : (
-              runs.map((r) => (
-                <Card key={String(r.id)} style={{ gap: 8 }}>
-                  <TouchableOpacity onPress={() => setSelectedSlip(r)} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              (isAdmin ? filteredRuns : runs).map((r) => (
+                <Card
+                  key={String(r.id)}
+                  accentColor={isAdmin ? (r.status !== 'Paid' ? colors.danger : colors.accent) : undefined}
+                  style={{ gap: 10 }}
+                >
+                  <TouchableOpacity onPress={() => setSelectedSlip(r)} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                     <View style={{ flex: 1 }}>
                       <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text }}>
                         {r.employee_name || 'Employee'}
                       </Text>
-                      <Text style={{ fontSize: 11, color: colors.textMuted }}>
-                        {r.emp_code} • {r.department_name || 'Staff'} {_t("• Gross:")} {formatMoney(r.gross_salary, currency)}
+                      <Text style={{ fontSize: 11.5, color: colors.textMuted, marginTop: 1 }}>
+                        {r.emp_code} • {r.designation_name || r.department_name || 'Staff'}
                       </Text>
-                      <Text style={{ fontSize: 11, color: colors.textSubtle }}>
-                        {_t("OT:")} {formatMoney(r.overtime_pay, currency)} {_t("• Ded:")} {formatMoney(r.total_deductions, currency)}
+                      <Text style={{ fontSize: 11, color: colors.textSubtle, marginTop: 4 }}>
+                        {_t("Gross:")} {formatMoney(r.gross_salary, currency)} {_t("• OT:")} {formatMoney(r.overtime_pay, currency)} {_t("• Ded:")} {formatMoney(r.total_deductions, currency)}
                       </Text>
                     </View>
                     <View style={{ alignItems: 'flex-end', gap: 4 }}>
-                      <Text style={{ fontSize: 15, fontWeight: '800', color: colors.success }}>
+                      <Text style={{ fontSize: 16, fontWeight: '800', color: colors.text, fontVariant: ['tabular-nums'] }}>
                         {formatMoney(r.net_salary, currency)}
                       </Text>
-                      <Badge label={r.status || 'Processed'} tone={getStatusTone(r.status)} />
+                      <Badge
+                        label={r.status || 'Processed'}
+                        tone={r.status === 'Paid' ? 'accent' : 'danger'}
+                      />
                     </View>
                   </TouchableOpacity>
 
-                  <View style={{ flexDirection: 'row', gap: 8 }}>
-                    <Button
-                      title={_t("View Payslip")}
-                      variant="outline"
-                      style={{ flex: 1, height: 32 }}
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: colors.borderSubtle }}>
+                    <TouchableOpacity
                       onPress={() => setSelectedSlip(r)}
-                    />
+                      style={{ flexDirection: 'row', alignItems: 'center', gap: 3, paddingVertical: 4 }}
+                    >
+                      <Text style={{ fontSize: 12.5, fontWeight: '700', color: colors.accent }}>
+                        {isAdmin ? _t("Review Breakdown") : _t("View Payslip")}
+                      </Text>
+                      <ChevronRight size={14} color={colors.accent} />
+                    </TouchableOpacity>
                     {isAdmin && r.status !== 'Paid' ? (
-                      <Button
-                        title={_t("Mark Paid")}
-                        style={{ flex: 1, height: 32 }}
-                        icon={<Check size={13} color={colors.primaryText} />}
+                      <TouchableOpacity
+                        activeOpacity={0.82}
                         onPress={() => handleMarkPaid(r)}
-                      />
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 5,
+                          paddingHorizontal: 12,
+                          paddingVertical: 7,
+                          borderRadius: 8,
+                          backgroundColor: colors.accent,
+                        }}
+                      >
+                        <Check size={13} color="#ffffff" />
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: '#ffffff' }}>{_t("Mark Paid")}</Text>
+                      </TouchableOpacity>
                     ) : null}
                   </View>
                 </Card>
@@ -572,6 +764,34 @@ export default function HRMSPayrollScreen() {
           </>
         )}
       </ScrollView>
+
+      {isAdmin && activeTab === 'payroll' ? (
+        <View
+          style={{
+            flexDirection: 'row',
+            gap: 10,
+            paddingHorizontal: 14,
+            paddingVertical: 10,
+            backgroundColor: colors.card,
+            borderTopWidth: 1,
+            borderTopColor: colors.border,
+          }}
+        >
+          <Button
+            title={_t("Export CSV")}
+            variant="outline"
+            style={{ flex: 1, height: 42 }}
+            icon={<Download size={15} color={colors.text} />}
+            onPress={handleExportPayrollCsv}
+          />
+          <Button
+            title={`Run Payroll (${MONTH_NAMES[month - 1].slice(0, 3)})`}
+            style={{ flex: 1.4, height: 42, backgroundColor: colors.accent }}
+            icon={<Play size={15} color="#ffffff" />}
+            onPress={handleRunPayroll}
+          />
+        </View>
+      ) : null}
 
       <PayslipDetailModal visible={Boolean(selectedSlip)} run={selectedSlip} onClose={() => setSelectedSlip(null)} />
 

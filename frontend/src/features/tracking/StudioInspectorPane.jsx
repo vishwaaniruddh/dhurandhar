@@ -218,7 +218,7 @@ export default function StudioInspectorPane({
                 />
                 <span>{t('Last ping')}: {formatAge(selectedUser.seconds_ago, t)}</span>
                 <span>•</span>
-                <span>{date}</span>
+                <span>{selectedUser.captured_at ? String(selectedUser.captured_at).slice(0, 16) : date}</span>
               </div>
             </div>
           </div>

@@ -821,6 +821,25 @@ CREATE TABLE IF NOT EXISTS hrms_designations (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+-- HRMS Offices (Geo-fenced office locations)
+CREATE TABLE IF NOT EXISTS hrms_offices (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    tenant_id INT NOT NULL DEFAULT 1,
+    name VARCHAR(150) NOT NULL,
+    code VARCHAR(50) NULL,
+    address TEXT NULL,
+    city VARCHAR(100) NULL,
+    state VARCHAR(100) NULL,
+    country VARCHAR(100) NULL,
+    latitude DECIMAL(10,7) NOT NULL,
+    longitude DECIMAL(10,7) NOT NULL,
+    radius_meters INT NULL DEFAULT NULL,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    is_default TINYINT(1) NOT NULL DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
 -- HRMS Employees
 CREATE TABLE IF NOT EXISTS hrms_employees (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -835,6 +854,7 @@ CREATE TABLE IF NOT EXISTS hrms_employees (
     blood_group VARCHAR(10) NULL,
     address TEXT NULL,
     department_id INT NULL,
+    office_id INT NULL,
     designation_id INT NULL,
     date_of_joining DATE NULL,
     employment_type ENUM('Full-time', 'Part-time', 'Contract', 'Intern') DEFAULT 'Full-time',
@@ -864,8 +884,18 @@ CREATE TABLE IF NOT EXISTS hrms_attendance (
     employee_id INT NOT NULL,
     date DATE NOT NULL,
     status ENUM('Present', 'Absent', 'Half-Day', 'Late', 'On Leave') DEFAULT 'Present',
+    work_mode VARCHAR(20) NULL DEFAULT NULL,
+    office_id INT NULL DEFAULT NULL,
     clock_in TIME NULL,
+    clock_in_lat DECIMAL(10,7) NULL DEFAULT NULL,
+    clock_in_lng DECIMAL(10,7) NULL DEFAULT NULL,
+    clock_in_distance_m INT NULL DEFAULT NULL,
+    clock_in_address VARCHAR(255) NULL DEFAULT NULL,
     clock_out TIME NULL,
+    clock_out_lat DECIMAL(10,7) NULL DEFAULT NULL,
+    clock_out_lng DECIMAL(10,7) NULL DEFAULT NULL,
+    clock_out_distance_m INT NULL DEFAULT NULL,
+    clock_out_address VARCHAR(255) NULL DEFAULT NULL,
     working_hours DECIMAL(5,2) NULL,
     remarks TEXT NULL,
     tenant_id INT DEFAULT 1,
@@ -976,6 +1006,7 @@ CREATE TABLE IF NOT EXISTS hrms_offer_letters (
     employee_id INT NULL,
     job_title VARCHAR(150) NULL,
     department_id INT NULL,
+    office_id INT NULL,
     designation_id INT NULL,
     joining_date DATE NULL,
     annual_ctc DECIMAL(12,2) DEFAULT 0.00,
@@ -1370,6 +1401,7 @@ CREATE TABLE IF NOT EXISTS hrms_job_openings (
     id INT AUTO_INCREMENT PRIMARY KEY,
     title VARCHAR(255) NOT NULL,
     department_id INT NULL,
+    office_id INT NULL,
     designation_id INT NULL,
     description TEXT NULL,
     requirements TEXT NULL,

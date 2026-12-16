@@ -1,9 +1,11 @@
 <?php
 // HRMS Dashboard API
 require_once __DIR__ . '/../../core/db.php';
+require_once __DIR__ . '/offices_helper.php';
 
 $method = $_SERVER['REQUEST_METHOD'];
 $tenant_id = getTenantId();
+ensureHrmsOfficesAndGeofenceSchema($pdo);
 
 if ($method !== 'GET') {
     echo json_encode(["success" => false, "error" => "Only GET method is supported."]);
@@ -18,18 +20,29 @@ $user_context = getCurrentUserContext();
 $role = strtolower($user_context['role'] ?? ($_SESSION['role'] ?? 'admin'));
 $is_ess = isset($_GET['ess']) || in_array($role, ['employee', 'staff']);
 
+$attSettingsRow = getTenantAttendanceSettingsRow($pdo, $tenant_id);
+$attendance_policy = [
+    "geofence_enabled" => !empty($attSettingsRow['geofence_enabled']) ? 1 : 0,
+    "geofence_radius_meters" => max(10, intval($attSettingsRow['geofence_radius_meters'] ?? 100)),
+    "allow_wfh" => !array_key_exists('allow_wfh', $attSettingsRow) || !empty($attSettingsRow['allow_wfh']) ? 1 : 0,
+];
+
 if ($is_ess) {
     $current_emp_id = getCurrentEmployeeId($pdo, $tenant_id);
     if (!$current_emp_id) {
-        echo json_encode(["success" => true, "data" => ["is_ess" => true, "error" => "No employee record linked to your user account."]]);
+        echo json_encode(["success" => true, "data" => ["is_ess" => true, "attendance_policy" => $attendance_policy, "error" => "No employee record linked to your user account."]]);
         exit;
     }
     
     // ESS Dashboard Data
     // My Attendance today
-    $att = $pdo->prepare("SELECT status, clock_in, clock_out FROM hrms_attendance WHERE employee_id = ? AND date = ? AND tenant_id = ?");
+    $att = $pdo->prepare("SELECT a.status, a.work_mode, a.office_id, a.clock_in, a.clock_out, a.clock_in_distance_m, a.clock_out_distance_m, o.name as office_name
+        FROM hrms_attendance a
+        LEFT JOIN hrms_offices o ON a.office_id = o.id
+        WHERE a.employee_id = ? AND a.date = ? AND a.tenant_id = ?");
     $att->execute([$current_emp_id, $today, $tenant_id]);
     $my_attendance = $att->fetch();
+    $my_office = getEmployeeAssignedOffice($pdo, $tenant_id, $current_emp_id);
     
     // My Leave Balances
     $lb = $pdo->prepare("SELECT lb.*, lt.name as leave_type_name FROM hrms_leave_balances lb JOIN hrms_leave_types lt ON lb.leave_type_id = lt.id WHERE lb.employee_id = ? AND lb.year = ? AND lb.tenant_id = ?");
@@ -50,7 +63,10 @@ if ($is_ess) {
         "success" => true,
         "data" => [
             "is_ess" => true,
+            "my_employee_id" => intval($current_emp_id),
             "my_attendance" => $my_attendance,
+            "my_office" => $my_office,
+            "attendance_policy" => $attendance_policy,
             "my_leaves" => $my_leaves,
             "my_payslips" => $my_payslips,
             "upcoming_holidays" => $upcoming_holidays
@@ -243,9 +259,26 @@ try {
     }
 } catch (Exception $e) {}
 
+$current_emp_id = getCurrentEmployeeId($pdo, $tenant_id);
+$my_attendance = null;
+$my_office = null;
+if ($current_emp_id) {
+    $myAttStmt = $pdo->prepare("SELECT a.status, a.work_mode, a.office_id, a.clock_in, a.clock_out, a.clock_in_distance_m, a.clock_out_distance_m, a.working_hours, o.name as office_name
+        FROM hrms_attendance a
+        LEFT JOIN hrms_offices o ON a.office_id = o.id
+        WHERE a.employee_id = ? AND a.date = ? AND a.tenant_id = ? LIMIT 1");
+    $myAttStmt->execute([$current_emp_id, $today, $tenant_id]);
+    $my_attendance = $myAttStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+    $my_office = getEmployeeAssignedOffice($pdo, $tenant_id, $current_emp_id);
+}
+
 echo json_encode([
     "success" => true,
     "data" => [
+        "my_employee_id" => $current_emp_id ? (int)$current_emp_id : null,
+        "my_attendance" => $my_attendance,
+        "my_office" => $my_office,
+        "attendance_policy" => $attendance_policy,
         "total_employees" => (int)$total_employees,
         "departments" => $departments,
         "attendance_today" => $attendance_today,

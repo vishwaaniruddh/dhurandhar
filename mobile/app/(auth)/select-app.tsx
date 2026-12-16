@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, Text, ScrollView, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, useCanGoBack, Redirect } from 'expo-router';
 import {
   Briefcase,
   Users,
@@ -71,13 +71,17 @@ const APP_META: Record<
 
 export default function SelectAppScreen() {
   const router = useRouter();
-  const { user, activeApp, selectApp, logout } = useAuth();
+  const { user, loading: authLoading, activeApp, selectApp, logout } = useAuth();
   const { colors } = useTheme();
   const { t } = useI18n();
 
+  if (!authLoading && !user) {
+    return <Redirect href="/(auth)/login" />;
+  }
+
   const apps = user?.apps || [];
   const initials = `${user?.first_name?.[0] || ''}${user?.last_name?.[0] || ''}`.toUpperCase() || 'U';
-  const canGoBack = router.canGoBack();
+  const canGoBack = useCanGoBack();
 
   const handleOpenApp = async (appId: string) => {
     await selectApp(appId);

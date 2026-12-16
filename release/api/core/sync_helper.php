@@ -78,7 +78,7 @@ function backfillEmployeeUserLinks($pdo, $tenant_id = null) {
             $stmt = $pdo->prepare("
                 UPDATE hrms_employees e
                 JOIN users u ON LOWER(TRIM(e.email)) = LOWER(TRIM(u.email))
-                  AND (u.tenant_id = e.tenant_id OR (u.tenant_id IS NULL AND u.role = 'Superadmin'))
+                  AND u.tenant_id = e.tenant_id
                 SET e.user_id = u.id
                 WHERE e.tenant_id = ? AND e.user_id IS NULL AND e.email IS NOT NULL AND e.email != ''
             ");
@@ -87,7 +87,7 @@ function backfillEmployeeUserLinks($pdo, $tenant_id = null) {
             $pdo->exec("
                 UPDATE hrms_employees e
                 JOIN users u ON LOWER(TRIM(e.email)) = LOWER(TRIM(u.email))
-                  AND (u.tenant_id = e.tenant_id OR (u.tenant_id IS NULL AND u.role = 'Superadmin'))
+                  AND u.tenant_id = e.tenant_id
                 SET e.user_id = u.id
                 WHERE e.user_id IS NULL AND e.email IS NOT NULL AND e.email != ''
             ");
@@ -157,12 +157,103 @@ function seedDefaultEmployeeData($pdo, $tenant_id, $employee_id, $include_onboar
 }
 
 /**
- * Synchronize a System User to the HRMS Employees table using user_id as primary key.
- * If already linked, keeps profile aligned. If unlinked and HRMS access is enabled (or force_create), creates & links.
+ * Ensure every tenant user (with a non-null tenant_id) has a corresponding hrms_employees row.
  */
-function syncUserToHRMS($pdo, $tenant_id, $email, $first_name, $last_name, $phone, $gender, $assigned_apps, $user_id = null, $force_create = false) {
+function ensureAllTenantUsersSyncedToEmployees($pdo, $tenant_id = null, $forceRun = false) {
+    ensureUserEmployeeSyncSchema($pdo);
+    backfillEmployeeUserLinks($pdo, $tenant_id);
+
+    static $syncedFor = [];
+    $key = $tenant_id === null ? 'all' : strval(intval($tenant_id));
+    if (!$forceRun && isset($syncedFor[$key])) {
+        return ['synced' => 0];
+    }
+    $syncedFor[$key] = true;
+
+    $created = 0;
+    try {
+        if ($tenant_id !== null) {
+            $stmt = $pdo->prepare("
+                SELECT u.id, u.tenant_id, u.email, u.first_name, u.last_name, u.contact, u.gender
+                FROM users u
+                WHERE u.tenant_id = ?
+                  AND u.email IS NOT NULL AND u.email != ''
+                  AND NOT EXISTS (
+                      SELECT 1 FROM hrms_employees e
+                      WHERE e.tenant_id = u.tenant_id AND e.user_id = u.id
+                  )
+                ORDER BY u.id ASC
+            ");
+            $stmt->execute([intval($tenant_id)]);
+        } else {
+            $stmt = $pdo->query("
+                SELECT u.id, u.tenant_id, u.email, u.first_name, u.last_name, u.contact, u.gender
+                FROM users u
+                WHERE u.tenant_id IS NOT NULL
+                  AND u.email IS NOT NULL AND u.email != ''
+                  AND NOT EXISTS (
+                      SELECT 1 FROM hrms_employees e
+                      WHERE e.tenant_id = u.tenant_id AND e.user_id = u.id
+                  )
+                ORDER BY u.id ASC
+            ");
+        }
+        $rows = $stmt->fetchAll();
+        foreach ($rows as $u) {
+            $uid = intval($u['id']);
+            $tid = intval($u['tenant_id']);
+            $appsStmt = $pdo->prepare("SELECT app_id FROM user_apps WHERE user_id = ?");
+            $appsStmt->execute([$uid]);
+            $apps = $appsStmt->fetchAll(PDO::FETCH_COLUMN);
+            $empId = syncUserToHRMS(
+                $pdo,
+                $tid,
+                $u['email'],
+                $u['first_name'] ?: 'Staff',
+                $u['last_name'] ?: 'Member',
+                $u['contact'] ?? '',
+                $u['gender'] ?? 'Other',
+                $apps,
+                $uid,
+                true,
+                null
+            );
+            if ($empId) {
+                $created++;
+            }
+        }
+    } catch (\Throwable $e) {
+        // Non-fatal
+    }
+
+    return ['synced' => $created];
+}
+
+/**
+ * Synchronize a System User to the HRMS Employees table using user_id as primary key.
+ * Keeps every tenant user represented as a unified Employee record across all modules.
+ */
+function syncUserToHRMS($pdo, $tenant_id, $email, $first_name, $last_name, $phone, $gender, $assigned_apps, $user_id = null, $force_create = false, $office_id = null) {
     ensureUserEmployeeSyncSchema($pdo);
     $tenant_id = intval($tenant_id ?: 1);
+
+    $validOfficeId = null;
+    if ($office_id !== null && intval($office_id) > 0) {
+        $oChk = $pdo->prepare("SELECT id FROM hrms_offices WHERE id = ? AND tenant_id = ? AND is_active = 1 LIMIT 1");
+        $oChk->execute([intval($office_id), $tenant_id]);
+        $foundOffice = $oChk->fetchColumn();
+        if ($foundOffice) $validOfficeId = intval($foundOffice);
+    }
+
+    $fallbackOfficeId = $validOfficeId;
+    if ($fallbackOfficeId === null) {
+        try {
+            $defStmt = $pdo->prepare("SELECT id FROM hrms_offices WHERE tenant_id = ? AND is_active = 1 ORDER BY is_default DESC, id ASC LIMIT 1");
+            $defStmt->execute([$tenant_id]);
+            $defId = $defStmt->fetchColumn();
+            if ($defId) $fallbackOfficeId = intval($defId);
+        } catch (\Throwable $e) {}
+    }
 
     if ($user_id === null && !empty($email)) {
         $uStmt = $pdo->prepare("SELECT id FROM users WHERE LOWER(TRIM(email)) = LOWER(TRIM(?)) LIMIT 1");
@@ -173,7 +264,7 @@ function syncUserToHRMS($pdo, $tenant_id, $email, $first_name, $last_name, $phon
         $user_id = intval($user_id);
     }
 
-    $has_hrms = $force_create;
+    $has_hrms = $force_create || ($tenant_id > 0);
     if (!$has_hrms && is_array($assigned_apps)) {
         foreach ($assigned_apps as $app) {
             if (strtolower((string)$app) === 'hrms') {
@@ -197,8 +288,13 @@ function syncUserToHRMS($pdo, $tenant_id, $email, $first_name, $last_name, $phon
     }
 
     if ($emp_id) {
-        $upd = $pdo->prepare("UPDATE hrms_employees SET user_id = COALESCE(user_id, ?), first_name = ?, last_name = ?, email = ?, phone = COALESCE(NULLIF(?, ''), phone), gender = COALESCE(NULLIF(?, ''), gender) WHERE id = ?");
-        $upd->execute([$user_id, $first_name, $last_name, $email, (string)$phone, (string)$gender, $emp_id]);
+        if ($validOfficeId !== null) {
+            $upd = $pdo->prepare("UPDATE hrms_employees SET user_id = COALESCE(user_id, ?), office_id = ?, first_name = ?, last_name = ?, email = ?, phone = COALESCE(NULLIF(?, ''), phone), gender = COALESCE(NULLIF(?, ''), gender) WHERE id = ?");
+            $upd->execute([$user_id, $validOfficeId, $first_name, $last_name, $email, (string)$phone, (string)$gender, $emp_id]);
+        } else {
+            $upd = $pdo->prepare("UPDATE hrms_employees SET user_id = COALESCE(user_id, ?), office_id = COALESCE(office_id, ?), first_name = ?, last_name = ?, email = ?, phone = COALESCE(NULLIF(?, ''), phone), gender = COALESCE(NULLIF(?, ''), gender) WHERE id = ?");
+            $upd->execute([$user_id, $fallbackOfficeId, $first_name, $last_name, $email, (string)$phone, (string)$gender, $emp_id]);
+        }
         return intval($emp_id);
     }
 
@@ -220,8 +316,8 @@ function syncUserToHRMS($pdo, $tenant_id, $email, $first_name, $last_name, $phon
         $check->execute([$emp_code, $tenant_id]);
     }
 
-    $ins = $pdo->prepare("INSERT INTO hrms_employees (user_id, emp_code, first_name, last_name, email, phone, gender, status, tenant_id, employment_type) VALUES (?, ?, ?, ?, ?, ?, ?, 'Active', ?, 'Full-time')");
-    $ins->execute([$user_id, $emp_code, $first_name, $last_name, $email, (string)$phone, (string)($gender ?: 'Other'), $tenant_id]);
+    $ins = $pdo->prepare("INSERT INTO hrms_employees (user_id, emp_code, first_name, last_name, email, phone, gender, office_id, status, tenant_id, employment_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Active', ?, 'Full-time')");
+    $ins->execute([$user_id, $emp_code, $first_name, $last_name, $email, (string)$phone, (string)($gender ?: 'Other'), $fallbackOfficeId, $tenant_id]);
     $new_emp_id = intval($pdo->lastInsertId());
 
     seedDefaultEmployeeData($pdo, $tenant_id, $new_emp_id, true);
@@ -291,6 +387,17 @@ function provisionEmployeeUserAccount($pdo, $tenant_id, $employee_id, $email, $f
 
         $targetUid = intval($existingUser['id']);
         if ($employee_id > 0) {
+            $otherEmpChk = $pdo->prepare("SELECT id, emp_code FROM hrms_employees WHERE user_id = ? AND tenant_id = ? AND id != ? LIMIT 1");
+            $otherEmpChk->execute([$targetUid, $tenant_id, $employee_id]);
+            if ($otherEmp = $otherEmpChk->fetch()) {
+                return [
+                    'status' => 'conflict_other_tenant',
+                    'linked' => false,
+                    'created' => false,
+                    'user_id' => null,
+                    'error' => "Email '{$email}' is already linked to employee {$otherEmp['emp_code']}.",
+                ];
+            }
             $pdo->prepare("UPDATE hrms_employees SET user_id = ? WHERE id = ? AND tenant_id = ?")->execute([$targetUid, $employee_id, $tenant_id]);
         }
 

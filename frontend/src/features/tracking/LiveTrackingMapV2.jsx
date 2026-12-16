@@ -135,6 +135,25 @@ const LiveTrackingMapV2 = () => {
   const trailAbortRef = useRef(null);
   const markersByUserRef = useRef({});
   const activeBoundsRef = useRef([]);
+  const mountedTodayRef = useRef(getTodayStr());
+
+  useEffect(() => {
+    const syncStaleToday = () => {
+      if (document.visibilityState && document.visibilityState !== 'visible') return;
+      const realToday = getTodayStr();
+      if (realToday !== mountedTodayRef.current) {
+        setFromDate((prevF) => (prevF === mountedTodayRef.current ? realToday : prevF));
+        setToDate((prevT) => (prevT === mountedTodayRef.current ? realToday : prevT));
+        mountedTodayRef.current = realToday;
+      }
+    };
+    document.addEventListener('visibilitychange', syncStaleToday);
+    window.addEventListener('focus', syncStaleToday);
+    return () => {
+      document.removeEventListener('visibilitychange', syncStaleToday);
+      window.removeEventListener('focus', syncStaleToday);
+    };
+  }, []);
 
   const activeRangeKey = `${fromDate}|${toDate}|${fromTime}|${toTime}`;
 

@@ -10,13 +10,14 @@ import {
   Settings, UserCheck, CheckSquare, IndianRupee, Building, LogOut, Menu, ChevronDown, ChevronRight, Shield, LayoutGrid,
   Clock, CalendarDays, Wallet, CalendarHeart, Warehouse, Truck, Package, ClipboardList, History, Upload, UserPlus, ShoppingBag, Laptop,
   Receipt, Headphones, Ticket, MessageSquare, MessageCircle, Scale, Video, Mail, Phone, Send, Zap, GitMerge,
-  Sliders, Tag, Globe, ShieldAlert, Code2, Trophy, Bot, Timer, Briefcase, MapPin, Smartphone
+  Sliders, Tag, Globe, ShieldAlert, Code2, Trophy, Bot, Timer, Briefcase, MapPin, Smartphone, ClipboardCheck
 } from 'lucide-react';
 import { useSettings } from '../SettingsContext';
 import { useI18n } from '../../i18n/I18nContext';
 import LanguageSwitcher from '../LanguageSwitcher';
 import ImpersonationBanner from './ImpersonationBanner';
 import NotificationBell from './NotificationBell';
+import WorkUpdateReminderBanner from './WorkUpdateReminderBanner';
 
 const adminNavItems = [
   { isHeader: true, label: 'Sales Workspace' },
@@ -40,12 +41,13 @@ const adminNavItems = [
   { to: '/feature/leads/mails', icon: Mail, label: 'Email Templates' },
 
   { isHeader: true, label: 'Administration' },
+  { to: '/employees', icon: Users, label: 'Employees' },
+  { to: '/offices', icon: MapPin, label: 'Office Locations' },
   {
     isDropdown: true,
     icon: Shield,
     label: 'CRM Settings',
     subItems: [
-      { to: '/users', icon: UserCheck, label: 'User Management' },
       { to: '/feature/leads/custom-fields', icon: Sliders, label: 'Custom Fields' },
       { to: '/feature/leads/tags', icon: Tag, label: 'Tags & Badges' },
       { to: '/feature/leads/deduplicate', icon: GitMerge, label: 'Lead Deduplication' }
@@ -94,9 +96,10 @@ const hrmsNavItems = [
   { to: '/feature/hrms', icon: LayoutDashboard, label: 'HR Dashboard' },
 
   { isHeader: true, label: 'Personnel & Payroll' },
-  { to: '/feature/hrms/employees', icon: Users, label: 'Employees' },
+  { to: '/employees', icon: Users, label: 'Employees' },
   { to: '/feature/hrms/contractors', icon: Briefcase, label: 'Contractors & Vendors' },
   { to: '/feature/hrms/attendance', icon: Clock, label: 'Attendance' },
+  { to: '/feature/hrms/work-updates', icon: ClipboardCheck, label: 'Work Updates' },
   { to: '/feature/hrms/overtime', icon: Timer, label: 'Overtime (OT)' },
   { to: '/feature/hrms/leaves', icon: CalendarDays, label: 'Leave Requests' },
   { to: '/feature/hrms/payroll', icon: Wallet, label: 'Payroll & Salaries' },
@@ -113,9 +116,9 @@ const hrmsNavItems = [
     label: 'HR Settings',
     subItems: [
       { to: '/feature/hrms/departments', icon: Building, label: 'Departments' },
+      { to: '/offices', icon: MapPin, label: 'Office Locations' },
       { to: '/feature/hrms/holidays', icon: CalendarHeart, label: 'Holiday Calendar' },
-      { to: '/feature/hrms/payroll?tab=structures', icon: Sliders, label: 'Salary Structures' },
-      { to: '/users', icon: UserCheck, label: 'User Roles' }
+      { to: '/feature/hrms/payroll?tab=structures', icon: Sliders, label: 'Salary Structures' }
     ]
   },
   { to: '/tracking', icon: MapPin, label: 'Live Location Map' },
@@ -126,6 +129,7 @@ const hrmsEmployeeNavItems = [
   { isHeader: true, label: 'Self Service' },
   { to: '/feature/hrms', icon: LayoutDashboard, label: 'My Dashboard' },
   { to: '/feature/hrms/attendance', icon: Clock, label: 'My Attendance' },
+  { to: '/feature/hrms/work-updates', icon: ClipboardCheck, label: 'My Work Updates' },
   { to: '/feature/hrms/overtime', icon: Timer, label: 'My Overtime' },
   { to: '/feature/hrms/leaves', icon: CalendarDays, label: 'My Leaves' },
   { to: '/feature/hrms/payroll', icon: Wallet, label: 'My Payslips' },
@@ -157,14 +161,8 @@ const inventoryNavItems = [
   { to: '/tracking', icon: MapPin, label: 'Live Location Map' },
 
   { isHeader: true, label: 'Administration' },
-  {
-    isDropdown: true,
-    icon: Shield,
-    label: 'Inventory Settings',
-    subItems: [
-      { to: '/users', icon: UserCheck, label: 'User Access' }
-    ]
-  },
+  { to: '/employees', icon: Users, label: 'Employees' },
+  { to: '/offices', icon: MapPin, label: 'Office Locations' },
   { to: '/settings', icon: Settings, label: 'Settings' }
 ];
 
@@ -187,14 +185,8 @@ const accountingNavItems = [
   { to: '/tracking', icon: MapPin, label: 'Live Location Map' },
 
   { isHeader: true, label: 'Administration' },
-  {
-    isDropdown: true,
-    icon: Shield,
-    label: 'Accounting Settings',
-    subItems: [
-      { to: '/users', icon: UserCheck, label: 'User Access' }
-    ]
-  },
+  { to: '/employees', icon: Users, label: 'Employees' },
+  { to: '/offices', icon: MapPin, label: 'Office Locations' },
   { to: '/settings', icon: Settings, label: 'Settings' }
 ];
 
@@ -208,14 +200,8 @@ const servicedeskNavItems = [
   { to: '/tracking', icon: MapPin, label: 'Live Location Map' },
 
   { isHeader: true, label: 'Administration' },
-  {
-    isDropdown: true,
-    icon: Shield,
-    label: 'Service Settings',
-    subItems: [
-      { to: '/users', icon: UserCheck, label: 'Agents & Roles' }
-    ]
-  },
+  { to: '/employees', icon: Users, label: 'Employees' },
+  { to: '/offices', icon: MapPin, label: 'Office Locations' },
   { to: '/settings', icon: Settings, label: 'Settings' }
 ];
 
@@ -230,6 +216,7 @@ const messagingNavItems = [
   { to: '/tracking', icon: MapPin, label: 'Live Location Map' },
 
   { isHeader: true, label: 'System' },
+  { to: '/employees', icon: Users, label: 'Employees' },
   { to: '/settings', icon: Settings, label: 'Settings' }
 ];
 
@@ -329,6 +316,12 @@ const AppShell = () => {
             ? 'messaging'
             : (location.pathname.startsWith('/feature/leads') ? 'crm' : (localStorage.getItem('crm_active_app') || 'crm'))))));
 
+  useEffect(() => {
+    if (location.pathname.startsWith('/feature/')) {
+      localStorage.setItem('crm_active_app', activeApp);
+    }
+  }, [location.pathname, activeApp]);
+
   const isHRMSAdmin = isManagementRole(activeRole);
 
   const currentNavItems = activeRole === 'Superadmin'
@@ -363,7 +356,9 @@ const AppShell = () => {
     if (path === '/feature/leads/custom-fields') return 'Custom Fields & Schema';
     if (path === '/feature/leads/tags') return 'Tags & Badges Directory';
     if (path === '/contacts') return 'Contacts Directory';
-    if (path === '/users') return 'User Management';
+    if (path === '/employees') return 'Employees Directory';
+    if (path === '/offices') return 'Office Locations';
+    if (path === '/users') return 'Employees Directory';
     if (path === '/chat') return 'Team Chat & Direct Messages';
     if (path === '/meetings' || path.startsWith('/meetings')) return 'Video Meetings & Calls';
     if (path === '/settings') return 'System Settings';
@@ -409,7 +404,9 @@ const AppShell = () => {
     if (path === '/feature/hrms/employees') return 'Employee Directory';
     if (path === '/feature/hrms/contractors') return 'Contractual & Third-Party Workforce';
     if (path === '/feature/hrms/departments') return 'Departments & Designations';
+    if (path === '/feature/hrms/offices') return 'Office Locations';
     if (path === '/feature/hrms/attendance') return 'Attendance & Timekeeping';
+    if (path === '/feature/hrms/work-updates') return 'Periodic Work Updates';
     if (path === '/feature/hrms/overtime') return 'Overtime (OT) Management & Approvals';
     if (path === '/feature/hrms/leaves') return 'Leave Management';
     if (path === '/feature/hrms/payroll') return 'Payroll & Compensation';
@@ -682,6 +679,7 @@ const AppShell = () => {
 
         {/* Page Content */}
         <div className="page-content">
+          <WorkUpdateReminderBanner />
           <Outlet context={{ activeRole, activeAgent, setCallState, setCallData, socket: socketInstance }} />
         </div>
       </div>

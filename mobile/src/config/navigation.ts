@@ -5,7 +5,7 @@ import {
   ClipboardList, History, Upload, UserPlus, ShoppingBag, Laptop, Receipt,
   MessageSquare, Scale, Mail, Phone, Zap, GitMerge,
   Sliders, Tag, Globe, ShieldAlert, Code2, Trophy, Bot, Timer, Briefcase,
-  Shield, Ticket, MapPin, Calculator, Headphones
+  Shield, Ticket, MapPin, Calculator, Headphones, ClipboardCheck
 } from 'lucide-react-native';
 import React from 'react';
 
@@ -42,12 +42,13 @@ export const adminNavItems: NavItem[] = [
   { to: '/(app)/leads/mails', icon: Mail, label: 'Email Templates' },
 
   { isHeader: true, label: 'Administration' },
+  { to: '/(app)/hrms/employees', icon: Users, label: 'Employees' },
+  { to: '/(app)/hrms/offices', icon: MapPin, label: 'Office Locations' },
   {
     isDropdown: true,
     icon: Shield,
     label: 'CRM Settings',
     subItems: [
-      { to: '/(app)/shared/users', icon: UserCheck, label: 'User Management' },
       { to: '/(app)/leads/custom-fields', icon: Sliders, label: 'Custom Fields' },
       { to: '/(app)/leads/tags', icon: Tag, label: 'Tags & Badges' },
       { to: '/(app)/leads/deduplicate', icon: GitMerge, label: 'Lead Deduplication' },
@@ -98,6 +99,7 @@ export const hrmsNavItems: NavItem[] = [
   { to: '/(app)/hrms/employees', icon: Users, label: 'Employees' },
   { to: '/(app)/hrms/contractors', icon: Briefcase, label: 'Contractors & Vendors' },
   { to: '/(app)/hrms/attendance', icon: Clock, label: 'Attendance' },
+  { to: '/(app)/hrms/work-updates', icon: ClipboardCheck, label: 'Work Updates' },
   { to: '/(app)/hrms/overtime', icon: Timer, label: 'Overtime (OT)' },
   { to: '/(app)/hrms/leaves', icon: CalendarDays, label: 'Leave Requests' },
   { to: '/(app)/hrms/payroll', icon: Wallet, label: 'Payroll & Salaries' },
@@ -114,9 +116,9 @@ export const hrmsNavItems: NavItem[] = [
     label: 'HR Settings',
     subItems: [
       { to: '/(app)/hrms/departments', icon: Building, label: 'Departments' },
+      { to: '/(app)/hrms/offices', icon: MapPin, label: 'Office Locations' },
       { to: '/(app)/hrms/holidays', icon: CalendarHeart, label: 'Holiday Calendar' },
       { to: '/(app)/hrms/payroll?tab=structures', icon: Sliders, label: 'Salary Structures' },
-      { to: '/(app)/shared/users', icon: UserCheck, label: 'User Roles' },
     ],
   },
   { to: '/(app)/shared/tracking-map', icon: MapPin, label: 'Live Location Map' },
@@ -127,6 +129,7 @@ export const hrmsEmployeeNavItems: NavItem[] = [
   { isHeader: true, label: 'Self Service' },
   { to: '/(app)/hrms', icon: LayoutDashboard, label: 'My Dashboard' },
   { to: '/(app)/hrms/attendance', icon: Clock, label: 'My Attendance' },
+  { to: '/(app)/hrms/work-updates', icon: ClipboardCheck, label: 'My Work Updates' },
   { to: '/(app)/hrms/overtime', icon: Timer, label: 'My Overtime' },
   { to: '/(app)/hrms/leaves', icon: CalendarDays, label: 'My Leaves' },
   { to: '/(app)/hrms/payroll', icon: Wallet, label: 'My Payslips' },
@@ -158,12 +161,8 @@ export const inventoryNavItems: NavItem[] = [
   { to: '/(app)/shared/tracking-map', icon: MapPin, label: 'Live Location Map' },
 
   { isHeader: true, label: 'Administration' },
-  {
-    isDropdown: true,
-    icon: Shield,
-    label: 'Inventory Settings',
-    subItems: [{ to: '/(app)/shared/users', icon: UserCheck, label: 'User Access' }],
-  },
+  { to: '/(app)/hrms/employees', icon: Users, label: 'Employees' },
+  { to: '/(app)/hrms/offices', icon: MapPin, label: 'Office Locations' },
   { to: '/(app)/shared/settings', icon: Settings, label: 'Settings' },
 ];
 
@@ -186,12 +185,8 @@ export const accountingNavItems: NavItem[] = [
   { to: '/(app)/shared/tracking-map', icon: MapPin, label: 'Live Location Map' },
 
   { isHeader: true, label: 'Administration' },
-  {
-    isDropdown: true,
-    icon: Shield,
-    label: 'Accounting Settings',
-    subItems: [{ to: '/(app)/shared/users', icon: UserCheck, label: 'User Access' }],
-  },
+  { to: '/(app)/hrms/employees', icon: Users, label: 'Employees' },
+  { to: '/(app)/hrms/offices', icon: MapPin, label: 'Office Locations' },
   { to: '/(app)/shared/settings', icon: Settings, label: 'Settings' },
 ];
 
@@ -205,12 +200,8 @@ export const servicedeskNavItems: NavItem[] = [
   { to: '/(app)/shared/tracking-map', icon: MapPin, label: 'Live Location Map' },
 
   { isHeader: true, label: 'Administration' },
-  {
-    isDropdown: true,
-    icon: Shield,
-    label: 'Service Settings',
-    subItems: [{ to: '/(app)/shared/users', icon: UserCheck, label: 'Agents & Roles' }],
-  },
+  { to: '/(app)/hrms/employees', icon: Users, label: 'Employees' },
+  { to: '/(app)/hrms/offices', icon: MapPin, label: 'Office Locations' },
   { to: '/(app)/shared/settings', icon: Settings, label: 'Settings' },
 ];
 
@@ -225,6 +216,7 @@ export const messagingNavItems: NavItem[] = [
   { to: '/(app)/shared/tracking-map', icon: MapPin, label: 'Live Location Map' },
 
   { isHeader: true, label: 'System' },
+  { to: '/(app)/hrms/employees', icon: Users, label: 'Employees' },
   { to: '/(app)/shared/settings', icon: Settings, label: 'Settings' },
 ];
 
@@ -313,6 +305,7 @@ export function getHeaderTitle(pathname: string): string {
   if (pathname === '/hrms/employees') return 'Employee Directory';
   if (pathname === '/hrms/contractors') return 'Contractors & Vendors';
   if (pathname === '/hrms/attendance') return 'Attendance & Biometrics';
+  if (pathname === '/hrms/work-updates') return 'Work Updates';
   if (pathname === '/hrms/overtime') return 'Overtime (OT) Management';
   if (pathname === '/hrms/leaves') return 'Leave Management';
   if (pathname === '/hrms/payroll') return 'Payroll & Salaries';
@@ -321,6 +314,7 @@ export function getHeaderTitle(pathname: string): string {
   if (pathname === '/hrms/recruitment') return 'Recruitment (ATS)';
   if (pathname === '/hrms/bulk-operations') return 'Bulk Operations';
   if (pathname === '/hrms/departments') return 'Departments & Designations';
+  if (pathname === '/hrms/offices') return 'Office Locations';
   if (pathname === '/hrms/holidays') return 'Holiday Calendar';
 
   if (pathname === '/inventory') return 'Inventory Dashboard';
@@ -361,7 +355,7 @@ export function getHeaderTitle(pathname: string): string {
   if (pathname === '/shared/chat') return 'Team Chat';
   if (pathname === '/shared/meetings') return 'Video Meetings';
   if (pathname === '/shared/contacts') return 'Contacts Directory';
-  if (pathname === '/shared/users') return 'User Management';
+  if (pathname === '/shared/users') return 'Employee Directory';
   if (pathname === '/shared/settings') return 'System Settings';
   if (pathname === '/shared/tracking-map') return 'Live Location Map';
   return 'Dhurandhar ERP';
@@ -485,15 +479,27 @@ export interface SegregatedMoreItem {
   to: string;
   label: string;
   icon: React.ComponentType<any>;
-  badgeKey?: 'tasks' | 'approvals' | 'contacts' | 'live';
+  badgeKey?:
+    | 'tasks'
+    | 'approvals'
+    | 'contacts'
+    | 'live'
+    | 'leaves'
+    | 'overtime'
+    | 'contractors'
+    | 'assets'
+    | 'recruitment'
+    | 'work_updates';
   subtitle?: string;
   accentColor?: string;
+  showDivider?: boolean;
 }
 
 export interface SegregatedMoreSection {
   id: string;
   title: string;
   layout: 'bento' | 'two-col' | 'list';
+  rightCounterKey?: 'hrms_approvals';
   items: SegregatedMoreItem[];
 }
 
@@ -591,11 +597,154 @@ export function getSegregatedMoreSections(role: string, activeApp: string): Segr
         title: 'Administration',
         layout: 'list',
         items: [
-          { to: '/(app)/shared/users', label: 'User Management', icon: UserCheck },
+          { to: '/(app)/hrms/employees', label: 'Employees', icon: Users },
+          { to: '/(app)/hrms/offices', label: 'Office Locations', icon: MapPin },
           { to: '/(app)/leads/custom-fields', label: 'Custom Fields', icon: Sliders },
           { to: '/(app)/leads/tags', label: 'Tags & Badges', icon: Tag },
           { to: '/(app)/leads/deduplicate', label: 'Lead Deduplication', icon: GitMerge },
           { to: '/(app)/shared/settings', label: 'System Settings', icon: Settings },
+        ],
+      },
+    ];
+  }
+
+  if (role !== 'Superadmin' && activeApp === 'hrms') {
+    if (role === 'Employee' || role === 'Sales Associate') {
+      return [
+        {
+          id: 'ess_self',
+          title: 'Self Service',
+          layout: 'list',
+          items: [
+            { to: '/(app)/hrms/work-updates', label: 'My Work Updates', subtitle: 'Progress notes, media & GPS', icon: ClipboardCheck, badgeKey: 'work_updates', accentColor: '#1D4ED8' },
+            { to: '/(app)/hrms/overtime', label: 'My Overtime', subtitle: 'Claim & review extra hours', icon: Timer, accentColor: '#1D4ED8' },
+            { to: '/(app)/hrms/leaves', label: 'My Leaves', subtitle: 'Balances & time-off requests', icon: CalendarDays, accentColor: '#1D4ED8' },
+            { to: '/(app)/hrms/payroll', label: 'My Payslips', subtitle: 'Monthly statements & tax', icon: Wallet },
+            { to: '/(app)/hrms/assets', label: 'My IT Assets', subtitle: 'Assigned hardware & devices', icon: Laptop },
+            { to: '/(app)/hrms/holidays', label: 'Holidays', subtitle: 'Annual holiday calendar', icon: CalendarHeart },
+          ],
+        },
+        {
+          id: 'ess_sys',
+          title: 'System',
+          layout: 'list',
+          items: [
+            { to: '/(app)/shared/tracking-map', label: 'Live Location Map', subtitle: 'Field GPS telemetry', icon: MapPin, badgeKey: 'live' },
+            { to: '/(app)/shared/settings', label: 'System Settings', subtitle: 'Preferences & offline sync', icon: Settings },
+          ],
+        },
+      ];
+    }
+
+    return [
+      {
+        id: 'hrms_approvals',
+        title: 'Approvals & Requests',
+        layout: 'list',
+        rightCounterKey: 'hrms_approvals',
+        items: [
+          {
+            to: '/(app)/hrms/leaves',
+            label: 'Leave Requests Inbox',
+            subtitle: 'Annual, sick & comp-off',
+            icon: CalendarDays,
+            badgeKey: 'leaves',
+            accentColor: '#1D4ED8',
+          },
+          {
+            to: '/(app)/hrms/overtime',
+            label: 'Overtime Review Queue',
+            subtitle: 'Shift extensions & logs',
+            icon: Timer,
+            badgeKey: 'overtime',
+            accentColor: '#1D4ED8',
+          },
+        ],
+      },
+      {
+        id: 'hrms_workforce',
+        title: 'Workforce & Operations',
+        layout: 'list',
+        items: [
+          {
+            to: '/(app)/hrms/work-updates',
+            label: 'Periodic Work Updates',
+            subtitle: 'Intervals, team check-ins & GPS',
+            icon: ClipboardCheck,
+            badgeKey: 'work_updates',
+            accentColor: '#1D4ED8',
+          },
+          {
+            to: '/(app)/hrms/contractors',
+            label: 'Contractors & Vendors Directory',
+            subtitle: 'External agencies & SLAs',
+            icon: Briefcase,
+            badgeKey: 'contractors',
+          },
+          {
+            to: '/(app)/hrms/assets',
+            label: 'Asset Management',
+            subtitle: 'Laptops, IDs & hardware',
+            icon: Laptop,
+            badgeKey: 'assets',
+          },
+          {
+            to: '/(app)/hrms/recruitment',
+            label: 'Recruitment Pipeline',
+            subtitle: 'Openings & interview stages',
+            icon: UserPlus,
+            badgeKey: 'recruitment',
+          },
+          {
+            to: '/(app)/hrms/bulk-operations',
+            label: 'Bulk Operations',
+            subtitle: 'CSV imports & mass onboarding',
+            icon: Upload,
+          },
+          {
+            to: '/(app)/shared/tracking-map',
+            label: 'Live Location Map',
+            subtitle: 'GPS travel trail & check-ins',
+            icon: MapPin,
+            badgeKey: 'live',
+          },
+        ],
+      },
+      {
+        id: 'hrms_config',
+        title: 'Configuration',
+        layout: 'list',
+        items: [
+          {
+            to: '/(app)/hrms/holidays',
+            label: 'Shift & Holiday Policies',
+            subtitle: 'Rosters, grace periods & calendars',
+            icon: CalendarHeart,
+          },
+          {
+            to: '/(app)/hrms/departments',
+            label: 'Departments & Designations',
+            subtitle: 'Org units & reporting lines',
+            icon: Building,
+          },
+          {
+            to: '/(app)/hrms/offices',
+            label: 'Office Locations',
+            subtitle: 'Addresses, GPS coordinates & geofencing',
+            icon: MapPin,
+          },
+          {
+            to: '/(app)/hrms/payroll?tab=structures',
+            label: 'Payroll Rules & Structures',
+            subtitle: 'Packages, templates & deductions',
+            icon: Sliders,
+          },
+          {
+            to: '/(app)/shared/settings',
+            label: 'System Settings',
+            subtitle: 'App preferences & updates',
+            icon: Settings,
+          },
         ],
       },
     ];

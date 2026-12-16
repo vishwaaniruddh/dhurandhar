@@ -9,8 +9,11 @@ const HRMSContext = createContext(null);
 export const HRMSProvider = ({ children }) => {
   const toast = useToast();
 
-  let activeRole = 'Admin/Manager';
-  let activeAgent = 'Emily Davis';
+  const { user } = useAuth();
+  const tenantId = localStorage.getItem('crm_tenant_id') || '1';
+
+  let activeRole = user?.role || 'Employee';
+  let activeAgent = user ? `${user.first_name || ''} ${user.last_name || ''}`.trim() : '';
   try {
     const context = useOutletContext();
     if (context) {
@@ -20,9 +23,6 @@ export const HRMSProvider = ({ children }) => {
   } catch {
     // Not in outlet context
   }
-
-  const { user } = useAuth();
-  const tenantId = localStorage.getItem('crm_tenant_id') || '1';
 
   return (
     <HRMSContext.Provider value={{

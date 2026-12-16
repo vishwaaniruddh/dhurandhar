@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { apiBaseUrl, basePath } from '../../../utils/env.js';
 import { useHRMS } from '../context/HRMSContext';
 import { useAuth } from '../../../context/AuthContext';
+import { useConfirm } from '../../../components/NotificationContext';
 import {
   Plus, Play, Check, ChevronLeft, ChevronRight,
   Search, RefreshCw, DollarSign, Settings,
@@ -88,6 +89,7 @@ const Payroll = () => {
   const { t: _t } = useI18n();
   const { toast, tenantId } = useHRMS();
   const { user } = useAuth();
+  const confirm = useConfirm();
   const isHRMSAdmin = ['Admin', 'Manager', 'Superadmin'].includes(user?.role);
 
   const [searchParams, setSearchParams] = useSearchParams();
@@ -243,7 +245,19 @@ const Payroll = () => {
   }, [activeTab, fetchPayroll, fetchStructures, fetchTemplates, fetchComponents]);
 
   // Run Payroll Action
-  const handleRunPayroll = () => {
+  const handleRunPayroll = async () => {
+    const paidCount = payrollData.filter(r => r.status === 'Paid').length;
+    const processedCount = payrollData.filter(r => r.status !== 'Paid').length;
+    if (payrollData.length > 0) {
+      const ok = await confirm(
+        paidCount > 0
+          ? `Re-run payroll for ${new Date(selectedYear, selectedMonth - 1).toLocaleString('en-US', { month: 'long', year: 'numeric' })}? ${paidCount} already-Paid record(s) will remain untouched; ${processedCount} unpaid/pending record(s) and any newly structured staff will be updated.`
+          : `Re-run payroll for ${new Date(selectedYear, selectedMonth - 1).toLocaleString('en-US', { month: 'long', year: 'numeric' })}? Existing unpaid records and any newly structured staff will be recalculated.`,
+        _t("Run Payroll")
+      );
+      if (!ok) return;
+    }
+
     setProcessing(true);
     fetch(`${apiBaseUrl}/hrms/payroll?action=run`, {
       method: 'POST',
@@ -253,7 +267,7 @@ const Payroll = () => {
       .then(r => r.json())
       .then(data => {
         if (data.success) {
-          toast.success(data.message || 'Payroll generated successfully with overtime and custom structures.');
+          toast.success(data.message || 'Payroll generated successfully.');
           fetchPayroll();
         } else {
           toast.error(data.error || 'Failed to run payroll.');

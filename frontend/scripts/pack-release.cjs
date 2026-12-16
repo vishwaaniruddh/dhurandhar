@@ -70,11 +70,23 @@ const dynamicScript = `
       }
       const routerPaths = [
         '/superadmin/tenants',
+        '/superadmin/users',
+        '/superadmin/apps',
+        '/superadmin/analytics',
+        '/superadmin/comparison',
+        '/superadmin/db-sync',
+        '/superadmin/app-releases',
+        '/superadmin/contacts',
         '/sa/dashboard',
         '/sa/leads',
         '/sa/pipeline',
         '/sa/tasks',
         '/sa/sales',
+        '/select-app',
+        '/reset-password',
+        '/employees',
+        '/offices',
+        '/tracking',
         '/login',
         '/leads',
         '/pipeline',
@@ -83,6 +95,8 @@ const dynamicScript = `
         '/users',
         '/reports',
         '/settings',
+        '/chat',
+        '/meetings',
         '/help'
       ];
       let basePath = '';
@@ -92,6 +106,16 @@ const dynamicScript = `
           basePath = path.slice(0, -rPath.length);
           matched = true;
           break;
+        }
+      }
+      if (!matched) {
+        const prefixIdx = ['/feature/', '/superadmin/', '/meetings/']
+          .map((p) => path.indexOf(p))
+          .filter((idx) => idx !== -1)
+          .sort((a, b) => a - b)[0];
+        if (prefixIdx !== undefined) {
+          basePath = path.slice(0, prefixIdx);
+          matched = true;
         }
       }
       if (!matched && path !== '/') {

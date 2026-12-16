@@ -91,6 +91,7 @@ const validatePhone = (phone) => {
 const Users = () => {
   const { t: _t } = useI18n();
   const [users, setUsers] = useState(defaultUsers);
+  const [offices, setOffices] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingUserId, setEditingUserId] = useState(null);
@@ -109,6 +110,7 @@ const Users = () => {
     assigned_apps: [],
     is_active: true,
     sync_to_hrms: false,
+    office_id: '',
     employee_id: null,
     emp_code: null
   });
@@ -175,6 +177,12 @@ const Users = () => {
 
   useEffect(() => {
     fetchUsers();
+    crmFetch(`${apiBaseUrl}/hrms/offices`)
+      .then(res => res.json())
+      .then(data => {
+        if (data.success && Array.isArray(data.data)) setOffices(data.data);
+      })
+      .catch(() => {});
   }, []);
 
   // Handle file select
@@ -187,6 +195,7 @@ const Users = () => {
   };
 
   const handleOpenAddModal = () => {
+    const defaultOffice = offices.find(o => Number(o.is_default) === 1) || offices[0];
     setForm({
       first_name: '',
       last_name: '',
@@ -198,7 +207,8 @@ const Users = () => {
       role: 'Sales Associate',
       assigned_apps: [],
       is_active: true,
-      sync_to_hrms: false,
+      sync_to_hrms: Boolean(defaultOffice),
+      office_id: defaultOffice ? String(defaultOffice.id) : '',
       employee_id: null,
       emp_code: null
     });
@@ -223,6 +233,7 @@ const Users = () => {
       assigned_apps: user.assigned_apps || [],
       is_active: Number(user.is_active ?? 1) !== 0,
       sync_to_hrms: Boolean(user.employee_id),
+      office_id: user.office_id ? String(user.office_id) : '',
       employee_id: user.employee_id || null,
       emp_code: user.emp_code || null
     });
@@ -301,6 +312,9 @@ const Users = () => {
     formData.append('assigned_apps', JSON.stringify(form.assigned_apps));
     formData.append('is_active', form.is_active ? '1' : '0');
     formData.append('sync_to_hrms', form.sync_to_hrms ? '1' : '0');
+    if (form.office_id) {
+      formData.append('office_id', form.office_id);
+    }
     
     if (form.password) {
       formData.append('password', form.password);
@@ -396,6 +410,7 @@ const Users = () => {
       assigned_apps: [],
       is_active: true,
       sync_to_hrms: false,
+      office_id: '',
       employee_id: null,
       emp_code: null
     });
@@ -553,6 +568,15 @@ const Users = () => {
                               {user.emp_code}
                             </span>
                           )}
+                          {user.office_name ? (
+                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                              {user.office_name}
+                            </span>
+                          ) : offices.length > 0 ? (
+                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">
+                              {_t("No Office")}
+                            </span>
+                          ) : null}
                           {Number(user.is_active ?? 1) === 0 && (
                             <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
                               {_t("Disabled")}
@@ -727,6 +751,26 @@ const Users = () => {
                   </label>
                 )}
               </div>
+
+              {offices.length > 0 && (
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-neutral-600">
+                    {_t("Assigned Office (HRMS & Attendance)")}
+                  </label>
+                  <Select
+                    value={form.office_id}
+                    onChange={(e) => setForm({ ...form, office_id: e.target.value, sync_to_hrms: Boolean(e.target.value) || form.sync_to_hrms })}
+                    className="bg-white"
+                  >
+                    <option value="">{_t("Select Office...")}</option>
+                    {offices.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {o.name}{o.city ? ` (${o.city})` : ''}{Number(o.is_default) === 1 ? ' — Default' : ''}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">

@@ -59,6 +59,13 @@ export interface StoredStatusEventRow {
 
 let dbPromise: Promise<SQLite.SQLiteDatabase | null> | null = null;
 let legacyMigrated = false;
+let dbMutex: Promise<unknown> = Promise.resolve();
+
+function withDbLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = dbMutex.then(fn, fn);
+  dbMutex = run.catch(() => {});
+  return run;
+}
 
 async function initDb(): Promise<SQLite.SQLiteDatabase | null> {
   if (Platform.OS === 'web') return null;
@@ -111,7 +118,7 @@ async function initDb(): Promise<SQLite.SQLiteDatabase | null> {
   }
 }
 
-export async function getTrackingDb(): Promise<SQLite.SQLiteDatabase | null> {
+async function ensureDbLocked(): Promise<SQLite.SQLiteDatabase | null> {
   if (!dbPromise) {
     dbPromise = initDb();
   }
@@ -123,162 +130,39 @@ export async function getTrackingDb(): Promise<SQLite.SQLiteDatabase | null> {
   return db;
 }
 
+export async function getTrackingDb(): Promise<SQLite.SQLiteDatabase | null> {
+  return withDbLock(() => ensureDbLocked());
+}
+
 export async function setTrackingMeta(key: string, value: string): Promise<void> {
-  const db = await getTrackingDb();
-  if (!db) return;
-  try {
-    await db.runAsync(
-      'INSERT INTO tracking_kv_meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v',
-      [key, value]
-    );
-  } catch {
-    // ignore metadata failure
-  }
+  await withDbLock(async () => {
+    const db = await ensureDbLocked();
+    if (!db) return;
+    try {
+      await db.runAsync(
+        'INSERT INTO tracking_kv_meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v',
+        [key, value]
+      );
+    } catch {
+      // ignore metadata failure
+    }
+  });
 }
 
 export async function getTrackingMeta(key: string): Promise<string | null> {
-  const db = await getTrackingDb();
-  if (!db) return null;
-  try {
-    const row = await db.getFirstAsync<{ v: string }>('SELECT v FROM tracking_kv_meta WHERE k = ? LIMIT 1', [key]);
-    return row?.v ?? null;
-  } catch {
-    return null;
-  }
-}
-
-export async function migrateLegacyOfflineQueue(userId: number): Promise<void> {
-  if (legacyMigrated || Platform.OS === 'web' || userId <= 0) return;
-  legacyMigrated = true;
-  try {
-    const raw = await getStorageItem(LEGACY_QUEUE_KEY);
-    if (!raw) return;
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length > 0) {
-      const normalized: QueuedPointInput[] = [];
-      for (const item of parsed) {
-        if (!item || typeof item.latitude !== 'number' || typeof item.longitude !== 'number') continue;
-        const parsedMs = item.captured_at ? Date.parse(String(item.captured_at).replace(' ', 'T')) : NaN;
-        const tsMs = Number.isFinite(parsedMs) ? parsedMs : Date.now();
-        normalized.push({
-          latitude: item.latitude,
-          longitude: item.longitude,
-          accuracy: item.accuracy ?? null,
-          altitude: item.altitude ?? null,
-          speed: item.speed ?? null,
-          heading: item.heading ?? null,
-          address: item.address ?? null,
-          source: 'offline_sync',
-          request_id: item.request_id ?? null,
-          app_state: item.app_state ?? 'background',
-          device_os: item.device_os ?? Platform.OS,
-          permission_mode: item.permission_mode === 'always' || item.permission_mode === 'while_using' || item.permission_mode === 'denied'
-            ? item.permission_mode
-            : 'while_using',
-          captured_at: Number.isFinite(parsedMs) ? String(item.captured_at) : new Date(tsMs).toISOString(),
-          ts_ms: tsMs,
-        });
-      }
-      if (normalized.length > 0) {
-        await enqueueLocationPoints(userId, normalized);
-      }
+  return withDbLock(async () => {
+    const db = await ensureDbLocked();
+    if (!db) return null;
+    try {
+      const row = await db.getFirstAsync<{ v: string }>('SELECT v FROM tracking_kv_meta WHERE k = ? LIMIT 1', [key]);
+      return row?.v ?? null;
+    } catch {
+      return null;
     }
-    await removeStorageItem(LEGACY_QUEUE_KEY);
-  } catch {
-    // ignore malformed legacy data
-  }
-}
-
-export async function enqueueLocationPoints(userId: number, points: QueuedPointInput[]): Promise<number> {
-  const db = await getTrackingDb();
-  if (!db || userId <= 0 || points.length === 0) return 0;
-
-  const now = Date.now();
-  await db.withTransactionAsync(async () => {
-    for (const p of points) {
-      await db.runAsync(
-        `INSERT INTO location_points_queue (
-          user_id, latitude, longitude, accuracy, altitude, speed, heading,
-          address, source, request_id, app_state, device_os, permission_mode,
-          captured_at, ts_ms, attempts, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
-        [
-          userId,
-          p.latitude,
-          p.longitude,
-          p.accuracy ?? null,
-          p.altitude ?? null,
-          p.speed ?? null,
-          p.heading ?? null,
-          p.address ?? null,
-          p.source,
-          p.request_id ?? null,
-          p.app_state ?? null,
-          p.device_os ?? Platform.OS,
-          p.permission_mode,
-          p.captured_at,
-          p.ts_ms,
-          now,
-        ]
-      );
-    }
-
-    // Cap offline table cleanly without dropping newest travel fixes
-    await db.runAsync(
-      `DELETE FROM location_points_queue
-       WHERE user_id = ? AND id NOT IN (
-         SELECT id FROM location_points_queue WHERE user_id = ? ORDER BY ts_ms DESC, id DESC LIMIT ?
-       )`,
-      [userId, userId, MAX_QUEUED_POINTS]
-    );
   });
-
-  return getPendingPointCount(userId);
 }
 
-export async function enqueueStatusEvent(userId: number, event: StatusEventInput): Promise<void> {
-  const db = await getTrackingDb();
-  if (!db || userId <= 0) return;
-
-  try {
-    // Avoid spamming duplicate consecutive transition events
-    const last = await db.getFirstAsync<{ event_type: string; ts_ms: number }>(
-      'SELECT event_type, ts_ms FROM location_status_events WHERE user_id = ? ORDER BY id DESC LIMIT 1',
-      [userId]
-    );
-    if (last && last.event_type === event.event_type && Math.abs(event.ts_ms - last.ts_ms) < 60000) {
-      return;
-    }
-
-    await db.runAsync(
-      `INSERT INTO location_status_events (
-        user_id, event_type, permission_mode, services_enabled, details, occurred_at, ts_ms
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [
-        userId,
-        event.event_type,
-        event.permission_mode,
-        event.services_enabled ? 1 : 0,
-        event.details ?? null,
-        event.occurred_at,
-        event.ts_ms,
-      ]
-    );
-
-    await db.runAsync(
-      `DELETE FROM location_status_events
-       WHERE user_id = ? AND id NOT IN (
-         SELECT id FROM location_status_events WHERE user_id = ? ORDER BY id DESC LIMIT ?
-       )`,
-      [userId, userId, MAX_QUEUED_EVENTS]
-    );
-  } catch {
-    // ignore sqlite write failure
-  }
-}
-
-export async function getPendingPointCount(userId: number): Promise<number> {
-  const db = await getTrackingDb();
+async function _getPendingPointCountLocked(db: SQLite.SQLiteDatabase | null, userId: number): Promise<number> {
   if (!db || userId <= 0) return 0;
   try {
     const row = await db.getFirstAsync<{ cnt: number }>(
@@ -291,52 +175,263 @@ export async function getPendingPointCount(userId: number): Promise<number> {
   }
 }
 
-export async function getPendingPointBatch(userId: number, limit = 100): Promise<StoredLocationPointRow[]> {
-  const db = await getTrackingDb();
-  if (!db || userId <= 0) return [];
-  try {
-    return await db.getAllAsync<StoredLocationPointRow>(
-      'SELECT * FROM location_points_queue WHERE user_id = ? ORDER BY ts_ms ASC, id ASC LIMIT ?',
-      [userId, limit]
-    );
-  } catch {
-    return [];
+async function _enqueueLocationPointsLocked(
+  db: SQLite.SQLiteDatabase | null,
+  userId: number,
+  points: QueuedPointInput[]
+): Promise<number> {
+  if (!db || userId <= 0 || points.length === 0) {
+    return _getPendingPointCountLocked(db, userId);
   }
+
+  const now = Date.now();
+  try {
+    await db.withTransactionAsync(async () => {
+      for (const p of points) {
+        await db.runAsync(
+          `INSERT INTO location_points_queue (
+            user_id, latitude, longitude, accuracy, altitude, speed, heading,
+            address, source, request_id, app_state, device_os, permission_mode,
+            captured_at, ts_ms, attempts, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+          [
+            userId,
+            p.latitude,
+            p.longitude,
+            p.accuracy ?? null,
+            p.altitude ?? null,
+            p.speed ?? null,
+            p.heading ?? null,
+            p.address ?? null,
+            p.source,
+            p.request_id ?? null,
+            p.app_state ?? null,
+            p.device_os ?? Platform.OS,
+            p.permission_mode,
+            p.captured_at,
+            p.ts_ms,
+            now,
+          ]
+        );
+      }
+
+      // Cap offline table cleanly without dropping newest travel fixes
+      await db.runAsync(
+        `DELETE FROM location_points_queue
+         WHERE user_id = ? AND id NOT IN (
+           SELECT id FROM location_points_queue WHERE user_id = ? ORDER BY ts_ms DESC, id DESC LIMIT ?
+         )`,
+        [userId, userId, MAX_QUEUED_POINTS]
+      );
+    });
+  } catch {
+    // Fallback to sequential inserts if WAL transaction state had an external interruption
+    for (const p of points) {
+      try {
+        await db.runAsync(
+          `INSERT INTO location_points_queue (
+            user_id, latitude, longitude, accuracy, altitude, speed, heading,
+            address, source, request_id, app_state, device_os, permission_mode,
+            captured_at, ts_ms, attempts, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+          [
+            userId,
+            p.latitude,
+            p.longitude,
+            p.accuracy ?? null,
+            p.altitude ?? null,
+            p.speed ?? null,
+            p.heading ?? null,
+            p.address ?? null,
+            p.source,
+            p.request_id ?? null,
+            p.app_state ?? null,
+            p.device_os ?? Platform.OS,
+            p.permission_mode,
+            p.captured_at,
+            p.ts_ms,
+            now,
+          ]
+        );
+      } catch {
+        // ignore single-row write failure
+      }
+    }
+  }
+
+  return _getPendingPointCountLocked(db, userId);
+}
+
+export async function migrateLegacyOfflineQueue(userId: number): Promise<void> {
+  if (legacyMigrated || Platform.OS === 'web' || userId <= 0) return;
+  legacyMigrated = true;
+  await withDbLock(async () => {
+    try {
+      const raw = await getStorageItem(LEGACY_QUEUE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const normalized: QueuedPointInput[] = [];
+        for (const item of parsed) {
+          if (!item || typeof item.latitude !== 'number' || typeof item.longitude !== 'number') continue;
+          const parsedMs = item.captured_at ? Date.parse(String(item.captured_at).replace(' ', 'T')) : NaN;
+          const tsMs = Number.isFinite(parsedMs) ? parsedMs : Date.now();
+          normalized.push({
+            latitude: item.latitude,
+            longitude: item.longitude,
+            accuracy: item.accuracy ?? null,
+            altitude: item.altitude ?? null,
+            speed: item.speed ?? null,
+            heading: item.heading ?? null,
+            address: item.address ?? null,
+            source: 'offline_sync',
+            request_id: item.request_id ?? null,
+            app_state: item.app_state ?? 'background',
+            device_os: item.device_os ?? Platform.OS,
+            permission_mode: item.permission_mode === 'always' || item.permission_mode === 'while_using' || item.permission_mode === 'denied'
+              ? item.permission_mode
+              : 'while_using',
+            captured_at: Number.isFinite(parsedMs) ? String(item.captured_at) : new Date(tsMs).toISOString(),
+            ts_ms: tsMs,
+          });
+        }
+        if (normalized.length > 0) {
+          const db = await ensureDbLocked();
+          await _enqueueLocationPointsLocked(db, userId, normalized);
+        }
+      }
+      await removeStorageItem(LEGACY_QUEUE_KEY);
+    } catch {
+      // ignore malformed legacy data
+    }
+  });
+}
+
+export async function enqueueLocationPoints(userId: number, points: QueuedPointInput[]): Promise<number> {
+  return withDbLock(async () => {
+    const db = await ensureDbLocked();
+    return _enqueueLocationPointsLocked(db, userId, points);
+  });
+}
+
+export async function enqueueStatusEvent(userId: number, event: StatusEventInput): Promise<void> {
+  await withDbLock(async () => {
+    const db = await ensureDbLocked();
+    if (!db || userId <= 0) return;
+
+    try {
+      // Avoid spamming duplicate consecutive transition events
+      const last = await db.getFirstAsync<{ event_type: string; ts_ms: number }>(
+        'SELECT event_type, ts_ms FROM location_status_events WHERE user_id = ? ORDER BY id DESC LIMIT 1',
+        [userId]
+      );
+      if (last && last.event_type === event.event_type && Math.abs(event.ts_ms - last.ts_ms) < 60000) {
+        return;
+      }
+
+      await db.runAsync(
+        `INSERT INTO location_status_events (
+          user_id, event_type, permission_mode, services_enabled, details, occurred_at, ts_ms
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          userId,
+          event.event_type,
+          event.permission_mode,
+          event.services_enabled ? 1 : 0,
+          event.details ?? null,
+          event.occurred_at,
+          event.ts_ms,
+        ]
+      );
+
+      await db.runAsync(
+        `DELETE FROM location_status_events
+         WHERE user_id = ? AND id NOT IN (
+           SELECT id FROM location_status_events WHERE user_id = ? ORDER BY id DESC LIMIT ?
+         )`,
+        [userId, userId, MAX_QUEUED_EVENTS]
+      );
+    } catch {
+      // ignore sqlite write failure
+    }
+  });
+}
+
+export async function getPendingPointCount(userId: number): Promise<number> {
+  return withDbLock(async () => {
+    const db = await ensureDbLocked();
+    return _getPendingPointCountLocked(db, userId);
+  });
+}
+
+export async function getPendingPointBatch(userId: number, limit = 100): Promise<StoredLocationPointRow[]> {
+  return withDbLock(async () => {
+    const db = await ensureDbLocked();
+    if (!db || userId <= 0) return [];
+    try {
+      return await db.getAllAsync<StoredLocationPointRow>(
+        'SELECT * FROM location_points_queue WHERE user_id = ? ORDER BY ts_ms ASC, id ASC LIMIT ?',
+        [userId, limit]
+      );
+    } catch {
+      return [];
+    }
+  });
 }
 
 export async function getPendingEventBatch(userId: number, limit = 50): Promise<StoredStatusEventRow[]> {
-  const db = await getTrackingDb();
-  if (!db || userId <= 0) return [];
-  try {
-    return await db.getAllAsync<StoredStatusEventRow>(
-      'SELECT * FROM location_status_events WHERE user_id = ? ORDER BY ts_ms ASC, id ASC LIMIT ?',
-      [userId, limit]
-    );
-  } catch {
-    return [];
-  }
+  return withDbLock(async () => {
+    const db = await ensureDbLocked();
+    if (!db || userId <= 0) return [];
+    try {
+      return await db.getAllAsync<StoredStatusEventRow>(
+        'SELECT * FROM location_status_events WHERE user_id = ? ORDER BY ts_ms ASC, id ASC LIMIT ?',
+        [userId, limit]
+      );
+    } catch {
+      return [];
+    }
+  });
 }
 
 export async function deleteSyncedPoints(ids: number[]): Promise<void> {
-  const db = await getTrackingDb();
-  if (!db || ids.length === 0) return;
-  const placeholders = ids.map(() => '?').join(',');
-  await db.runAsync(`DELETE FROM location_points_queue WHERE id IN (${placeholders})`, ids);
+  await withDbLock(async () => {
+    const db = await ensureDbLocked();
+    if (!db || ids.length === 0) return;
+    try {
+      const placeholders = ids.map(() => '?').join(',');
+      await db.runAsync(`DELETE FROM location_points_queue WHERE id IN (${placeholders})`, ids);
+    } catch {
+      // ignore delete failure
+    }
+  });
 }
 
 export async function deleteSyncedEvents(ids: number[]): Promise<void> {
-  const db = await getTrackingDb();
-  if (!db || ids.length === 0) return;
-  const placeholders = ids.map(() => '?').join(',');
-  await db.runAsync(`DELETE FROM location_status_events WHERE id IN (${placeholders})`, ids);
+  await withDbLock(async () => {
+    const db = await ensureDbLocked();
+    if (!db || ids.length === 0) return;
+    try {
+      const placeholders = ids.map(() => '?').join(',');
+      await db.runAsync(`DELETE FROM location_status_events WHERE id IN (${placeholders})`, ids);
+    } catch {
+      // ignore delete failure
+    }
+  });
 }
 
 export async function incrementPointAttempts(ids: number[]): Promise<void> {
-  const db = await getTrackingDb();
-  if (!db || ids.length === 0) return;
-  const placeholders = ids.map(() => '?').join(',');
-  await db.runAsync(
-    `UPDATE location_points_queue SET attempts = attempts + 1 WHERE id IN (${placeholders})`,
-    ids
-  );
+  await withDbLock(async () => {
+    const db = await ensureDbLocked();
+    if (!db || ids.length === 0) return;
+    try {
+      const placeholders = ids.map(() => '?').join(',');
+      await db.runAsync(
+        `UPDATE location_points_queue SET attempts = attempts + 1 WHERE id IN (${placeholders})`,
+        ids
+      );
+    } catch {
+      // ignore update failure
+    }
+  });
 }

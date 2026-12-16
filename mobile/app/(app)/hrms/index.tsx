@@ -20,19 +20,26 @@ import {
   Cake,
   UserPlus,
   Building2,
+  AlertCircle,
+  Laptop,
+  ArrowRight,
+  ClipboardCheck,
 } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { apiFetch } from '../../../src/api/client';
 import { useAuth } from '../../../src/context/AuthContext';
 import { useTheme } from '../../../src/context/ThemeContext';
-import { Card, Badge, Button, KpiCard, SegmentedControl } from '../../../src/components/ui/Primitives';
+import { Card, Badge, Button, SegmentedControl } from '../../../src/components/ui/Primitives';
 import {
+  MONTH_NAMES,
   formatMoney,
   getLocalDateString,
+  getLocalMonthYear,
   getStatusTone,
 } from '../../../src/constants/hrms';
 import { exportCsvContent, notify } from '../../../src/utils/feedback';
 import { useI18n } from '../../../src/i18n/I18nContext';
+import { PunchModal, PunchOfficeInfo, PunchPolicyInfo } from '../../../src/components/hrms/PunchModal';
 
 type ChartMode = 'attendance' | 'overtime' | 'payroll';
 
@@ -45,23 +52,63 @@ export default function HRMSDashboardScreen() {
   const isAdmin = ['Admin', 'Manager', 'Superadmin'].includes(user?.role || '');
 
   const [dash, setDash] = useState<any>(null);
+  const [myEmpId, setMyEmpId] = useState<number | null>(null);
+  const [mySelfAtt, setMySelfAtt] = useState<any>(null);
+  const [myOffice, setMyOffice] = useState<PunchOfficeInfo | null>(null);
+  const [attPolicy, setAttPolicy] = useState<PunchPolicyInfo | null>(null);
+  const [punchModalOpen, setPunchModalOpen] = useState(false);
+  const [punchKind, setPunchKind] = useState<'in' | 'out'>('in');
+  const [pendingOtCount, setPendingOtCount] = useState<number>(0);
   const [chartMode, setChartMode] = useState<ChartMode>('attendance');
   const [loading, setLoading] = useState(true);
-  const [essPunching, setEssPunching] = useState(false);
 
   const loadHRMS = useCallback(async () => {
     setLoading(true);
     try {
       const today = getLocalDateString();
       const url = isAdmin ? `/hrms/dashboard?date=${today}` : `/hrms/dashboard?date=${today}&ess=1`;
-      const dRes = await apiFetch(url);
-      if (dRes.success && dRes.data) setDash(dRes.data);
+      const [dRes, otRes, empRes] = await Promise.all([
+        apiFetch(url),
+        isAdmin ? apiFetch('/hrms/overtime?status=Pending').catch(() => null) : Promise.resolve(null),
+        isAdmin ? apiFetch('/hrms/employees').catch(() => null) : Promise.resolve(null),
+      ]);
+      if (dRes.success && dRes.data) {
+        setDash(dRes.data);
+        if (dRes.data.my_attendance !== undefined) setMySelfAtt(dRes.data.my_attendance || null);
+        if (dRes.data.my_employee_id) setMyEmpId(Number(dRes.data.my_employee_id));
+        if (dRes.data.my_office !== undefined) setMyOffice(dRes.data.my_office || null);
+        if (dRes.data.attendance_policy) setAttPolicy(dRes.data.attendance_policy);
+      }
+      if (isAdmin) {
+        let resolvedId: number | null = dRes?.data?.my_employee_id ? Number(dRes.data.my_employee_id) : null;
+        if (!resolvedId && empRes?.success && Array.isArray(empRes.data)) {
+          const emailLower = (user?.email || '').trim().toLowerCase();
+          const matched = empRes.data.find(
+            (e: any) =>
+              (user?.id && Number(e.user_id) === Number(user.id)) ||
+              (emailLower && e.email && String(e.email).trim().toLowerCase() === emailLower)
+          );
+          if (matched?.id) resolvedId = Number(matched.id);
+        }
+        setMyEmpId(resolvedId);
+        if (!dRes?.data?.my_attendance && resolvedId) {
+          const myAttRes = await apiFetch(`/hrms/attendance?employee_id=${resolvedId}&date=${today}`).catch(() => null);
+          setMySelfAtt(myAttRes?.success && Array.isArray(myAttRes.data) ? myAttRes.data[0] || null : null);
+        } else if (dRes?.data?.my_attendance !== undefined) {
+          setMySelfAtt(dRes.data.my_attendance || null);
+        }
+      }
+      if (otRes?.success && Array.isArray(otRes.data)) {
+        setPendingOtCount(otRes.data.filter((r: any) => r.status === 'Pending').length);
+      } else if (dRes?.data?.pending_ot_count != null) {
+        setPendingOtCount(Number(dRes.data.pending_ot_count) || 0);
+      }
     } catch {
       // ignore
     } finally {
       setLoading(false);
     }
-  }, [isAdmin]);
+  }, [isAdmin, user?.id, user?.email]);
 
   useEffect(() => {
     loadHRMS();
@@ -132,33 +179,27 @@ export default function HRMSDashboardScreen() {
     await exportCsvContent(`hrms-summary-${getLocalDateString()}.csv`, csv);
   };
 
-  const handleEssPunch = async (kind: 'in' | 'out') => {
-    const now = new Date();
-    const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:00`;
-    const today = getLocalDateString(now);
-    const attendance = dash?.my_attendance || {};
-    const payload = kind === 'in'
-      ? { date: today, status: 'Present', clock_in: time, remarks: 'Mobile self-service clock-in' }
-      : {
-          date: today,
-          status: attendance.status || 'Present',
-          clock_in: attendance.clock_in || time,
-          clock_out: time,
-          remarks: 'Mobile self-service clock-out',
-        };
-    setEssPunching(true);
-    try {
-      const res = await apiFetch('/hrms/attendance', { method: 'POST', body: JSON.stringify(payload) });
-      if (res.success) {
-        notify(_t("Attendance updated"), kind === 'in' ? `${_t("Clocked in at")} ${time}` : `${_t("Clocked out at")} ${time}`);
-        await loadHRMS();
-      } else {
-        notify(_t("Could not update attendance"), res.error || _t("Please try again."));
-      }
-    } finally {
-      setEssPunching(false);
-    }
+  const openPunchModal = (kind: 'in' | 'out') => {
+    setPunchKind(kind);
+    setPunchModalOpen(true);
   };
+
+  const punchModalNode = (
+    <PunchModal
+      visible={punchModalOpen}
+      kind={punchKind}
+      employeeId={myEmpId}
+      isAdmin={isAdmin}
+      todayRecord={mySelfAtt || dash?.my_attendance || null}
+      office={myOffice}
+      policy={attPolicy}
+      onClose={() => setPunchModalOpen(false)}
+      onSuccess={() => {
+        setPunchModalOpen(false);
+        void loadHRMS();
+      }}
+    />
+  );
 
   // ESS Self-Service Dashboard View
   if (dash?.is_ess || !isAdmin) {
@@ -172,11 +213,12 @@ export default function HRMSDashboardScreen() {
     const todayLabel = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
 
     return (
-      <ScrollView
-        style={{ flex: 1, backgroundColor: colors.bg }}
-        contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: 36 }}
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={loadHRMS} />}
-      >
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <ScrollView
+          style={{ flex: 1, backgroundColor: colors.bg }}
+          contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: 36 }}
+          refreshControl={<RefreshControl refreshing={loading} onRefresh={loadHRMS} />}
+        >
         <View style={{ gap: 4 }}>
           <Text style={{ fontSize: 12, fontWeight: '700', color: colors.textSubtle }}>{todayLabel}</Text>
           <Text style={{ fontSize: 25, fontWeight: '800', letterSpacing: -0.6, color: colors.text }}>
@@ -203,6 +245,19 @@ export default function HRMSDashboardScreen() {
             </View>
             <Badge label={myAttendance.status || 'Not Marked'} tone={getStatusTone(myAttendance.status)} />
           </View>
+          {myAttendance.work_mode || myOffice ? (
+            <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+              {myAttendance.work_mode ? (
+                <Badge
+                  label={myAttendance.work_mode === 'wfh' ? _t("Work From Home") : (myAttendance.office_name || _t("From Office"))}
+                  tone={myAttendance.work_mode === 'wfh' ? 'info' : 'accent'}
+                />
+              ) : null}
+              {myOffice && !myAttendance.work_mode ? (
+                <Badge label={`${_t("Office:")} ${myOffice.name}`} tone="neutral" />
+              ) : null}
+            </View>
+          ) : null}
           <View style={{ flexDirection: 'row', gap: 10 }}>
             <View style={{ flex: 1, padding: 11, borderRadius: 12, backgroundColor: colors.cardMuted }}>
               <Text style={{ fontSize: 11, color: colors.textMuted }}>{_t("Clock in")}</Text>
@@ -214,9 +269,9 @@ export default function HRMSDashboardScreen() {
             </View>
           </View>
           {canClockIn ? (
-            <Button title={_t("Clock in now")} loading={essPunching} onPress={() => handleEssPunch('in')} />
+            <Button title={_t("Clock in now")} onPress={() => openPunchModal('in')} />
           ) : canClockOut ? (
-            <Button title={_t("Clock out now")} loading={essPunching} onPress={() => handleEssPunch('out')} />
+            <Button title={_t("Clock out now")} onPress={() => openPunchModal('out')} />
           ) : (
             <Button title={_t("View attendance history")} variant="outline" onPress={() => router.push('/(app)/hrms/attendance' as any)} />
           )}
@@ -224,9 +279,10 @@ export default function HRMSDashboardScreen() {
 
         <View style={{ gap: 9 }}>
           <Text style={{ fontSize: 16, fontWeight: '800', color: colors.text }}>{_t("Quick access")}</Text>
-          <View style={{ flexDirection: 'row', gap: 9 }}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 9 }}>
             {[
               { label: 'Attendance', icon: Clock, route: '/(app)/hrms/attendance', color: colors.accent },
+              { label: 'Work Updates', icon: ClipboardCheck, route: '/(app)/hrms/work-updates', color: colors.primary },
               { label: 'Request leave', icon: Calendar, route: '/(app)/hrms/leaves', color: colors.warning },
               { label: 'Payslips', icon: Wallet, route: '/(app)/hrms/payroll', color: colors.success },
             ].map((item) => (
@@ -234,7 +290,7 @@ export default function HRMSDashboardScreen() {
                 key={item.label}
                 activeOpacity={0.78}
                 onPress={() => router.push(item.route as any)}
-                style={{ flex: 1, minHeight: 84, justifyContent: 'space-between', padding: 11, borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card }}
+                style={{ width: '48.2%', minHeight: 80, justifyContent: 'space-between', padding: 11, borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card }}
               >
                 <item.icon size={19} color={item.color} />
                 <Text style={{ fontSize: 12, fontWeight: '700', color: colors.text }}>{_t(item.label)}</Text>
@@ -313,7 +369,9 @@ export default function HRMSDashboardScreen() {
             ))}
           </Card>
         ) : null}
-      </ScrollView>
+        </ScrollView>
+        {punchModalNode}
+      </View>
     );
   }
 
@@ -345,116 +403,357 @@ export default function HRMSDashboardScreen() {
   const conSum = dash?.contractors_summary || {};
   const genderList: any[] = Array.isArray(dash?.gender_distribution) ? dash.gender_distribution : [];
   const tenure = dash?.tenure_distribution || {};
-  const totalTimeMarked = Math.max(
-    (att.present_count || 0) +
-      (att.late_count || 0) +
-      (att.on_leave_count || 0) +
-      (att.half_day_count || 0) +
-      (att.absent_count || 0) +
-      (att.not_marked_count || 0),
-    1
-  );
+  const pendingLeaves = Number(dash?.pending_leave_count || 0);
+  const pendingOt = pendingOtCount;
+  const checkedInCount = presentCount + lateCount;
+  const remainingCount = Math.max(totalEmp - checkedInCount, 0);
+  const checkedInFlex = totalEmp > 0 ? Math.max(checkedInCount, 0) : 0;
+  const remainingFlex = totalEmp > 0 ? Math.max(remainingCount, 0) : 1;
+  const { month: curMonth, year: curYear } = getLocalMonthYear();
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: colors.bg }}
-      contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: 36 }}
-      refreshControl={<RefreshControl refreshing={loading} onRefresh={loadHRMS} />}
-    >
-      {/* Toolbar */}
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <ScrollView
+        style={{ flex: 1, backgroundColor: colors.bg }}
+        contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 36 }}
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={loadHRMS} />}
+      >
+      {/* Stitch #18 Header: HRMS Admin Console / People & Operations */}
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', gap: 8 }}>
         <View style={{ flex: 1 }}>
-          <Text style={{ fontSize: 18, fontWeight: '800', color: colors.text, letterSpacing: -0.4 }}>{_t("Workforce Command")}</Text>
-          <Text style={{ fontSize: 12, color: colors.textMuted }}>{_t("Real-time HR, attendance, payroll & ATS metrics")}</Text>
+          <Text style={{ fontSize: 10.5, fontWeight: '800', letterSpacing: 0.8, textTransform: 'uppercase', color: colors.textSubtle }}>
+            {_t("HRMS Admin Console")}
+          </Text>
+          <Text style={{ fontSize: 22, fontWeight: '800', color: colors.text, letterSpacing: -0.5, marginTop: 2 }}>
+            {_t("People & Operations")}
+          </Text>
         </View>
-        <View style={{ flexDirection: 'row', gap: 6 }}>
-          <Button
-            title={_t("Sync")}
-            variant="outline"
-            style={{ height: 34, paddingHorizontal: 10 }}
-            icon={<RefreshCw size={13} color={colors.text} />}
-            onPress={loadHRMS}
-          />
-          <Button
-            title={_t("CSV")}
-            variant="outline"
-            style={{ height: 34, paddingHorizontal: 10 }}
-            icon={<Download size={13} color={colors.text} />}
-            onPress={handleExportSummary}
-          />
-        </View>
-      </View>
-
-      {/* Hero Pulse Card + 3-up Quick Summary + Quick Dock */}
-      <Card accentColor={colors.accent} style={{ gap: 14, padding: 16 }}>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <View style={{ flex: 1 }}>
-            <Text style={{ fontSize: 10.5, fontWeight: '800', letterSpacing: 0.7, textTransform: 'uppercase', color: colors.textSubtle }}>
-              {_t("Present Today")}
-            </Text>
-            <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, marginTop: 2 }}>
-              <Text style={{ fontSize: 28, fontWeight: '800', color: colors.text, fontVariant: ['tabular-nums'] }}>
-                {attendanceRate}%
-              </Text>
-              <Text style={{ fontSize: 12, fontWeight: '600', color: colors.success }}>
-                {presentCount} / {totalEmp} {_t("Present")}
-              </Text>
-            </View>
-          </View>
-          <Badge
-            label={Number(dash?.pending_leave_count || 0) > 0 ? `${dash.pending_leave_count} ${_t("Pending Leaves")}` : _t("Clear")}
-            tone={Number(dash?.pending_leave_count || 0) > 0 ? 'warning' : 'success'}
-          />
-        </View>
-
-        <View style={{ flexDirection: 'row', borderTopWidth: 1, borderTopColor: colors.borderSubtle, paddingTop: 10, gap: 8 }}>
-          <TouchableOpacity onPress={() => router.push('/(app)/hrms/employees' as any)} style={{ flex: 1, borderRightWidth: 1, borderRightColor: colors.border, paddingRight: 6 }}>
-            <Text style={{ fontSize: 10, fontWeight: '700', textTransform: 'uppercase', color: colors.textSubtle }}>{_t("Active Staff")}</Text>
-            <Text style={{ fontSize: 16, fontWeight: '800', color: colors.text, fontVariant: ['tabular-nums'] }}>{totalEmp}</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => router.push('/(app)/hrms/attendance' as any)} style={{ flex: 1, borderRightWidth: 1, borderRightColor: colors.border, paddingHorizontal: 4 }}>
-            <Text style={{ fontSize: 10, fontWeight: '700', textTransform: 'uppercase', color: colors.textSubtle }}>{_t("On Leave")}</Text>
-            <Text style={{ fontSize: 16, fontWeight: '800', color: colors.accent, fontVariant: ['tabular-nums'] }}>{att.on_leave_count || 0}</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => router.push('/(app)/hrms/payroll' as any)} style={{ flex: 1, paddingLeft: 4 }}>
-            <Text style={{ fontSize: 10, fontWeight: '700', textTransform: 'uppercase', color: colors.textSubtle }}>{_t("Payroll")}</Text>
-            <Text style={{ fontSize: 16, fontWeight: '800', color: colors.text, fontVariant: ['tabular-nums'] }} numberOfLines={1}>
-              {formatMoney(totalMonthlyPayroll, currency)}
-            </Text>
-          </TouchableOpacity>
-        </View>
-      </Card>
-
-      {/* Bauhaus Quick Actions Strip */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-        {[
-          { label: 'Attendance', route: '/(app)/hrms/attendance', Icon: Calendar, color: colors.accent },
-          { label: 'Leaves', route: '/(app)/hrms/leaves', Icon: Clock, color: colors.warning },
-          { label: 'Payroll', route: '/(app)/hrms/payroll', Icon: Wallet, color: colors.success },
-          { label: 'Employees', route: '/(app)/hrms/employees', Icon: Users, color: colors.text },
-          { label: 'Overtime', route: '/(app)/hrms/overtime', Icon: Timer, color: colors.danger },
-        ].map((act) => (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <TouchableOpacity
-            key={act.label}
-            activeOpacity={0.8}
-            onPress={() => router.push(act.route as any)}
+            activeOpacity={0.78}
+            onPress={loadHRMS}
             style={{
               flexDirection: 'row',
               alignItems: 'center',
               gap: 6,
-              paddingHorizontal: 12,
-              paddingVertical: 9,
-              borderRadius: 11,
+              paddingHorizontal: 10,
+              paddingVertical: 6,
+              borderRadius: 999,
               backgroundColor: colors.card,
               borderWidth: 1,
               borderColor: colors.border,
             }}
           >
-            <act.Icon size={14} color={act.color} />
-            <Text style={{ fontSize: 12, fontWeight: '700', color: colors.text }}>{_t(act.label)}</Text>
+            <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.accent }} />
+            <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.text }}>{_t("Live Sync")}</Text>
+            <RefreshCw size={11} color={colors.textMuted} />
           </TouchableOpacity>
-        ))}
-      </ScrollView>
+          <TouchableOpacity
+            activeOpacity={0.78}
+            onPress={handleExportSummary}
+            accessibilityLabel={_t("Export CSV")}
+            style={{
+              width: 32,
+              height: 32,
+              borderRadius: 999,
+              backgroundColor: colors.card,
+              borderWidth: 1,
+              borderColor: colors.border,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Download size={14} color={colors.text} />
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {/* Card 0: Admin / Manager My Self Check-In Bar */}
+      <Card accentColor={colors.accent} style={{ padding: 13, gap: 8 }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+          <View style={{ flex: 1, gap: 2 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Clock size={13} color={colors.accent} />
+              <Text style={{ fontSize: 12, fontWeight: '800', color: colors.text }}>
+                {_t("My Shift Check-In")}
+              </Text>
+              <Badge
+                label={mySelfAtt?.status || _t("Not Marked")}
+                tone={mySelfAtt?.status === 'Present' ? 'accent' : getStatusTone(mySelfAtt?.status)}
+              />
+            </View>
+            <Text style={{ fontSize: 11.5, color: colors.textMuted, fontVariant: ['tabular-nums'] }} numberOfLines={1}>
+              {myEmpId === null && !loading
+                ? _t("Link your employee record to enable self-punch.")
+                : `${_t("In:")} ${mySelfAtt?.clock_in || '—'}  •  ${_t("Out:")} ${mySelfAtt?.clock_out || '—'}`}
+            </Text>
+          </View>
+          {myEmpId === null && !loading ? (
+            <Button
+              title={_t("Link Profile")}
+              variant="outline"
+              style={{ height: 34, paddingHorizontal: 10 }}
+              onPress={() => router.push('/(app)/hrms/employees' as any)}
+            />
+          ) : !mySelfAtt?.clock_in ? (
+            <Button
+              title={_t("Clock In")}
+              style={{ height: 36, paddingHorizontal: 14, backgroundColor: colors.accent }}
+              onPress={() => openPunchModal('in')}
+            />
+          ) : !mySelfAtt?.clock_out ? (
+            <Button
+              title={_t("Clock Out")}
+              style={{ height: 36, paddingHorizontal: 14, backgroundColor: colors.text }}
+              onPress={() => openPunchModal('out')}
+            />
+          ) : (
+            <Badge label={_t("Shift Done")} tone="success" />
+          )}
+        </View>
+        {mySelfAtt?.work_mode || myOffice ? (
+          <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+            {mySelfAtt?.work_mode ? (
+              <Badge
+                label={mySelfAtt.work_mode === 'wfh' ? _t("WFH") : (mySelfAtt.office_name || _t("Office"))}
+                tone={mySelfAtt.work_mode === 'wfh' ? 'info' : 'accent'}
+              />
+            ) : null}
+            {myOffice && !mySelfAtt?.work_mode ? (
+              <Badge label={`${_t("Office:")} ${myOffice.name}`} tone="neutral" />
+            ) : null}
+          </View>
+        ) : null}
+      </Card>
+
+      {/* Card 1: Workforce Pulse (4px left obsidian accent bar) */}
+      <Card accentColor={colors.text} style={{ gap: 12, padding: 15 }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontSize: 10.5, fontWeight: '800', letterSpacing: 0.7, textTransform: 'uppercase', color: colors.textSubtle }}>
+              {_t("Workforce Pulse")}
+            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, marginTop: 3 }}>
+              <Text style={{ fontSize: 30, fontWeight: '800', color: colors.text, fontVariant: ['tabular-nums'], letterSpacing: -0.8 }}>
+                {totalEmp}
+              </Text>
+              <Text style={{ fontSize: 13, fontWeight: '600', color: colors.textMuted }}>
+                {_t("Active Headcount")}
+              </Text>
+            </View>
+          </View>
+          <Badge
+            label={
+              recentHires.length > 0
+                ? `+${recentHires.length} ${_t("this mo")}`
+                : `${conSum.active_contractors || 0} ${_t("Contractors")}`
+            }
+            tone="accent"
+          />
+        </View>
+
+        <View style={{ flexDirection: 'row', height: 8, borderRadius: 999, overflow: 'hidden', backgroundColor: colors.cardMuted, gap: 2 }}>
+          {checkedInFlex > 0 ? (
+            <View style={{ flex: checkedInFlex, backgroundColor: colors.text }} />
+          ) : null}
+          {remainingFlex > 0 ? (
+            <View style={{ flex: remainingFlex, backgroundColor: colors.accent }} />
+          ) : null}
+        </View>
+
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <View style={{ width: 8, height: 8, borderRadius: 2, backgroundColor: colors.text }} />
+            <Text style={{ fontSize: 11.5, fontWeight: '600', color: colors.textMuted }}>
+              {checkedInCount} {_t("Checked In")} ({attendanceRate}%)
+            </Text>
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <View style={{ width: 8, height: 8, borderRadius: 2, backgroundColor: colors.accent }} />
+            <Text style={{ fontSize: 11.5, fontWeight: '600', color: colors.textMuted }}>
+              {remainingCount} {_t("Remaining")} ({Math.max(100 - attendanceRate, 0)}%)
+            </Text>
+          </View>
+        </View>
+      </Card>
+
+      {/* Card 2: Today's Attendance 4-Tile Strip */}
+      <TouchableOpacity activeOpacity={0.86} onPress={() => router.push('/(app)/hrms/attendance' as any)}>
+        <Card style={{ gap: 10, padding: 15 }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <View>
+              <Text style={{ fontSize: 14, fontWeight: '800', color: colors.text }}>{_t("Today's Attendance")}</Text>
+              <Text style={{ fontSize: 11, color: colors.textSubtle }}>{_t("Shift Check-ins")}</Text>
+            </View>
+            <Text style={{ fontSize: 12.5, fontWeight: '800', color: colors.accent, fontVariant: ['tabular-nums'] }}>
+              {attendanceRate}% {_t("Present")}
+            </Text>
+          </View>
+
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <View style={{ flex: 1, paddingVertical: 10, paddingHorizontal: 6, borderRadius: 10, backgroundColor: colors.cardMuted, alignItems: 'center' }}>
+              <Text style={{ fontSize: 18, fontWeight: '800', color: colors.text, fontVariant: ['tabular-nums'] }}>{presentCount}</Text>
+              <Text style={{ fontSize: 10, fontWeight: '600', color: colors.textMuted, marginTop: 2 }} numberOfLines={1}>{_t("Present")}</Text>
+            </View>
+            <View style={{ flex: 1, paddingVertical: 10, paddingHorizontal: 6, borderRadius: 10, backgroundColor: colors.cardMuted, alignItems: 'center' }}>
+              <Text style={{ fontSize: 18, fontWeight: '800', color: colors.accent, fontVariant: ['tabular-nums'] }}>{att.on_leave_count || 0}</Text>
+              <Text style={{ fontSize: 10, fontWeight: '600', color: colors.textMuted, marginTop: 2 }} numberOfLines={1}>{_t("On Leave")}</Text>
+            </View>
+            <View style={{ flex: 1, paddingVertical: 10, paddingHorizontal: 6, borderRadius: 10, backgroundColor: colors.cardMuted, alignItems: 'center' }}>
+              <Text style={{ fontSize: 18, fontWeight: '800', color: colors.text, fontVariant: ['tabular-nums'] }}>{lateCount}</Text>
+              <Text style={{ fontSize: 10, fontWeight: '600', color: colors.textMuted, marginTop: 2 }} numberOfLines={1}>{_t("Late")}</Text>
+            </View>
+            <View style={{ flex: 1, paddingVertical: 10, paddingHorizontal: 6, borderRadius: 10, backgroundColor: colors.dangerBg, alignItems: 'center' }}>
+              <Text style={{ fontSize: 18, fontWeight: '800', color: colors.danger, fontVariant: ['tabular-nums'] }}>{att.absent_count || 0}</Text>
+              <Text style={{ fontSize: 10, fontWeight: '700', color: colors.danger, marginTop: 2 }} numberOfLines={1}>{_t("Absent")}</Text>
+            </View>
+          </View>
+        </Card>
+      </TouchableOpacity>
+
+      {/* Card 3: Pending Approvals (4px left crimson accent bar) */}
+      <Card accentColor={colors.danger} style={{ gap: 10, padding: 15 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+          <View style={{ flex: 1, gap: 6 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+              <AlertCircle size={13} color={colors.danger} />
+              <Text style={{ fontSize: 11, fontWeight: '800', letterSpacing: 0.6, textTransform: 'uppercase', color: colors.danger }}>
+                {_t("Pending Approvals")}
+              </Text>
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
+              <TouchableOpacity activeOpacity={0.75} onPress={() => router.push('/(app)/hrms/leaves' as any)}>
+                <Text style={{ fontSize: 18, fontWeight: '800', color: colors.text, fontVariant: ['tabular-nums'] }}>{pendingLeaves}</Text>
+                <Text style={{ fontSize: 11, color: colors.textMuted }}>{_t("Leave Requests")}</Text>
+              </TouchableOpacity>
+              <View style={{ width: 1, height: 26, backgroundColor: colors.borderSubtle }} />
+              <TouchableOpacity activeOpacity={0.75} onPress={() => router.push('/(app)/hrms/overtime' as any)}>
+                <Text style={{ fontSize: 18, fontWeight: '800', color: colors.text, fontVariant: ['tabular-nums'] }}>{pendingOt}</Text>
+                <Text style={{ fontSize: 11, color: colors.textMuted }}>{_t("Overtime Entries")}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={() => router.push((pendingLeaves >= pendingOt ? '/(app)/hrms/leaves' : '/(app)/hrms/overtime') as any)}
+            style={{
+              backgroundColor: colors.accent,
+              paddingHorizontal: 14,
+              paddingVertical: 10,
+              borderRadius: 10,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Text style={{ fontSize: 13, fontWeight: '800', color: '#ffffff' }}>{_t("Review")}</Text>
+          </TouchableOpacity>
+        </View>
+      </Card>
+
+      {/* Bento Row: Payroll Snapshot & Hiring Pulse */}
+      <View style={{ flexDirection: 'row', gap: 10 }}>
+        <TouchableOpacity
+          activeOpacity={0.84}
+          onPress={() => router.push('/(app)/hrms/payroll' as any)}
+          style={{ flex: 1 }}
+        >
+          <Card style={{ gap: 8, padding: 14, flex: 1, minHeight: 120, justifyContent: 'space-between' }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <Text style={{ fontSize: 10.5, fontWeight: '800', letterSpacing: 0.5, textTransform: 'uppercase', color: colors.textSubtle, flex: 1 }} numberOfLines={1}>
+                {_t("Payroll Snapshot")}
+              </Text>
+              <Wallet size={16} color={colors.accent} />
+            </View>
+            <View>
+              <Text style={{ fontSize: 11, color: colors.textMuted }} numberOfLines={1}>
+                {MONTH_NAMES[curMonth - 1]} {curYear} {_t("Cycle")}
+              </Text>
+              <Text style={{ fontSize: 20, fontWeight: '800', color: colors.text, fontVariant: ['tabular-nums'], marginTop: 2 }} numberOfLines={1} adjustsFontSizeToFit>
+                {formatMoney(totalMonthlyPayroll, currency)}
+              </Text>
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.accent }} />
+              <Text style={{ fontSize: 11, fontWeight: '700', color: colors.accent }} numberOfLines={1}>
+                {_t("Ready for Review")}
+              </Text>
+            </View>
+          </Card>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          activeOpacity={0.84}
+          onPress={() => router.push('/(app)/hrms/recruitment' as any)}
+          style={{ flex: 1 }}
+        >
+          <Card style={{ gap: 8, padding: 14, flex: 1, minHeight: 120, justifyContent: 'space-between' }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <Text style={{ fontSize: 10.5, fontWeight: '800', letterSpacing: 0.5, textTransform: 'uppercase', color: colors.textSubtle, flex: 1 }} numberOfLines={1}>
+                {_t("Hiring Pulse")}
+              </Text>
+              <UserPlus size={16} color={colors.text} />
+            </View>
+            <View>
+              <Text style={{ fontSize: 20, fontWeight: '800', color: colors.text, fontVariant: ['tabular-nums'] }}>
+                {rec.candidates_count || 0}
+              </Text>
+              <Text style={{ fontSize: 11, color: colors.textMuted }} numberOfLines={1}>
+                {_t("Active Candidates")}
+              </Text>
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.danger }} />
+              <Text style={{ fontSize: 11, fontWeight: '700', color: colors.danger }} numberOfLines={1}>
+                {rec.interviews_count || 0} {_t("Interviews")}
+              </Text>
+            </View>
+          </Card>
+        </TouchableOpacity>
+      </View>
+
+      {/* Admin Shortcuts (Stitch 3-col Bento Grid) */}
+      <View style={{ gap: 8 }}>
+        <Text style={{ fontSize: 11, fontWeight: '800', letterSpacing: 0.8, textTransform: 'uppercase', color: colors.textSubtle }}>
+          {_t("Admin Shortcuts")}
+        </Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {[
+            { label: 'Work Updates', route: '/(app)/hrms/work-updates', Icon: ClipboardCheck, color: colors.accent, wide: false },
+            { label: 'Leave Inbox', route: '/(app)/hrms/leaves', Icon: Calendar, color: colors.accent, wide: false },
+            { label: 'Overtime Queue', route: '/(app)/hrms/overtime', Icon: Timer, color: colors.danger, wide: false },
+            { label: 'Contractors', route: '/(app)/hrms/contractors', Icon: Briefcase, color: colors.text, wide: false },
+            { label: 'Assets', route: '/(app)/hrms/assets', Icon: Laptop, color: colors.text, wide: false },
+            { label: 'Recruitment', route: '/(app)/hrms/recruitment', Icon: UserPlus, color: colors.accent, wide: false },
+          ].map((tile) => (
+            <TouchableOpacity
+              key={tile.label}
+              activeOpacity={0.82}
+              onPress={() => router.push(tile.route as any)}
+              style={{ width: tile.wide ? '65.5%' : '31.5%' }}
+            >
+              <Card
+                style={{
+                  paddingHorizontal: 10,
+                  paddingVertical: 12,
+                  gap: 6,
+                  minHeight: 74,
+                  justifyContent: tile.wide ? 'space-between' : 'center',
+                  flexDirection: tile.wide ? 'row' : 'column',
+                  alignItems: 'center',
+                }}
+              >
+                <View style={{ flexDirection: tile.wide ? 'row' : 'column', alignItems: 'center', gap: tile.wide ? 8 : 6 }}>
+                  <tile.Icon size={18} color={tile.color} />
+                  <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.text, textAlign: tile.wide ? 'left' : 'center' }} numberOfLines={1}>
+                    {_t(tile.label)}
+                  </Text>
+                </View>
+                {tile.wide ? <ArrowRight size={16} color={colors.accent} /> : null}
+              </Card>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </View>
 
       {/* Interactive Workforce Chart */}
       <Card style={{ gap: 12 }}>
@@ -514,55 +813,6 @@ export default function HRMSDashboardScreen() {
             </View>
           </View>
         )}
-      </Card>
-
-      {/* Today's Timekeeping Status 6-grid */}
-      <Card style={{ gap: 10 }}>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <Text style={{ fontSize: 14, fontWeight: '700', color: colors.text }}>{_t("Today's Timekeeping Status")}</Text>
-          <Button
-            title={_t("Roster")}
-            variant="outline"
-            style={{ height: 28, paddingHorizontal: 10 }}
-            onPress={() => router.push('/(app)/hrms/attendance' as any)}
-          />
-        </View>
-        <View style={{ flexDirection: 'row', height: 8, borderRadius: 4, overflow: 'hidden', backgroundColor: colors.cardMuted }}>
-          {presentCount > 0 ? <View style={{ flex: presentCount / totalTimeMarked, backgroundColor: colors.success }} /> : null}
-          {lateCount > 0 ? <View style={{ flex: lateCount / totalTimeMarked, backgroundColor: colors.warning }} /> : null}
-          {(att.on_leave_count || 0) > 0 ? (
-            <View style={{ flex: (att.on_leave_count || 0) / totalTimeMarked, backgroundColor: colors.info }} />
-          ) : null}
-          {(att.absent_count || 0) > 0 ? (
-            <View style={{ flex: (att.absent_count || 0) / totalTimeMarked, backgroundColor: colors.danger }} />
-          ) : null}
-        </View>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {[
-            { label: 'Present', val: presentCount, tone: colors.success },
-            { label: 'Late', val: lateCount, tone: colors.warning },
-            { label: 'On Leave', val: att.on_leave_count || 0, tone: colors.info },
-            { label: 'Half Day', val: att.half_day_count || 0, tone: colors.warning },
-            { label: 'Absent', val: att.absent_count || 0, tone: colors.danger },
-            { label: 'Unmarked', val: att.not_marked_count || 0, tone: colors.textSubtle },
-          ].map((tile) => (
-            <View
-              key={tile.label}
-              style={{
-                width: '31%',
-                padding: 8,
-                borderRadius: 8,
-                borderWidth: 1,
-                borderColor: colors.border,
-                backgroundColor: colors.cardMuted,
-                alignItems: 'center',
-              }}
-            >
-              <Text style={{ fontSize: 15, fontWeight: '800', color: tile.tone }}>{tile.val}</Text>
-              <Text style={{ fontSize: 10, color: colors.textMuted }}>{tile.label}</Text>
-            </View>
-          ))}
-        </View>
       </Card>
 
       {/* Department Headcount & Budget Share */}
@@ -654,9 +904,31 @@ export default function HRMSDashboardScreen() {
           />
         </View>
         <View style={{ flexDirection: 'row', gap: 8 }}>
-          <KpiCard label={_t("Openings")} value={rec.active_jobs_count || 0} />
-          <KpiCard label={_t("Candidates")} value={rec.candidates_count || 0} />
-          <KpiCard label={_t("Interviews")} value={rec.interviews_count || 0} />
+          {[
+            { label: 'Openings', val: rec.active_jobs_count || 0 },
+            { label: 'Candidates', val: rec.candidates_count || 0 },
+            { label: 'Interviews', val: rec.interviews_count || 0 },
+          ].map((stat) => (
+            <View
+              key={stat.label}
+              style={{
+                flex: 1,
+                paddingVertical: 10,
+                paddingHorizontal: 6,
+                borderRadius: 10,
+                backgroundColor: colors.cardMuted,
+                alignItems: 'center',
+                gap: 2,
+              }}
+            >
+              <Text style={{ fontSize: 18, fontWeight: '800', color: colors.text, fontVariant: ['tabular-nums'] }}>
+                {stat.val}
+              </Text>
+              <Text style={{ fontSize: 11, fontWeight: '600', color: colors.textMuted }} numberOfLines={1}>
+                {_t(stat.label)}
+              </Text>
+            </View>
+          ))}
         </View>
         {recentCandidates.slice(0, 4).map((c, i) => (
           <View key={String(c.id || i)} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -710,11 +982,35 @@ export default function HRMSDashboardScreen() {
           />
         </View>
         <View style={{ flexDirection: 'row', gap: 8 }}>
-          <KpiCard label={_t("Contractors")} value={conSum.active_contractors || 0} />
-          <KpiCard label={_t("Agencies")} value={conSum.active_vendors || 0} />
-          <KpiCard label={_t("Pending Inv")} value={conSum.pending_invoices_count || 0} />
+          {[
+            { label: 'Contractors', val: conSum.active_contractors || 0 },
+            { label: 'Agencies', val: conSum.active_vendors || 0 },
+            { label: 'Pending Inv', val: conSum.pending_invoices_count || 0 },
+          ].map((stat) => (
+            <View
+              key={stat.label}
+              style={{
+                flex: 1,
+                paddingVertical: 10,
+                paddingHorizontal: 6,
+                borderRadius: 10,
+                backgroundColor: colors.cardMuted,
+                alignItems: 'center',
+                gap: 2,
+              }}
+            >
+              <Text style={{ fontSize: 18, fontWeight: '800', color: colors.text, fontVariant: ['tabular-nums'] }}>
+                {stat.val}
+              </Text>
+              <Text style={{ fontSize: 11, fontWeight: '600', color: colors.textMuted }} numberOfLines={1}>
+                {_t(stat.label)}
+              </Text>
+            </View>
+          ))}
         </View>
       </Card>
-    </ScrollView>
+      </ScrollView>
+      {punchModalNode}
+    </View>
   );
 }

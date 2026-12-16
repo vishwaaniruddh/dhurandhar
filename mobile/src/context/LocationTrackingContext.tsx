@@ -319,102 +319,112 @@ async function persistTransitionEvent(
   });
 }
 
+let bgTaskChain: Promise<void> = Promise.resolve();
+
 if (Platform.OS !== 'web') {
   try {
     if (!TaskManager.isTaskDefined(BG_LOCATION_TASK)) {
       TaskManager.defineTask(BG_LOCATION_TASK, async ({ data, error }) => {
-        const userId = await resolveActiveUserId();
-        const svc = await Location.hasServicesEnabledAsync().catch(() => false);
-        const fg = await Location.getForegroundPermissionsAsync().catch(() => null);
-        const bg = await Location.getBackgroundPermissionsAsync().catch(() => null);
-        const fgGranted = fg?.status === 'granted';
-        const bgGranted = bg?.status === 'granted';
+        const nextRun = bgTaskChain.then(async () => {
+          try {
+            const userId = await resolveActiveUserId();
+            const svc = await Location.hasServicesEnabledAsync().catch(() => false);
+            const fg = await Location.getForegroundPermissionsAsync().catch(() => null);
+            const bg = await Location.getBackgroundPermissionsAsync().catch(() => null);
+            const fgGranted = fg?.status === 'granted';
+            const bgGranted = bg?.status === 'granted';
 
-        if (userId > 0) {
-          await persistTransitionEvent(userId, Boolean(svc), fgGranted, bgGranted);
-        }
-
-        if (error || !data) {
-          if (userId > 0) {
-            await flushTrackingQueueForUser(userId);
-          }
-          return;
-        }
-
-        const { locations } = data as { locations?: Location.LocationObject[] };
-        if (!Array.isArray(locations) || locations.length === 0 || userId <= 0) {
-          return;
-        }
-
-        const prevMeta = await readLastSentMeta();
-        const permMode: 'always' | 'while_using' | 'denied' = bgGranted
-          ? 'always'
-          : fgGranted
-            ? 'while_using'
-            : 'denied';
-        const minGapMs = Math.max(15000, Math.round((prevMeta?.intervalMs || 60000) * 0.65));
-
-        const pts: QueuedPointInput[] = [];
-        let cursorMeta = prevMeta;
-
-        for (const loc of locations) {
-          const lat = loc.coords.latitude;
-          const lng = loc.coords.longitude;
-          if (Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001) continue;
-
-          const tsMs = loc.timestamp || Date.now();
-          const acc = loc.coords.accuracy ?? null;
-          const spd = loc.coords.speed ?? 0;
-          const distM = cursorMeta ? haversineMeters(cursorMeta.lat, cursorMeta.lng, lat, lng) : 99999;
-          const elapsed = cursorMeta ? Math.abs(tsMs - cursorMeta.tsMs) : 999999;
-
-          if (cursorMeta && acc !== null && acc > 65 && spd < 0.8 && distM >= 20 && elapsed < 600000) {
-            continue;
-          }
-          if (cursorMeta && elapsed < minGapMs && distM < 20) {
-            continue;
-          }
-
-          let addr: string | null = cursorMeta && distM <= 80 && cursorMeta.addr ? cursorMeta.addr : null;
-          if (!addr) {
-            try {
-              const rev = await Location.reverseGeocodeAsync({ latitude: lat, longitude: lng });
-              if (rev && rev[0]) {
-                const p = rev[0];
-                const parts = [p.name, p.street, p.district || p.subregion, p.city].filter(Boolean);
-                addr = parts.slice(0, 3).join(', ').slice(0, 220) || null;
-              }
-            } catch {
-              // ignore offline reverse geocode failure
+            if (userId > 0) {
+              await persistTransitionEvent(userId, Boolean(svc), fgGranted, bgGranted);
             }
+
+            if (error || !data) {
+              if (userId > 0) {
+                await flushTrackingQueueForUser(userId);
+              }
+              return;
+            }
+
+            const { locations } = data as { locations?: Location.LocationObject[] };
+            if (!Array.isArray(locations) || locations.length === 0 || userId <= 0) {
+              return;
+            }
+
+            const prevMeta = await readLastSentMeta();
+            const permMode: 'always' | 'while_using' | 'denied' = bgGranted
+              ? 'always'
+              : fgGranted
+                ? 'while_using'
+                : 'denied';
+            const minGapMs = Math.max(15000, Math.round((prevMeta?.intervalMs || 60000) * 0.65));
+
+            const pts: QueuedPointInput[] = [];
+            let cursorMeta = prevMeta;
+
+            for (const loc of locations) {
+              const lat = loc.coords.latitude;
+              const lng = loc.coords.longitude;
+              if (Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001) continue;
+
+              const tsMs = loc.timestamp || Date.now();
+              const acc = loc.coords.accuracy ?? null;
+              const spd = loc.coords.speed ?? 0;
+              const distM = cursorMeta ? haversineMeters(cursorMeta.lat, cursorMeta.lng, lat, lng) : 99999;
+              const elapsed = cursorMeta ? Math.abs(tsMs - cursorMeta.tsMs) : 999999;
+
+              if (cursorMeta && acc !== null && acc > 65 && spd < 0.8 && distM >= 20 && elapsed < 600000) {
+                continue;
+              }
+              if (cursorMeta && elapsed < minGapMs && distM < 20) {
+                continue;
+              }
+
+              let addr: string | null = cursorMeta && distM <= 80 && cursorMeta.addr ? cursorMeta.addr : null;
+              if (!addr) {
+                try {
+                  const rev = await Location.reverseGeocodeAsync({ latitude: lat, longitude: lng });
+                  if (rev && rev[0]) {
+                    const p = rev[0];
+                    const parts = [p.name, p.street, p.district || p.subregion, p.city].filter(Boolean);
+                    addr = parts.slice(0, 3).join(', ').slice(0, 220) || null;
+                  }
+                } catch {
+                  // ignore offline reverse geocode failure
+                }
+              }
+
+              pts.push({
+                latitude: lat,
+                longitude: lng,
+                accuracy: loc.coords.accuracy ?? null,
+                altitude: loc.coords.altitude ?? null,
+                speed: loc.coords.speed ?? null,
+                heading: loc.coords.heading ?? null,
+                address: addr,
+                source: 'background',
+                app_state: AppState.currentState || 'background',
+                device_os: Platform.OS,
+                permission_mode: permMode,
+                captured_at: new Date(tsMs).toISOString(),
+                ts_ms: tsMs,
+              });
+              cursorMeta = { tsMs, lat, lng, addr, intervalMs: prevMeta?.intervalMs };
+            }
+
+            if (pts.length > 0) {
+              if (cursorMeta) {
+                await writeLastSentMeta(cursorMeta);
+              }
+              await enqueueLocationPoints(userId, pts);
+            }
+
+            await flushTrackingQueueForUser(userId);
+          } catch (taskErr) {
+            console.warn('[BG Location Task]', taskErr);
           }
-
-          pts.push({
-            latitude: lat,
-            longitude: lng,
-            accuracy: loc.coords.accuracy ?? null,
-            altitude: loc.coords.altitude ?? null,
-            speed: loc.coords.speed ?? null,
-            heading: loc.coords.heading ?? null,
-            address: addr,
-            source: 'background',
-            app_state: AppState.currentState || 'background',
-            device_os: Platform.OS,
-            permission_mode: permMode,
-            captured_at: new Date(tsMs).toISOString(),
-            ts_ms: tsMs,
-          });
-          cursorMeta = { tsMs, lat, lng, addr, intervalMs: prevMeta?.intervalMs };
-        }
-
-        if (pts.length > 0) {
-          if (cursorMeta) {
-            await writeLastSentMeta(cursorMeta);
-          }
-          await enqueueLocationPoints(userId, pts);
-        }
-
-        await flushTrackingQueueForUser(userId);
+        });
+        bgTaskChain = nextRun.catch(() => {});
+        await nextRun;
       });
     }
   } catch {

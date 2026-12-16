@@ -79,6 +79,7 @@ try {
         VALUES (?, ?, ?, 0, ?, ?, ?)");
 
     $current_year = intval(date('Y'));
+    $seenEmailsInBatch = [];
 
     foreach ($employees as $index => $emp) {
         $first_name = trim($emp['first_name'] ?? '');
@@ -113,13 +114,20 @@ try {
             continue;
         }
 
-        // Check unique email for this tenant
-        $stmtCheckEmail = $pdo->prepare("SELECT id FROM hrms_employees WHERE email = ? AND tenant_id = ?");
-        $stmtCheckEmail->execute([$email, $tenant_id]);
-        if ($stmtCheckEmail->fetch()) {
-            $errors[] = "Row " . ($index + 1) . " ($first_name $last_name): Email '$email' already exists for an employee in this tenant.";
+        $emailKey = strtolower($email);
+        if (isset($seenEmailsInBatch[$emailKey])) {
+            $errors[] = "Row " . ($index + 1) . " ($first_name $last_name): Duplicate email '$email' within this import file.";
             continue;
         }
+
+        // Check unique email for this tenant (case-insensitive)
+        $stmtCheckEmail = $pdo->prepare("SELECT id, emp_code FROM hrms_employees WHERE LOWER(TRIM(email)) = LOWER(TRIM(?)) AND tenant_id = ? LIMIT 1");
+        $stmtCheckEmail->execute([$email, $tenant_id]);
+        if ($existingEmp = $stmtCheckEmail->fetch()) {
+            $errors[] = "Row " . ($index + 1) . " ($first_name $last_name): Email '$email' already exists ({$existingEmp['emp_code']}).";
+            continue;
+        }
+        $seenEmailsInBatch[$emailKey] = true;
 
         // Map Department
         $department_id = null;

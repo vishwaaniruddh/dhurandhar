@@ -19,12 +19,14 @@ import {
   X,
   Check,
   ShieldAlert,
+  ArrowLeft,
+  Calendar,
 } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { apiFetch } from '../../../src/api/client';
 import { useAuth } from '../../../src/context/AuthContext';
 import { useTheme } from '../../../src/context/ThemeContext';
-import { Card, Badge, Button, FieldInput, KpiCard, KeyboardModal } from '../../../src/components/ui/Primitives';
+import { Card, Badge, Button, FieldInput, KeyboardModal, SearchBar } from '../../../src/components/ui/Primitives';
 import { formatMoney, getLocalDateString, getStatusTone } from '../../../src/constants/hrms';
 import { confirmAction, exportCsvContent, notify } from '../../../src/utils/feedback';
 import { useI18n } from '../../../src/i18n/I18nContext';
@@ -349,6 +351,34 @@ export default function HRMSContractorsScreen() {
     }
   };
 
+  const dueSoonAlerts = useMemo(() => {
+    const today = getLocalDateString();
+    const expiredOrSoon = deployments.filter((d) => d.status === 'Active' && d.end_date && d.end_date <= today).length;
+    return expiredOrSoon + Number(summary.pending_invoices_count || 0);
+  }, [deployments, summary.pending_invoices_count]);
+
+  const filteredVendors = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return vendors.filter((v) => {
+      if (statusFilter === 'Active' && (v.status || 'Active') !== 'Active') return false;
+      if (statusFilter === 'Expired' || statusFilter === 'Terminated') {
+        if ((v.status || 'Active') === 'Active') return false;
+      }
+      if (!q) return true;
+      return `${v.name || ''} ${v.code || ''} ${v.contact_person || ''} ${v.email || ''}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [vendors, statusFilter, search]);
+
+  const filteredInvoices = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return invoices;
+    return invoices.filter((inv) =>
+      `${inv.invoice_number || ''} ${inv.vendor_name || ''} ${inv.status || ''}`.toLowerCase().includes(q)
+    );
+  }, [invoices, search]);
+
   if (!isAdmin) {
     return (
       <View style={{ flex: 1, backgroundColor: colors.bg, justifyContent: 'center', padding: 20 }}>
@@ -366,107 +396,151 @@ export default function HRMSContractorsScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <ScrollView keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 36 }}
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 92 }}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={loadAll} />}
       >
-        {/* Header Actions */}
+        {/* Stitch #23 Context Header: <- More | Contractors & Vendors | CSV */}
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-          <Text style={{ fontSize: 18, fontWeight: '800', color: colors.text }}>{_t("Contractors & Vendors")}</Text>
-          <View style={{ flexDirection: 'row', gap: 6 }}>
-            {tab === 'deployments' ? (
-              <Button
-                title={_t("CSV")}
-                variant="outline"
-                style={{ height: 34, paddingHorizontal: 10 }}
-                icon={<Download size={13} color={colors.text} />}
-                onPress={handleExportRoster}
-              />
-            ) : null}
-            <Button
-              title={tab === 'deployments' ? _t("Deploy") : tab === 'vendors' ? 'Add Agency' : 'Gen Invoice'}
-              style={{ height: 34, paddingHorizontal: 12 }}
-              icon={<Plus size={14} color={colors.primaryText} />}
-              onPress={() => {
-                if (tab === 'deployments') openAddDeployment();
-                else if (tab === 'vendors') openAddVendor();
-                else {
-                  setInvGenForm({
-                    vendor_id: vendors[0]?.id ? String(vendors[0].id) : '',
-                    month: String(new Date().getMonth() + 1),
-                    year: String(new Date().getFullYear()),
-                  });
-                  setGenInvoiceOpen(true);
-                }
+          <TouchableOpacity
+            activeOpacity={0.75}
+            onPress={() => router.push('/(app)/more' as any)}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 4 }}
+          >
+            <ArrowLeft size={16} color={colors.accent} />
+            <Text style={{ fontSize: 13, fontWeight: '700', color: colors.accent }}>{_t("More")}</Text>
+          </TouchableOpacity>
+          <Text style={{ fontSize: 17, fontWeight: '800', color: colors.text, flex: 1, textAlign: 'center' }} numberOfLines={1}>
+            {_t("Contractors & Vendors")}
+          </Text>
+          {tab === 'deployments' ? (
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={handleExportRoster}
+              accessibilityLabel={_t("Export CSV")}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 4,
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+                borderRadius: 9,
+                backgroundColor: colors.card,
+                borderWidth: 1,
+                borderColor: colors.border,
               }}
-            />
-          </View>
+            >
+              <Download size={13} color={colors.text} />
+              <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.text }}>{_t("CSV")}</Text>
+            </TouchableOpacity>
+          ) : (
+            <View style={{ width: 52 }} />
+          )}
         </View>
 
-        {/* 4 Summary KPIs */}
-        <View style={{ flexDirection: 'row', gap: 10 }}>
-          <KpiCard
-            label={_t("Active Contractors")}
-            value={summary.active_contractors || 0}
-            icon={<Users size={15} color={colors.accent} />}
-          />
-          <KpiCard
-            label={_t("Staffing Agencies")}
-            value={summary.active_vendors || 0}
-            icon={<Building2 size={15} color={colors.info} />}
-          />
-        </View>
-        <View style={{ flexDirection: 'row', gap: 10 }}>
-          <KpiCard
-            label={_t("Est. Monthly Spend")}
-            value={formatMoney(summary.estimated_monthly_spend || 0, currency)}
-            icon={<Wallet size={15} color={colors.success} />}
-          />
-          <KpiCard
-            label={_t("Pending Invoices")}
-            value={summary.pending_invoices_count || 0}
-            subtitle={formatMoney(summary.pending_invoices_amount || 0, currency)}
-            icon={<Receipt size={15} color={colors.warning} />}
-          />
+        {/* 3-Cell Bauhaus Summary Strip */}
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <Card style={{ flex: 1, paddingVertical: 11, paddingHorizontal: 10, gap: 2 }}>
+            <Text style={{ fontSize: 10, fontWeight: '700', color: colors.textMuted, textTransform: 'uppercase' }}>{_t("Active")}</Text>
+            <Text style={{ fontSize: 20, fontWeight: '800', color: colors.accent, fontVariant: ['tabular-nums'] }}>
+              {(summary.active_contractors || 0) + (summary.active_vendors || 0)}
+            </Text>
+            <Text style={{ fontSize: 10, color: colors.textSubtle }}>{_t("Entities")}</Text>
+          </Card>
+          <Card style={{ flex: 1, paddingVertical: 11, paddingHorizontal: 10, gap: 2 }}>
+            <Text style={{ fontSize: 10, fontWeight: '700', color: colors.textMuted, textTransform: 'uppercase' }}>{_t("Monthly")}</Text>
+            <Text style={{ fontSize: 18, fontWeight: '800', color: colors.text, fontVariant: ['tabular-nums'] }} numberOfLines={1} adjustsFontSizeToFit>
+              {formatMoney(summary.estimated_monthly_spend || 0, currency)}
+            </Text>
+            <Text style={{ fontSize: 10, color: colors.textSubtle }}>{_t("Est. Spend")}</Text>
+          </Card>
+          <Card accentColor={colors.danger} style={{ flex: 1, paddingVertical: 11, paddingHorizontal: 10, gap: 2 }}>
+            <Text style={{ fontSize: 10, fontWeight: '700', color: colors.danger, textTransform: 'uppercase' }}>{_t("Due Soon")}</Text>
+            <Text style={{ fontSize: 20, fontWeight: '800', color: colors.danger, fontVariant: ['tabular-nums'] }}>
+              {dueSoonAlerts}
+            </Text>
+            <Text style={{ fontSize: 10, color: colors.textSubtle }}>{_t("Alerts")}</Text>
+          </Card>
         </View>
 
-        {/* 3 Mode Tabs */}
-        <View style={{ flexDirection: 'row', gap: 6 }}>
-          <Button
-            title={`Deployments (${deployments.length})`}
-            variant={tab === 'deployments' ? 'primary' : 'outline'}
-            style={{ flex: 1, height: 34, paddingHorizontal: 4 }}
-            onPress={() => setTab('deployments')}
-          />
-          <Button
-            title={`Agencies (${vendors.length})`}
-            variant={tab === 'vendors' ? 'primary' : 'outline'}
-            style={{ flex: 1, height: 34, paddingHorizontal: 4 }}
-            onPress={() => setTab('vendors')}
-          />
-          <Button
-            title={`Invoices (${invoices.length})`}
-            variant={tab === 'invoices' ? 'primary' : 'outline'}
-            style={{ flex: 1, height: 34, paddingHorizontal: 4 }}
-            onPress={() => setTab('invoices')}
-          />
-        </View>
+        {/* Voice Search Bar */}
+        <SearchBar
+          value={search}
+          onChangeText={setSearch}
+          placeholder={_t("Search company, contractor, or category...")}
+          speechFieldId="contractors-vendors-search"
+        />
+
+        {/* Dual Filter Controls: Section Type Pills + Status Segmented Row */}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7 }}>
+          {[
+            { key: 'deployments' as const, label: `${_t("Contractors")} (${deployments.length})` },
+            { key: 'vendors' as const, label: `${_t("Vendors")} (${vendors.length})` },
+            { key: 'invoices' as const, label: `${_t("Invoices")} (${invoices.length})` },
+          ].map((pill) => {
+            const active = tab === pill.key;
+            return (
+              <TouchableOpacity
+                key={pill.key}
+                activeOpacity={0.8}
+                onPress={() => setTab(pill.key)}
+                style={{
+                  paddingHorizontal: 14,
+                  paddingVertical: 8,
+                  borderRadius: 999,
+                  backgroundColor: active ? colors.accent : colors.card,
+                  borderWidth: 1,
+                  borderColor: active ? colors.accent : colors.border,
+                }}
+              >
+                <Text style={{ fontSize: 12.5, fontWeight: '700', color: active ? '#ffffff' : colors.textMuted }}>
+                  {pill.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
 
         {/* TAB 1: DEPLOYMENTS */}
         {tab === 'deployments' ? (
           <>
-            <FieldInput value={search} onChangeText={setSearch} placeholder={_t("Search contractor, code, PO, vendor...")} />
-            <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-              {['All', 'Active', 'Expired', 'Terminated'].map((st) => (
-                <Button
-                  key={st}
-                  title={st}
-                  variant={statusFilter === st ? 'primary' : 'outline'}
-                  style={{ height: 28, paddingHorizontal: 10 }}
-                  onPress={() => setStatusFilter(st)}
-                />
-              ))}
-            </ScrollView>
+            <View
+              style={{
+                flexDirection: 'row',
+                backgroundColor: colors.cardMuted,
+                borderRadius: 10,
+                padding: 3,
+                borderWidth: 1,
+                borderColor: colors.border,
+                gap: 3,
+              }}
+            >
+              {['All', 'Active', 'Expired', 'Terminated'].map((st) => {
+                const active = statusFilter === st;
+                return (
+                  <TouchableOpacity
+                    key={st}
+                    activeOpacity={0.8}
+                    onPress={() => setStatusFilter(st)}
+                    style={{
+                      flex: 1,
+                      paddingVertical: 6,
+                      borderRadius: 8,
+                      alignItems: 'center',
+                      backgroundColor: active ? colors.card : 'transparent',
+                      borderWidth: active ? 1 : 0,
+                      borderColor: colors.border,
+                    }}
+                  >
+                    <Text style={{ fontSize: 11.5, fontWeight: active ? '700' : '600', color: active ? colors.text : colors.textMuted }} numberOfLines={1}>
+                      {_t(st)}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
             {vendors.length > 0 ? (
               <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
                 <Button
@@ -496,35 +570,49 @@ export default function HRMSContractorsScreen() {
             ) : (
               filteredDeployments.map((d) => {
                 const isExpired = d.end_date && d.end_date < getLocalDateString() && d.status === 'Active';
+                const accentBar = isExpired ? colors.danger : d.status === 'Active' ? colors.accent : colors.border;
                 return (
-                  <Card key={String(d.id)} style={{ gap: 8 }}>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text }}>{d.contractor_name}</Text>
-                        <Text style={{ fontSize: 11, color: colors.textMuted }}>
-                          {d.contractor_code} • {d.designation || 'Contractor'} • {d.vendor_name}
-                        </Text>
+                  <Card key={String(d.id)} accentColor={accentBar} style={{ gap: 10, padding: 14 }}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Badge label={_t("Contractor")} tone="neutral" />
+                        <Badge label={d.contractor_code} tone="info" />
                       </View>
-                      <Badge label={isExpired ? 'Contract Expired' : d.status} tone={getStatusTone(isExpired ? 'Expired' : d.status)} />
+                      <Badge label={isExpired ? _t("Expiring") : d.status} tone={isExpired ? 'danger' : d.status === 'Active' ? 'accent' : getStatusTone(d.status)} />
                     </View>
 
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <Text style={{ fontSize: 12, fontWeight: '700', color: colors.success }}>
-                        {formatMoney(d.billing_rate, currency)} / {d.billing_rate_type}
-                      </Text>
-                      <Text style={{ fontSize: 11, color: colors.textSubtle }}>
-                        {d.department_name || 'General'} {d.work_order_po ? `• PO: ${d.work_order_po}` : ''}
+                    <View>
+                      <Text style={{ fontSize: 15.5, fontWeight: '800', color: colors.text }}>{d.contractor_name}</Text>
+                      <Text style={{ fontSize: 12, color: colors.textMuted, marginTop: 2 }}>
+                        {d.designation || 'Contractor'} • {d.vendor_name} {d.department_name ? `• ${d.department_name}` : ''}
                       </Text>
                     </View>
-                    <Text style={{ fontSize: 11, color: colors.textMuted }}>
-                      {_t("Term:")} {d.start_date || '—'} → {d.end_date || 'Ongoing'}
-                    </Text>
+
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 10, borderRadius: 10, backgroundColor: colors.cardMuted }}>
+                      <View style={{ gap: 2 }}>
+                        <Text style={{ fontSize: 10, fontWeight: '700', color: colors.textSubtle, textTransform: 'uppercase' }}>{_t("Billing Rate")}</Text>
+                        <Text style={{ fontSize: 13.5, fontWeight: '800', color: colors.text, fontVariant: ['tabular-nums'] }}>
+                          {formatMoney(d.billing_rate, currency)} / {d.billing_rate_type}
+                        </Text>
+                      </View>
+                      <View style={{ alignItems: 'flex-end', gap: 2 }}>
+                        <Text style={{ fontSize: 10, fontWeight: '700', color: colors.textSubtle, textTransform: 'uppercase' }}>
+                          {d.work_order_po ? `PO ${d.work_order_po}` : _t("Contract Term")}
+                        </Text>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                          <Calendar size={11} color={colors.textSubtle} />
+                          <Text style={{ fontSize: 11.5, fontWeight: '600', color: colors.textMuted }}>
+                            {d.start_date || '—'} → {d.end_date || 'Ongoing'}
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
 
                     <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8 }}>
                       <Button
                         title={_t("Edit")}
                         variant="outline"
-                        style={{ height: 30, paddingHorizontal: 10 }}
+                        style={{ height: 32, paddingHorizontal: 12 }}
                         icon={<Edit2 size={12} color={colors.text} />}
                         onPress={() => openEditDeployment(d)}
                       />
@@ -532,7 +620,7 @@ export default function HRMSContractorsScreen() {
                         <Button
                           title={_t("Terminate")}
                           variant="danger"
-                          style={{ height: 30, paddingHorizontal: 10 }}
+                          style={{ height: 32, paddingHorizontal: 12 }}
                           icon={<Trash2 size={12} color="#ffffff" />}
                           onPress={() => handleTerminateDep(d)}
                         />
@@ -547,39 +635,43 @@ export default function HRMSContractorsScreen() {
 
         {/* TAB 2: STAFFING AGENCIES */}
         {tab === 'vendors' ? (
-          vendors.length === 0 ? (
+          filteredVendors.length === 0 ? (
             <Card>
               <Text style={{ textAlign: 'center', fontSize: 13, color: colors.textMuted, paddingVertical: 18 }}>
                 {_t("No staffing agencies added yet.")}
               </Text>
             </Card>
           ) : (
-            vendors.map((v) => (
-              <Card key={String(v.id)} style={{ gap: 8 }}>
+            filteredVendors.map((v) => (
+              <Card key={String(v.id)} accentColor={(v.status || 'Active') === 'Active' ? colors.accent : colors.border} style={{ gap: 10, padding: 14 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text }}>
-                      {v.name} ({v.code})
-                    </Text>
-                    <Text style={{ fontSize: 11, color: colors.textMuted }}>
-                      {_t("Fee:")} {v.agency_fee_percent || 8.5}{_t("% • Deployed:")} {v.deployed_count || 0} {_t("• Terms:")} {v.billing_terms || 'Net 30'}
-                    </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Badge label={_t("Vendor")} tone="accent" />
+                    <Badge label={v.code} tone="neutral" />
                   </View>
-                  <Badge label={v.status || 'Active'} tone={getStatusTone(v.status)} />
+                  <Badge label={v.status || 'Active'} tone={(v.status || 'Active') === 'Active' ? 'accent' : getStatusTone(v.status)} />
                 </View>
-                <Text style={{ fontSize: 11, color: colors.textMuted }}>
-                  {_t("Contact:")} {v.contact_person || '—'} • {v.email || '—'} • {v.phone || '—'}
-                </Text>
-                {v.gstin || v.pan_number ? (
-                  <Text style={{ fontSize: 11, color: colors.textSubtle }}>
-                    {_t("GSTIN:")} {v.gstin || '—'} {_t("• PAN:")} {v.pan_number || '—'}
+                <View>
+                  <Text style={{ fontSize: 15.5, fontWeight: '800', color: colors.text }}>{v.name}</Text>
+                  <Text style={{ fontSize: 12, color: colors.textMuted, marginTop: 2 }}>
+                    {_t("Fee:")} {v.agency_fee_percent || 8.5}{_t("% • Deployed:")} {v.deployed_count || 0} {_t("• Terms:")} {v.billing_terms || 'Net 30'}
                   </Text>
-                ) : null}
+                </View>
+                <View style={{ padding: 10, borderRadius: 10, backgroundColor: colors.cardMuted, gap: 2 }}>
+                  <Text style={{ fontSize: 11.5, color: colors.textMuted }}>
+                    {_t("Contact:")} {v.contact_person || '—'} • {v.email || '—'} • {v.phone || '—'}
+                  </Text>
+                  {v.gstin || v.pan_number ? (
+                    <Text style={{ fontSize: 11, color: colors.textSubtle }}>
+                      {_t("GSTIN:")} {v.gstin || '—'} {_t("• PAN:")} {v.pan_number || '—'}
+                    </Text>
+                  ) : null}
+                </View>
                 <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
                   <Button
                     title={_t("Edit Agency")}
                     variant="outline"
-                    style={{ height: 30, paddingHorizontal: 10 }}
+                    style={{ height: 32, paddingHorizontal: 12 }}
                     icon={<Edit2 size={12} color={colors.text} />}
                     onPress={() => openEditVendor(v)}
                   />
@@ -591,30 +683,30 @@ export default function HRMSContractorsScreen() {
 
         {/* TAB 3: BILLING & INVOICES */}
         {tab === 'invoices' ? (
-          invoices.length === 0 ? (
+          filteredInvoices.length === 0 ? (
             <Card>
               <Text style={{ textAlign: 'center', fontSize: 13, color: colors.textMuted, paddingVertical: 18 }}>
                 {_t("No contractor invoices generated yet.")}
               </Text>
             </Card>
           ) : (
-            invoices.map((inv) => (
-              <Card key={String(inv.id)} style={{ gap: 8 }}>
+            filteredInvoices.map((inv) => (
+              <Card key={String(inv.id)} accentColor={inv.status === 'Paid' ? colors.accent : colors.danger} style={{ gap: 10, padding: 14 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                   <View style={{ flex: 1 }}>
-                    <Text style={{ fontSize: 14, fontWeight: '800', color: colors.text }}>{inv.invoice_number}</Text>
-                    <Text style={{ fontSize: 11, color: colors.textMuted }}>
+                    <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text }}>{inv.invoice_number}</Text>
+                    <Text style={{ fontSize: 11.5, color: colors.textMuted, marginTop: 1 }}>
                       {inv.vendor_name} {_t("• Period")} {inv.billing_month}/{inv.billing_year} • {inv.contractor_count} {_t("staff")}
                     </Text>
                   </View>
-                  <Badge label={inv.status} tone={getStatusTone(inv.status)} />
+                  <Badge label={inv.status} tone={inv.status === 'Paid' ? 'accent' : getStatusTone(inv.status)} />
                 </View>
 
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 10, borderRadius: 10, backgroundColor: colors.cardMuted }}>
                   <Text style={{ fontSize: 12, color: colors.textMuted }}>
                     {_t("Base:")} {formatMoney(inv.base_payout, currency)} {_t("+ Margin:")} {formatMoney(inv.agency_margin, currency)}
                   </Text>
-                  <Text style={{ fontSize: 14, fontWeight: '800', color: colors.success }}>
+                  <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text, fontVariant: ['tabular-nums'] }}>
                     {formatMoney(inv.net_payable, currency)}
                   </Text>
                 </View>
@@ -623,22 +715,22 @@ export default function HRMSContractorsScreen() {
                   <Button
                     title={_t("Details")}
                     variant="outline"
-                    style={{ height: 30, paddingHorizontal: 10 }}
+                    style={{ height: 32, paddingHorizontal: 10 }}
                     icon={<Eye size={12} color={colors.text} />}
                     onPress={() => setViewInvoice(inv)}
                   />
                   {inv.status === 'Draft' ? (
                     <Button
                       title={_t("Approve")}
-                      style={{ height: 30, paddingHorizontal: 10 }}
+                      style={{ height: 32, paddingHorizontal: 12, backgroundColor: colors.accent }}
                       onPress={() => handleUpdateInvoiceStatus(inv, 'Approved')}
                     />
                   ) : null}
                   {inv.status === 'Approved' ? (
                     <Button
                       title={_t("Mark Paid")}
-                      style={{ height: 30, paddingHorizontal: 10 }}
-                      icon={<Check size={12} color={colors.primaryText} />}
+                      style={{ height: 32, paddingHorizontal: 12, backgroundColor: colors.accent }}
+                      icon={<Check size={12} color="#ffffff" />}
                       onPress={() => handleUpdateInvoiceStatus(inv, 'Paid')}
                     />
                   ) : null}
@@ -648,6 +740,41 @@ export default function HRMSContractorsScreen() {
           )
         ) : null}
       </ScrollView>
+
+      {/* Stitch #23 Sticky Bottom Primary CTA */}
+      <View
+        style={{
+          paddingHorizontal: 16,
+          paddingVertical: 10,
+          backgroundColor: colors.card,
+          borderTopWidth: 1,
+          borderTopColor: colors.border,
+        }}
+      >
+        <Button
+          title={
+            tab === 'deployments'
+              ? _t("Add Contractor / Deployment")
+              : tab === 'vendors'
+              ? _t("Add Staffing Vendor")
+              : _t("Generate Contractor Invoice")
+          }
+          style={{ height: 46, backgroundColor: colors.accent }}
+          icon={<Plus size={16} color="#ffffff" />}
+          onPress={() => {
+            if (tab === 'deployments') openAddDeployment();
+            else if (tab === 'vendors') openAddVendor();
+            else {
+              setInvGenForm({
+                vendor_id: vendors[0]?.id ? String(vendors[0].id) : '',
+                month: String(new Date().getMonth() + 1),
+                year: String(new Date().getFullYear()),
+              });
+              setGenInvoiceOpen(true);
+            }
+          }}
+        />
+      </View>
 
       {/* Deploy / Edit Contractor Modal */}
       <KeyboardModal visible={deployModalOpen} onRequestClose={() => setDeployModalOpen(false)}>

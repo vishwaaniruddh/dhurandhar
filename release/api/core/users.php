@@ -3,11 +3,13 @@
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/mailer.php';
 require_once __DIR__ . '/sync_helper.php';
+require_once __DIR__ . '/../modules/hrms/offices_helper.php';
 
 header('Content-Type: application/json');
 
 $method = $_SERVER['REQUEST_METHOD'];
 ensureUserEmployeeSyncSchema($pdo);
+ensureHrmsOfficesAndGeofenceSchema($pdo);
 
 switch ($method) {
     case 'GET':
@@ -18,12 +20,13 @@ switch ($method) {
                     SELECT u.id, u.first_name, u.last_name, u.email, u.contact, u.gender, u.address, u.profile_photo,
                            u.role, COALESCE(u.is_active, 1) as is_active, u.tenant_id, u.created_at,
                            t.name as tenant_name, t.currency_name, t.currency_symbol,
-                           e.id as employee_id, e.emp_code
+                           e.id as employee_id, e.emp_code, e.office_id, o.name as office_name
                     FROM users u
                     LEFT JOIN tenants t ON u.tenant_id = t.id
                     LEFT JOIN hrms_employees e ON e.id = (
                         SELECT he.id FROM hrms_employees he WHERE he.user_id = u.id ORDER BY he.id ASC LIMIT 1
                     )
+                    LEFT JOIN hrms_offices o ON e.office_id = o.id
                     WHERE u.id = ?
                 ");
                 $stmt->execute([$id]);
@@ -57,12 +60,13 @@ switch ($method) {
                     SELECT u.id, u.first_name, u.last_name, u.email, u.contact, u.gender, u.address, u.profile_photo,
                            u.role, COALESCE(u.is_active, 1) as is_active, u.tenant_id, u.created_at,
                            t.name as tenant_name,
-                           e.id as employee_id, e.emp_code
+                           e.id as employee_id, e.emp_code, e.office_id, o.name as office_name
                     FROM users u
                     LEFT JOIN tenants t ON u.tenant_id = t.id
                     LEFT JOIN hrms_employees e ON e.id = (
                         SELECT he.id FROM hrms_employees he WHERE he.user_id = u.id ORDER BY he.id ASC LIMIT 1
                     )
+                    LEFT JOIN hrms_offices o ON e.office_id = o.id
                     ORDER BY u.created_at DESC
                 ");
                 $users = $stmt->fetchAll();
@@ -72,11 +76,12 @@ switch ($method) {
                 $stmt = $pdo->prepare("
                     SELECT u.id, u.first_name, u.last_name, u.email, u.contact, u.gender, u.address, u.profile_photo,
                            u.role, COALESCE(u.is_active, 1) as is_active, u.created_at,
-                           e.id as employee_id, e.emp_code
+                           e.id as employee_id, e.emp_code, e.office_id, o.name as office_name
                     FROM users u
                     LEFT JOIN hrms_employees e ON e.id = (
                         SELECT he.id FROM hrms_employees he WHERE he.user_id = u.id ORDER BY he.id ASC LIMIT 1
                     )
+                    LEFT JOIN hrms_offices o ON e.office_id = o.id
                     WHERE u.tenant_id = ?
                     ORDER BY u.created_at DESC
                 ");
@@ -209,6 +214,12 @@ switch ($method) {
         $password = (string) ($src['password'] ?? '');
         $role = normalizeErpRole((string) ($src['role'] ?? ''), '');
         $sync_to_hrms = !empty($src['sync_to_hrms']) && $src['sync_to_hrms'] !== 'false' && $src['sync_to_hrms'] !== '0';
+        $office_id = (isset($src['office_id']) && $src['office_id'] !== '' && $src['office_id'] !== 'null' && $src['office_id'] !== null)
+            ? intval($src['office_id'])
+            : null;
+        if ($office_id) {
+            $sync_to_hrms = true;
+        }
         $has_is_active_param = array_key_exists('is_active', $src);
         $is_active_val = $has_is_active_param ? ((!empty($src['is_active']) && $src['is_active'] !== 'false' && $src['is_active'] !== '0') ? 1 : 0) : 1;
 
@@ -338,8 +349,15 @@ switch ($method) {
                     $params[] = password_hash($password, PASSWORD_BCRYPT);
                 }
 
-                $tenant_id_to_set = isset($src['tenant_id']) && $src['tenant_id'] !== '' ? intval($src['tenant_id']) : null;
-                if ($is_caller_superadmin && $tenant_id_to_set) {
+                if ($is_caller_superadmin && array_key_exists('tenant_id', $src)) {
+                    $rawTid = $src['tenant_id'];
+                    $tenant_id_to_set = ($rawTid === null || $rawTid === '' || intval($rawTid) <= 0) ? null : intval($rawTid);
+                    $targetRoleForTenant = $role ?: null;
+                    if ($tenant_id_to_set === null && $targetRoleForTenant !== 'Superadmin') {
+                        http_response_code(400);
+                        echo json_encode(["success" => false, "error" => "Only Superadmin accounts can be assigned to No Tenant (System Platform)."]);
+                        exit();
+                    }
                     $fields[] = "`tenant_id` = ?";
                     $params[] = $tenant_id_to_set;
                 }
@@ -347,6 +365,8 @@ switch ($method) {
                 $check_stmt = $pdo->prepare("SELECT role, tenant_id FROM users WHERE id = ?");
                 $check_stmt->execute([$id]);
                 $existing_user = $check_stmt->fetch();
+                $prev_tenant_id = ($existing_user && $existing_user['tenant_id'] !== null) ? intval($existing_user['tenant_id']) : null;
+                $tenant_changed = $is_caller_superadmin && array_key_exists('tenant_id', $src) && ($prev_tenant_id !== ($tenant_id_to_set ?? null));
                 
                 if ($is_caller_superadmin || ($existing_user && $existing_user['role'] === 'Superadmin')) {
                     $params[] = $id;
@@ -361,28 +381,54 @@ switch ($method) {
                 $stmt = $pdo->prepare($sql);
                 $stmt->execute($params);
 
-                if ($is_caller_manager && is_array($assigned_apps)) {
-                    $delStmt = $pdo->prepare("DELETE FROM user_apps WHERE user_id = ?");
-                    $delStmt->execute([$id]);
-
-                    if (!empty($assigned_apps)) {
-                        $t_stmt = $pdo->prepare("SELECT tenant_id FROM users WHERE id = ?");
-                        $t_stmt->execute([$id]);
-                        $actual_tenant_id = $t_stmt->fetchColumn();
-
-                        if ($actual_tenant_id) {
-                            $insStmt = $pdo->prepare("INSERT INTO user_apps (user_id, app_id, tenant_id) VALUES (?, ?, ?)");
-                            foreach ($assigned_apps as $app_id) {
-                                $insStmt->execute([$id, $app_id, $actual_tenant_id]);
-                            }
+                // If Superadmin moved user away from a tenant (e.g. to System Platform NULL or another tenant), detach/clean old tenant employee row
+                if ($tenant_changed && $prev_tenant_id !== null) {
+                    $oldEmpStmt = $pdo->prepare("SELECT id FROM hrms_employees WHERE user_id = ? AND tenant_id = ?");
+                    $oldEmpStmt->execute([$id, $prev_tenant_id]);
+                    foreach ($oldEmpStmt->fetchAll(PDO::FETCH_COLUMN) as $oldEmpId) {
+                        $oldEmpId = intval($oldEmpId);
+                        $hasHistory = false;
+                        foreach (['hrms_attendance', 'hrms_payroll_runs', 'hrms_leave_requests', 'hrms_overtime_records', 'hrms_asset_assignments', 'hrms_documents'] as $histTbl) {
+                            try {
+                                $hChk = $pdo->prepare("SELECT 1 FROM `$histTbl` WHERE employee_id = ? LIMIT 1");
+                                $hChk->execute([$oldEmpId]);
+                                if ($hChk->fetchColumn()) {
+                                    $hasHistory = true;
+                                    break;
+                                }
+                            } catch (\Throwable $e) {}
+                        }
+                        if ($hasHistory) {
+                            $pdo->prepare("UPDATE hrms_employees SET user_id = NULL WHERE id = ? AND tenant_id = ?")->execute([$oldEmpId, $prev_tenant_id]);
+                        } else {
+                            try { $pdo->prepare("DELETE FROM hrms_leave_balances WHERE employee_id = ? AND tenant_id = ?")->execute([$oldEmpId, $prev_tenant_id]); } catch (\Throwable $e) {}
+                            try { $pdo->prepare("DELETE FROM hrms_onboarding_checklists WHERE employee_id = ? AND tenant_id = ?")->execute([$oldEmpId, $prev_tenant_id]); } catch (\Throwable $e) {}
+                            $pdo->prepare("DELETE FROM hrms_employees WHERE id = ? AND tenant_id = ?")->execute([$oldEmpId, $prev_tenant_id]);
                         }
                     }
                 }
 
-                if (isset($actual_tenant_id) && $actual_tenant_id) {
-                    syncUserToHRMS($pdo, $actual_tenant_id, $email, $first_name, $last_name, $contact, $gender, $assigned_apps, $id, $sync_to_hrms);
-                } elseif (isset($tenant_id) && $tenant_id) {
-                    syncUserToHRMS($pdo, $tenant_id, $email, $first_name, $last_name, $contact, $gender, $assigned_apps, $id, $sync_to_hrms);
+                $t_now_stmt = $pdo->prepare("SELECT tenant_id FROM users WHERE id = ?");
+                $t_now_stmt->execute([$id]);
+                $actual_tenant_id = $t_now_stmt->fetchColumn();
+                $actual_tenant_id = $actual_tenant_id !== false && $actual_tenant_id !== null ? intval($actual_tenant_id) : null;
+
+                if ($is_caller_manager && is_array($assigned_apps)) {
+                    $delStmt = $pdo->prepare("DELETE FROM user_apps WHERE user_id = ?");
+                    $delStmt->execute([$id]);
+
+                    if (!empty($assigned_apps) && $actual_tenant_id) {
+                        $insStmt = $pdo->prepare("INSERT INTO user_apps (user_id, app_id, tenant_id) VALUES (?, ?, ?)");
+                        foreach ($assigned_apps as $app_id) {
+                            $insStmt->execute([$id, $app_id, $actual_tenant_id]);
+                        }
+                    }
+                }
+
+                if ($actual_tenant_id) {
+                    syncUserToHRMS($pdo, $actual_tenant_id, $email, $first_name, $last_name, $contact, $gender, $assigned_apps, $id, $sync_to_hrms, $office_id);
+                } elseif (isset($tenant_id) && $tenant_id && !$is_caller_superadmin) {
+                    syncUserToHRMS($pdo, $tenant_id, $email, $first_name, $last_name, $contact, $gender, $assigned_apps, $id, $sync_to_hrms, $office_id);
                 }
 
                 echo json_encode([
@@ -433,7 +479,7 @@ switch ($method) {
                 
                 $linkedEmployeeId = null;
                 if ($tenant_id) {
-                    $linkedEmployeeId = syncUserToHRMS($pdo, $tenant_id, $email, $first_name, $last_name, $contact, $gender, $assigned_apps, $newId, $sync_to_hrms);
+                    $linkedEmployeeId = syncUserToHRMS($pdo, $tenant_id, $email, $first_name, $last_name, $contact, $gender, $assigned_apps, $newId, $sync_to_hrms, $office_id);
                 }
                 
                 // --- Send Welcome Email ---

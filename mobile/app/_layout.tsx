@@ -9,6 +9,7 @@ import { I18nProvider, useI18n } from '../src/i18n/I18nContext';
 import { SpeechProvider } from '../src/context/SpeechContext';
 import { AppUpdateProvider } from '../src/context/AppUpdateContext';
 import { LocationTrackingProvider } from '../src/context/LocationTrackingContext';
+import { WorkUpdateProvider } from '../src/context/WorkUpdateContext';
 import { LocationRequiredGate } from '../src/components/location/LocationRequiredGate';
 
 function RootStack() {
@@ -37,7 +38,9 @@ export default function RootLayout() {
             <AppUpdateProvider>
               <SpeechProvider>
                 <LocationTrackingProvider>
-                  <RootStack />
+                  <WorkUpdateProvider>
+                    <RootStack />
+                  </WorkUpdateProvider>
                 </LocationTrackingProvider>
               </SpeechProvider>
             </AppUpdateProvider>

@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { createPortal } from 'react-dom';
-import { apiBaseUrl, crmFetch } from '../../../utils/env.js';
+import { apiBaseUrl, basePath, crmFetch } from '../../../utils/env.js';
 import { useHRMS } from '../context/HRMSContext';
+import { useConfirm } from '../../../components/NotificationContext';
 import { isManagementRole, ERP_ROLE_OPTIONS, APP_OPTIONS } from '../../../utils/roles.js';
 import {
   Search, Plus, Edit3, X, User, Mail, Phone, MapPin,
@@ -10,7 +11,7 @@ import {
   Download, Trash2, CheckSquare, Square, ArrowRightLeft,
   UserMinus, Printer, CheckCircle2, AlertCircle, RefreshCw,
   ExternalLink, ShieldCheck, Users, UserCheck, Clock, Check,
-  IndianRupee, Calculator
+  IndianRupee, Calculator, GitMerge
 } from 'lucide-react';
 import { Card, CardContent } from '../../../components/ui/card';
 import { Badge } from '../../../components/ui/badge';
@@ -40,17 +41,25 @@ const docCategories = [
 
 const Employees = () => {
   const { t: _t } = useI18n();
-  const { toast, tenantId, activeRole } = useHRMS();
+  const { toast, tenantId, activeRole, user: currentUser } = useHRMS();
+  const confirm = useConfirm();
   const navigate = useNavigate();
 
   const [employees, setEmployees] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [designations, setDesignations] = useState([]);
+  const [offices, setOffices] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterDept, setFilterDept] = useState('');
+  const [filterOffice, setFilterOffice] = useState('');
   const [filterType, setFilterType] = useState('');
   const [filterStatus, setFilterStatus] = useState('All');
+  const [selectedEmpIds, setSelectedEmpIds] = useState([]);
+  const [bulkOfficeId, setBulkOfficeId] = useState('');
+  const [assigningOffice, setAssigningOffice] = useState(false);
+  const [updatingOfficeEmpId, setUpdatingOfficeEmpId] = useState(null);
+  const [submittingEmployee, setSubmittingEmployee] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState(null);
 
@@ -110,10 +119,17 @@ const Employees = () => {
   const [empSalary, setEmpSalary] = useState(null);
   const [loadingSalary, setLoadingSalary] = useState(false);
 
+  // Merge Duplicates Modal State
+  const [showMergeModal, setShowMergeModal] = useState(false);
+  const [mergeTargetId, setMergeTargetId] = useState('');
+  const [mergeSourceId, setMergeSourceId] = useState('');
+  const [merging, setMerging] = useState(false);
+  const [syncingUsers, setSyncingUsers] = useState(false);
+
   // Main Form State
   const [form, setForm] = useState({
     first_name: '', last_name: '', email: '', phone: '', gender: '', dob: '',
-    blood_group: '', address: '', department_id: '', designation_id: '',
+    blood_group: '', address: '', department_id: '', office_id: '', designation_id: '',
     date_of_joining: '', employment_type: 'Full-time', status: 'Active',
     bank_name: '', account_number: '', ifsc_code: '', pan_number: '',
     create_login: true, user_role: 'Employee', user_password: '',
@@ -137,6 +153,16 @@ const Employees = () => {
     fetch(`${apiBaseUrl}/hrms/designations?tenant_id=${tenantId}`)
       .then(res => res.json())
       .then(data => { if (data.success) setDesignations(data.data || []); });
+    fetch(`${apiBaseUrl}/hrms/offices?tenant_id=${tenantId}`)
+      .then(res => res.json())
+      .then(data => {
+        if (data.success) {
+          const list = data.data || [];
+          setOffices(list);
+          const def = list.find(o => Number(o.is_default) === 1) || list[0];
+          if (def) setBulkOfficeId(prev => prev || String(def.id));
+        }
+      });
   }, [tenantId]);
 
   // Tab data fetching
@@ -231,7 +257,7 @@ const Employees = () => {
   const resetForm = () => {
     setForm({
       first_name: '', last_name: '', email: '', phone: '', gender: '', dob: '',
-      blood_group: '', address: '', department_id: '', designation_id: '',
+      blood_group: '', address: '', department_id: '', office_id: '', designation_id: '',
       date_of_joining: '', employment_type: 'Full-time', status: 'Active',
       bank_name: '', account_number: '', ifsc_code: '', pan_number: '',
       create_login: true, user_role: 'Employee', user_password: '',
@@ -240,7 +266,23 @@ const Employees = () => {
     setEditingEmployee(null);
   };
 
-  const openAddModal = () => { resetForm(); setShowModal(true); };
+  const openAddModal = () => {
+    const defaultOffice = offices.find(o => Number(o.is_default) === 1) || offices[0];
+    const currentApp = localStorage.getItem('crm_active_app');
+    const defaultApps = currentApp && APP_OPTIONS.some(a => a.id === currentApp) ? [currentApp] : ['hrms'];
+    setForm({
+      first_name: '', last_name: '', email: '', phone: '', gender: '', dob: '',
+      blood_group: '', address: '', department_id: '',
+      office_id: defaultOffice ? String(defaultOffice.id) : '',
+      designation_id: '',
+      date_of_joining: '', employment_type: 'Full-time', status: 'Active',
+      bank_name: '', account_number: '', ifsc_code: '', pan_number: '',
+      create_login: true, user_role: 'Employee', user_password: '',
+      assigned_apps: defaultApps, user_is_active: true, has_linked_login: false
+    });
+    setEditingEmployee(null);
+    setShowModal(true);
+  };
 
   const openEditModal = (emp) => {
     crmFetch(`${apiBaseUrl}/hrms/employees?id=${emp.id}&tenant_id=${tenantId}`)
@@ -253,7 +295,7 @@ const Employees = () => {
             first_name: e.first_name || '', last_name: e.last_name || '',
             email: e.email || '', phone: e.phone || '', gender: e.gender || '',
             dob: e.dob || '', blood_group: e.blood_group || '', address: e.address || '',
-            department_id: e.department_id || '', designation_id: e.designation_id || '',
+            department_id: e.department_id || '', office_id: e.office_id || '', designation_id: e.designation_id || '',
             date_of_joining: e.date_of_joining || '', employment_type: e.employment_type || 'Full-time',
             status: e.status || 'Active',
             bank_name: e.bank_details?.bank_name || '', account_number: e.bank_details?.account_number || '',
@@ -281,13 +323,25 @@ const Employees = () => {
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    if (submittingEmployee) return;
     if (!form.first_name || !form.last_name) {
       toast.error(_t("First name and last name are required."));
       return;
     }
-    if (form.create_login && !form.email.trim()) {
+    const cleanEmail = (form.email || '').trim();
+    if (form.create_login && !cleanEmail) {
       toast.error(_t("Work Email is required when granting system login access."));
       return;
+    }
+    if (cleanEmail) {
+      const dupEmp = employees.find(emp => (
+        (!editingEmployee || Number(emp.id) !== Number(editingEmployee.id))
+        && (emp.email || '').trim().toLowerCase() === cleanEmail.toLowerCase()
+      ));
+      if (dupEmp) {
+        toast.error(`Duplicate email: ${cleanEmail} is already used by ${dupEmp.first_name} ${dupEmp.last_name} (${dupEmp.emp_code}).`);
+        return;
+      }
     }
     if (form.user_password && form.user_password.length < 6) {
       toast.error(_t("Login password must be at least 6 characters long."));
@@ -296,12 +350,14 @@ const Employees = () => {
 
     const payload = {
       ...form,
+      email: cleanEmail,
       assigned_apps: form.assigned_apps.length > 0 ? form.assigned_apps : ['hrms'],
       tenant_id: tenantId,
     };
     const isEdit = !!editingEmployee;
     if (isEdit) payload.id = editingEmployee.id;
 
+    setSubmittingEmployee(true);
     crmFetch(`${apiBaseUrl}/hrms/employees`, {
       method: isEdit ? 'PUT' : 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -334,7 +390,9 @@ const Employees = () => {
         } else {
           toast.error(data.error || 'Operation failed.');
         }
-      });
+      })
+      .catch(() => toast.error(_t("Network error saving employee.")))
+      .finally(() => setSubmittingEmployee(false));
   };
 
   const openDrawer = (emp) => {
@@ -596,11 +654,266 @@ const Employees = () => {
     return avatarGradients[Math.abs(hash) % avatarGradients.length];
   };
 
+  const handleSyncUsersAndRefresh = async () => {
+    if (!isManagementRole(activeRole)) {
+      fetchEmployees();
+      return;
+    }
+    setSyncingUsers(true);
+    try {
+      const res = await crmFetch(`${apiBaseUrl}/hrms/employees`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'sync_users', tenant_id: tenantId })
+      });
+      const data = await res.json();
+      if (data.success && Number(data.synced || 0) > 0) {
+        toast.success(data.message);
+      }
+    } catch {
+      // Fallback to regular refresh
+    } finally {
+      setSyncingUsers(false);
+      fetchEmployees();
+    }
+  };
+
+  const handleImpersonate = async (emp) => {
+    if (!emp?.user_id) {
+      toast.warning(_t("This employee does not have a login account yet."));
+      return;
+    }
+    const fullName = `${emp.first_name || ''} ${emp.last_name || ''}`.trim();
+    const ok = await confirm(
+      `Sign in as ${fullName} (${emp.user_role || 'Employee'})?`,
+      _t("Impersonate Employee")
+    );
+    if (!ok) return;
+
+    const currentToken = localStorage.getItem('crm_token');
+    try {
+      const res = await crmFetch(`${apiBaseUrl}/users`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'impersonate', user_id: emp.user_id })
+      });
+      const data = await res.json();
+      if (data.success && data.token) {
+        if (currentToken) {
+          localStorage.setItem('crm_tenant_admin_token', currentToken);
+        }
+        localStorage.setItem('crm_token', data.token);
+        toast.success(`Impersonating ${fullName}`);
+        setTimeout(() => {
+          window.location.href = (basePath || '') + '/select-app';
+        }, 400);
+      } else {
+        toast.error(data.error || 'Failed to impersonate.');
+      }
+    } catch {
+      toast.error(_t("Network error during impersonation."));
+    }
+  };
+
+  const duplicateEmailSet = useMemo(() => {
+    const countsByEmail = new Map();
+    for (const emp of employees) {
+      const em = (emp.email || '').trim().toLowerCase();
+      if (!em) continue;
+      countsByEmail.set(em, (countsByEmail.get(em) || 0) + 1);
+    }
+    const dups = new Set();
+    for (const [em, cnt] of countsByEmail.entries()) {
+      if (cnt > 1) dups.add(em);
+    }
+    return dups;
+  }, [employees]);
+
+  const duplicateGroups = useMemo(() => {
+    const groupsMap = new Map();
+    const sortGroup = (list) => [...list].sort((a, b) => {
+      const aScore = (a.user_id ? 2 : 0) + (a.status === 'Active' ? 1 : 0);
+      const bScore = (b.user_id ? 2 : 0) + (b.status === 'Active' ? 1 : 0);
+      if (bScore !== aScore) return bScore - aScore;
+      return Number(a.id) - Number(b.id);
+    });
+
+    for (const emp of employees) {
+      const em = (emp.email || '').trim().toLowerCase();
+      if (em && duplicateEmailSet.has(em)) {
+        const key = `email:${em}`;
+        if (!groupsMap.has(key)) groupsMap.set(key, { list: [], isEmailDup: true, labelEmail: em });
+        groupsMap.get(key).list.push(emp);
+      }
+      const normName = `${emp.first_name || ''} ${emp.last_name || ''}`
+        .trim()
+        .replace(/\s+/g, ' ')
+        .toLowerCase();
+      if (!normName) continue;
+      const nameKey = `name:${normName}`;
+      if (!groupsMap.has(nameKey)) groupsMap.set(nameKey, { list: [], isEmailDup: false });
+      groupsMap.get(nameKey).list.push(emp);
+    }
+
+    const groups = [];
+    const seenPairs = new Set();
+    for (const [key, entry] of groupsMap.entries()) {
+      if (entry.list.length > 1) {
+        const sorted = sortGroup(entry.list);
+        const sig = sorted.map(i => i.id).join(',');
+        if (seenPairs.has(sig)) continue;
+        seenPairs.add(sig);
+        groups.push({
+          key,
+          isEmailDup: entry.isEmailDup,
+          label: `${sorted[0].first_name || ''} ${sorted[0].last_name || ''}`.trim() + (entry.isEmailDup ? ' · Duplicate Email' : ''),
+          items: sorted,
+        });
+      }
+    }
+    groups.sort((a, b) => Number(b.isEmailDup) - Number(a.isEmailDup));
+    return groups;
+  }, [employees, duplicateEmailSet]);
+
+  const openMergeModal = (group = null) => {
+    if (group && group.items?.length >= 2) {
+      setMergeTargetId(String(group.items[0].id));
+      setMergeSourceId(String(group.items[1].id));
+    } else if (duplicateGroups.length > 0) {
+      const firstGroup = duplicateGroups[0].items;
+      setMergeTargetId(String(firstGroup[0].id));
+      setMergeSourceId(String(firstGroup[1].id));
+    } else {
+      setMergeTargetId(employees[0] ? String(employees[0].id) : '');
+      setMergeSourceId(employees[1] ? String(employees[1].id) : '');
+    }
+    setShowMergeModal(true);
+  };
+
+  const handleMergeSubmit = async (e) => {
+    e.preventDefault();
+    if (!mergeTargetId || !mergeSourceId || mergeTargetId === mergeSourceId) {
+      toast.error(_t("Select two different employees to merge."));
+      return;
+    }
+    const targetEmp = employees.find(x => String(x.id) === String(mergeTargetId));
+    const sourceEmp = employees.find(x => String(x.id) === String(mergeSourceId));
+    if (!targetEmp || !sourceEmp) return;
+
+    const ok = await confirm(
+      `Merge ${sourceEmp.first_name} ${sourceEmp.last_name} (${sourceEmp.emp_code}) into ${targetEmp.first_name} ${targetEmp.last_name} (${targetEmp.emp_code})? All attendance, leaves, payroll, GPS logs, and app access will be moved to ${targetEmp.emp_code}, and ${sourceEmp.emp_code} will be removed.`,
+      _t("Confirm Employee Merge")
+    );
+    if (!ok) return;
+
+    setMerging(true);
+    try {
+      const res = await crmFetch(`${apiBaseUrl}/hrms/employees`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'merge',
+          target_employee_id: Number(mergeTargetId),
+          source_employee_id: Number(mergeSourceId),
+          tenant_id: tenantId,
+        })
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success(data.message || _t("Employees merged successfully."));
+        setShowMergeModal(false);
+        fetchEmployees();
+      } else {
+        toast.error(data.error || _t("Failed to merge records."));
+      }
+    } catch {
+      toast.error(_t("Network error merging employees."));
+    } finally {
+      setMerging(false);
+    }
+  };
+
+  const handleInlineOfficeChange = async (emp, nextOfficeId) => {
+    const officeVal = nextOfficeId ? Number(nextOfficeId) : null;
+    setUpdatingOfficeEmpId(emp.id);
+    try {
+      const res = await crmFetch(`${apiBaseUrl}/hrms/employees`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: emp.id,
+          office_id: officeVal,
+          tenant_id: tenantId,
+        })
+      });
+      const data = await res.json();
+      if (data.success) {
+        const chosen = offices.find(o => Number(o.id) === officeVal);
+        setEmployees(prev => prev.map(row => (
+          row.id === emp.id
+            ? { ...row, office_id: officeVal, office_name: chosen ? chosen.name : null }
+            : row
+        )));
+        toast.success(chosen
+          ? `Assigned ${emp.first_name} ${emp.last_name} to ${chosen.name}`
+          : `Removed office assignment for ${emp.first_name} ${emp.last_name}`);
+      } else {
+        toast.error(data.error || _t("Failed to update office assignment."));
+      }
+    } catch {
+      toast.error(_t("Network error updating office assignment."));
+    } finally {
+      setUpdatingOfficeEmpId(null);
+    }
+  };
+
+  const handleBulkAssignOffice = async (mode = 'selected') => {
+    const officeIdNum = Number(bulkOfficeId);
+    if (!officeIdNum) {
+      toast.error(_t("Please select an office first."));
+      return;
+    }
+    setAssigningOffice(true);
+    try {
+      const url = mode === 'unassigned'
+        ? `${apiBaseUrl}/hrms/offices?action=assign_unassigned&tenant_id=${tenantId}`
+        : `${apiBaseUrl}/hrms/offices?action=assign_members&tenant_id=${tenantId}`;
+      const body = mode === 'unassigned'
+        ? { office_id: officeIdNum }
+        : { office_id: officeIdNum, employee_ids: selectedEmpIds };
+
+      const res = await crmFetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success(data.message || _t("Offices assigned successfully."));
+        if (mode === 'selected') setSelectedEmpIds([]);
+        fetchEmployees();
+      } else {
+        toast.error(data.error || _t("Failed to assign offices."));
+      }
+    } catch {
+      toast.error(_t("Network error assigning offices."));
+    } finally {
+      setAssigningOffice(false);
+    }
+  };
+
+  const toggleRowSelection = (empId) => {
+    setSelectedEmpIds(prev => (
+      prev.includes(empId) ? prev.filter(id => id !== empId) : [...prev, empId]
+    ));
+  };
+
   // Real-time KPI counts
   const totalCount = employees.length;
   const activeCount = employees.filter(e => e.status === 'Active').length;
   const probationCount = employees.filter(e => e.status === 'On Probation').length;
   const offboardedCount = employees.filter(e => e.status === 'Resigned' || e.status === 'Terminated').length;
+  const unassignedOfficeCount = employees.filter(e => !e.office_id && e.status !== 'Terminated').length;
 
   // Instant client-side filtered employees
   const filteredEmployees = employees.filter(emp => {
@@ -609,6 +922,8 @@ const Employees = () => {
     if (filterStatus === 'Offboarded' && emp.status !== 'Resigned' && emp.status !== 'Terminated') return false;
 
     if (filterDept && String(emp.department_id) !== String(filterDept)) return false;
+    if (filterOffice === 'unassigned' && emp.office_id) return false;
+    if (filterOffice && filterOffice !== 'unassigned' && String(emp.office_id) !== String(filterOffice)) return false;
     if (filterType && emp.employment_type !== filterType) return false;
 
     if (searchTerm) {
@@ -618,19 +933,65 @@ const Employees = () => {
       const email = (emp.email || '').toLowerCase();
       const dept = (emp.department_name || '').toLowerCase();
       const desig = (emp.designation_name || '').toLowerCase();
-      if (!name.includes(q) && !code.includes(q) && !email.includes(q) && !dept.includes(q) && !desig.includes(q)) {
+      const office = (emp.office_name || '').toLowerCase();
+      const role = (emp.user_role || '').toLowerCase();
+      if (!name.includes(q) && !code.includes(q) && !email.includes(q) && !dept.includes(q) && !desig.includes(q) && !office.includes(q) && !role.includes(q)) {
         return false;
       }
     }
     return true;
   });
 
+  const allFilteredSelected = filteredEmployees.length > 0 && filteredEmployees.every(e => selectedEmpIds.includes(e.id));
+  const toggleSelectAllFiltered = () => {
+    if (allFilteredSelected) {
+      const visibleSet = new Set(filteredEmployees.map(e => e.id));
+      setSelectedEmpIds(prev => prev.filter(id => !visibleSet.has(id)));
+    } else {
+      const merged = new Set([...selectedEmpIds, ...filteredEmployees.map(e => e.id)]);
+      setSelectedEmpIds(Array.from(merged));
+    }
+  };
+
+  const roleBadgeClass = (emp) => {
+    if (!emp.user_id) {
+      return 'bg-neutral-100 text-neutral-600 border-neutral-200 dark:bg-neutral-800 dark:text-neutral-400 dark:border-neutral-700';
+    }
+    if (Number(emp.user_is_active ?? 1) === 0) {
+      return 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/30 dark:text-rose-400 dark:border-rose-800/60';
+    }
+    switch (emp.user_role) {
+      case 'Superadmin':
+        return 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/30 dark:text-purple-300 dark:border-purple-800/60';
+      case 'Admin':
+        return 'bg-neutral-900 text-white border-neutral-900 dark:bg-neutral-100 dark:text-neutral-900 dark:border-neutral-100';
+      case 'Manager':
+        return 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/30 dark:text-indigo-300 dark:border-indigo-800/60';
+      case 'Sales Associate':
+        return 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/30 dark:text-sky-300 dark:border-sky-800/60';
+      default:
+        return 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/30 dark:text-emerald-300 dark:border-emerald-800/60';
+    }
+  };
+
+  const shortAppLabel = (app) => {
+    const map = {
+      crm: 'CRM',
+      hrms: 'HRMS',
+      accounting: 'ACC',
+      inventory: 'INV',
+      servicedesk: 'SUPPORT',
+      messaging: 'MSG',
+    };
+    return map[String(app || '').toLowerCase()] || String(app || '').toUpperCase();
+  };
+
   return (
-    <div className="space-y-6 pb-12">
-      {/* Top Command Bar: Status Tabs & Primary Actions */}
+    <div className="space-y-4 pb-12">
+      {/* Top Command Bar */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-3 border-b border-neutral-200/80 dark:border-neutral-800">
         <div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 flex-wrap">
             <h1 className="text-2xl font-bold tracking-tight text-neutral-900 dark:text-neutral-100">
               {_t("Employees Directory")}
             </h1>
@@ -639,19 +1000,55 @@ const Employees = () => {
             </Badge>
           </div>
           <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
-            {_t("Manage employee profiles, onboarding contracts, documentation, and lifecycle status.")}
+            {_t("Unified people, roles, app permissions, and office assignments across all workspaces.")}
           </p>
         </div>
 
         {/* Right Actions */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          {isManagementRole(activeRole) && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => navigate('/offices')}
+              className="gap-1.5 border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300 text-xs h-8 shadow-xs"
+            >
+              <MapPin className="h-3.5 w-3.5 text-blue-600" />
+              <span>{_t("Offices")}</span>
+              <span className="text-[10px] px-1.5 rounded-full bg-neutral-100 dark:bg-neutral-800 font-mono">
+                {offices.length}
+              </span>
+            </Button>
+          )}
+
+          {isManagementRole(activeRole) && employees.length >= 2 && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => openMergeModal()}
+              className={`gap-1.5 text-xs h-8 shadow-xs ${
+                duplicateGroups.length > 0
+                  ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-300'
+                  : 'border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300'
+              }`}
+            >
+              <GitMerge className="h-3.5 w-3.5" />
+              <span>{_t("Merge Duplicates")}</span>
+              {duplicateGroups.length > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-amber-200/80 text-amber-900 dark:bg-amber-800 dark:text-amber-100">
+                  {duplicateGroups.length}
+                </span>
+              )}
+            </Button>
+          )}
+
           <Button
             variant="outline"
             size="sm"
-            onClick={fetchEmployees}
+            onClick={handleSyncUsersAndRefresh}
             className="gap-1.5 border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300 text-xs h-8 shadow-xs"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> {_t("Sync")}
+            <RefreshCw className={`h-3.5 w-3.5 ${(loading || syncingUsers) ? 'animate-spin' : ''}`} /> {_t("Sync")}
           </Button>
 
           {isManagementRole(activeRole) && (
@@ -667,21 +1064,24 @@ const Employees = () => {
       </div>
 
       {/* Filter Bar with Status Tabs & Search */}
-      <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+      <div className="flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-3">
         {/* Interactive Status Tabs with Live Counts */}
-        <div className="flex items-center gap-1.5 p-1 rounded-xl bg-neutral-100 dark:bg-neutral-800/80 border border-neutral-200/80 dark:border-neutral-700 flex-wrap sm:flex-nowrap">
+        <div className="flex items-center gap-1 p-1 rounded-xl bg-neutral-100 dark:bg-neutral-800/80 border border-neutral-200/80 dark:border-neutral-700 flex-wrap">
           {[
-            { id: 'All', label: 'All Employees', count: totalCount, dot: null },
+            { id: 'All', label: 'All', count: totalCount, dot: null },
             { id: 'Active', label: 'Active', count: activeCount, dot: 'bg-emerald-500' },
             { id: 'On Probation', label: 'Probation', count: probationCount, dot: 'bg-amber-500' },
             { id: 'Offboarded', label: 'Offboarded', count: offboardedCount, dot: 'bg-neutral-400' },
           ].map(tab => {
-            const isActive = filterStatus === tab.id;
+            const isActive = filterStatus === tab.id && filterOffice !== 'unassigned';
             return (
               <button
                 key={tab.id}
-                onClick={() => setFilterStatus(tab.id)}
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                onClick={() => {
+                  setFilterStatus(tab.id);
+                  if (filterOffice === 'unassigned') setFilterOffice('');
+                }}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                   isActive
                     ? 'bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 shadow-2xs border border-neutral-200/80 dark:border-neutral-700'
                     : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 hover:bg-neutral-200/50'
@@ -689,7 +1089,7 @@ const Employees = () => {
               >
                 {tab.dot && <span className={`h-1.5 w-1.5 rounded-full ${tab.dot}`} />}
                 <span>{tab.label}</span>
-                <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
+                <span className={`text-[10px] px-1.5 rounded-full font-mono ${
                   isActive ? 'bg-neutral-100 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 font-bold' : 'bg-neutral-200/60 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-400'
                 }`}>
                   {tab.count}
@@ -697,15 +1097,35 @@ const Employees = () => {
               </button>
             );
           })}
+          {unassignedOfficeCount > 0 && (
+            <button
+              onClick={() => setFilterOffice(prev => prev === 'unassigned' ? '' : 'unassigned')}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                filterOffice === 'unassigned'
+                  ? 'bg-amber-500 text-white shadow-2xs'
+                  : 'text-amber-700 dark:text-amber-300 hover:bg-amber-100/70 dark:hover:bg-amber-950/40'
+              }`}
+            >
+              <MapPin className="h-3 w-3" />
+              <span>{_t("No Office")}</span>
+              <span className={`text-[10px] px-1.5 rounded-full font-mono ${
+                filterOffice === 'unassigned'
+                  ? 'bg-white/25 text-white font-bold'
+                  : 'bg-amber-200/70 dark:bg-amber-900/60 text-amber-900 dark:text-amber-200'
+              }`}>
+                {unassignedOfficeCount}
+              </span>
+            </button>
+          )}
         </div>
 
-        {/* Filter and Search Sub-Bar */}
-        <div className="flex items-center gap-2 flex-wrap flex-1 lg:justify-end">
-          <div className="relative flex-1 max-w-xs">
+        {/* Search + Dept / Office / Type Filters */}
+        <div className="flex items-center gap-2 flex-wrap flex-1 xl:justify-end">
+          <div className="relative flex-1 min-w-[180px] max-w-xs">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-neutral-400 pointer-events-none" />
             <Input
               type="text"
-              placeholder={_t("Search employees...")}
+              placeholder={_t("Search name, ID, email, role...")}
               value={searchTerm}
               onChange={e => setSearchTerm(e.target.value)}
               className="pl-9 pr-8 h-8 text-xs border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900"
@@ -721,9 +1141,19 @@ const Employees = () => {
           </div>
 
           <Select
+            value={filterOffice}
+            onChange={e => setFilterOffice(e.target.value)}
+            className="w-full sm:w-40 h-8 text-xs border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900"
+          >
+            <option value="">{_t("All Offices")}</option>
+            <option value="unassigned">{_t("Unassigned")} ({unassignedOfficeCount})</option>
+            {offices.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
+          </Select>
+
+          <Select
             value={filterDept}
             onChange={e => setFilterDept(e.target.value)}
-            className="w-full sm:w-40 h-8 text-xs border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900"
+            className="w-full sm:w-36 h-8 text-xs border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900"
           >
             <option value="">{_t("All Departments")}</option>
             {departments.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
@@ -732,7 +1162,7 @@ const Employees = () => {
           <Select
             value={filterType}
             onChange={e => setFilterType(e.target.value)}
-            className="w-full sm:w-32 h-8 text-xs border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900"
+            className="w-full sm:w-28 h-8 text-xs border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900"
           >
             <option value="">{_t("All Types")}</option>
             <option value="Full-time">{_t("Full-time")}</option>
@@ -741,13 +1171,14 @@ const Employees = () => {
             <option value="Intern">{_t("Intern")}</option>
           </Select>
 
-          {(searchTerm || filterDept || filterType || filterStatus !== 'All') && (
+          {(searchTerm || filterDept || filterOffice || filterType || filterStatus !== 'All') && (
             <Button
               variant="ghost"
               size="sm"
               onClick={() => {
                 setSearchTerm('');
                 setFilterDept('');
+                setFilterOffice('');
                 setFilterType('');
                 setFilterStatus('All');
               }}
@@ -759,34 +1190,129 @@ const Employees = () => {
         </div>
       </div>
 
-      {/* Employees Table Card */}
+      {/* Duplicate Email Alert Banner */}
+      {isManagementRole(activeRole) && duplicateEmailSet.size > 0 && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl border border-rose-200 bg-rose-50/80 text-rose-900 dark:border-rose-800/60 dark:bg-rose-950/30 dark:text-rose-200 text-xs">
+          <div className="flex items-center gap-2 font-medium">
+            <AlertCircle className="h-4 w-4 text-rose-600 dark:text-rose-400 shrink-0" />
+            <span>
+              <strong>{duplicateEmailSet.size}</strong> {_t("duplicate email address(es) found in existing records:")}{' '}
+              <span className="font-mono font-semibold">{Array.from(duplicateEmailSet).join(', ')}</span>
+            </span>
+          </div>
+          <Button
+            size="sm"
+            onClick={() => openMergeModal(duplicateGroups.find(g => g.isEmailDup) || duplicateGroups[0])}
+            className="h-8 text-xs bg-rose-600 hover:bg-rose-700 text-white font-semibold gap-1.5 shrink-0"
+          >
+            <GitMerge className="h-3.5 w-3.5" /> {_t("Merge Duplicate Email")}
+          </Button>
+        </div>
+      )}
+
+      {/* Quick / Bulk Office Assignment Bar */}
+      {isManagementRole(activeRole) && (selectedEmpIds.length > 0 || unassignedOfficeCount > 0) && (
+        <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl border text-xs ${
+          selectedEmpIds.length > 0
+            ? 'border-blue-200 bg-blue-50/80 text-blue-900 dark:border-blue-800/60 dark:bg-blue-950/30 dark:text-blue-200'
+            : 'border-amber-200/80 bg-amber-50/70 text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/20 dark:text-amber-200'
+        }`}>
+          <div className="flex items-center gap-2 font-medium">
+            <MapPin className="h-4 w-4 shrink-0" />
+            {selectedEmpIds.length > 0 ? (
+              <span>
+                <strong>{selectedEmpIds.length}</strong> {_t("employee(s) selected for office assignment")}
+              </span>
+            ) : (
+              <span>
+                <strong>{unassignedOfficeCount}</strong> {_t("active employee(s) do not have an assigned office yet.")}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            {offices.length > 0 ? (
+              <>
+                <Select
+                  value={bulkOfficeId}
+                  onChange={e => setBulkOfficeId(e.target.value)}
+                  className="h-8 w-44 text-xs bg-white dark:bg-neutral-900 border-neutral-200 dark:border-neutral-700"
+                >
+                  <option value="">{_t("Select Office...")}</option>
+                  {offices.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
+                </Select>
+                <Button
+                  size="sm"
+                  disabled={assigningOffice || !bulkOfficeId}
+                  onClick={() => handleBulkAssignOffice(selectedEmpIds.length > 0 ? 'selected' : 'unassigned')}
+                  className="h-8 text-xs bg-neutral-900 hover:bg-neutral-800 text-white dark:bg-white dark:text-neutral-900 font-semibold whitespace-nowrap"
+                >
+                  {assigningOffice
+                    ? _t("Assigning...")
+                    : selectedEmpIds.length > 0
+                      ? _t("Assign Selected")
+                      : _t("Assign All Unassigned")}
+                </Button>
+                {selectedEmpIds.length > 0 && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setSelectedEmpIds([])}
+                    className="h-8 text-xs px-2"
+                  >
+                    {_t("Clear")}
+                  </Button>
+                )}
+              </>
+            ) : (
+              <Button
+                size="sm"
+                onClick={() => navigate('/offices')}
+                className="h-8 text-xs bg-neutral-900 hover:bg-neutral-800 text-white dark:bg-white dark:text-neutral-900 font-semibold gap-1.5"
+              >
+                <Plus className="h-3.5 w-3.5" /> {_t("Create First Office")}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Revamped Employees Table Card */}
       <Card className="border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-hidden shadow-xs">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
-              <tr className="bg-neutral-50/70 dark:bg-neutral-900/50 border-b border-neutral-200/80 dark:border-neutral-800 text-neutral-500 font-semibold uppercase tracking-wider text-[11px]">
-                <th className="py-2.5 px-3 w-12 text-neutral-400 font-mono text-center">#</th>
-                <th className="py-2.5 px-3.5 min-w-[220px]">{_t("Employee")}</th>
-                <th className="py-2.5 px-3 w-28">{_t("Emp ID")}</th>
-                <th className="py-2.5 px-3 w-36">{_t("Department")}</th>
-                <th className="py-2.5 px-3 w-44">{_t("Designation")}</th>
-                <th className="py-2.5 px-3 w-28">{_t("Type")}</th>
-                <th className="py-2.5 px-3 w-32">{_t("Joining Date")}</th>
-                <th className="py-2.5 px-3 w-32 text-center">{_t("Status")}</th>
-                <th className="py-2.5 px-3.5 w-24 text-right pr-4">{_t("Actions")}</th>
+              <tr className="bg-neutral-50/80 dark:bg-neutral-900/50 border-b border-neutral-200/80 dark:border-neutral-800 text-neutral-500 font-semibold uppercase tracking-wider text-[11px]">
+                {isManagementRole(activeRole) && (
+                  <th className="py-2.5 pl-3.5 pr-1 w-8">
+                    <input
+                      type="checkbox"
+                      checked={allFilteredSelected}
+                      onChange={toggleSelectAllFiltered}
+                      aria-label={_t("Select all")}
+                      className="h-3.5 w-3.5 rounded border-neutral-300 cursor-pointer accent-neutral-900"
+                    />
+                  </th>
+                )}
+                <th className="py-2.5 px-2.5 w-10 text-neutral-400 font-mono text-center">#</th>
+                <th className="py-2.5 px-3.5 min-w-[230px]">{_t("Employee")}</th>
+                <th className="py-2.5 px-3 min-w-[175px]">{_t("Role & Apps")}</th>
+                <th className="py-2.5 px-3 min-w-[175px]">{_t("Department & Role")}</th>
+                <th className="py-2.5 px-3 min-w-[170px]">{_t("Office")}</th>
+                <th className="py-2.5 px-3 w-32">{_t("Status")}</th>
+                <th className="py-2.5 px-3.5 w-28 text-right pr-4">{_t("Actions")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800/60">
               {loading ? (
                 <tr>
-                  <td colSpan="9" className="text-center py-12 text-neutral-400">
+                  <td colSpan={isManagementRole(activeRole) ? 8 : 7} className="text-center py-12 text-neutral-400">
                     <RefreshCw className="h-5 w-5 animate-spin mx-auto mb-2 text-neutral-400" />
                     {_t("Loading employee records...")}
                   </td>
                 </tr>
               ) : filteredEmployees.length === 0 ? (
                 <tr>
-                  <td colSpan="9" className="text-center py-12 text-neutral-400">
+                  <td colSpan={isManagementRole(activeRole) ? 8 : 7} className="text-center py-12 text-neutral-400">
                     <Users className="h-7 w-7 mx-auto mb-2 text-neutral-300 dark:text-neutral-600" />
                     {_t("No employees matching your criteria.")}
                   </td>
@@ -795,79 +1321,182 @@ const Employees = () => {
                 const fullName = `${emp.first_name || ''} ${emp.last_name || ''}`.trim();
                 const initials = (emp.first_name?.charAt(0) || '') + (emp.last_name?.charAt(0) || '');
                 const avatarStyle = getAvatarColor(fullName);
+                const apps = Array.isArray(emp.user_apps) ? emp.user_apps : [];
+                const visibleApps = apps.slice(0, 3);
+                const extraAppsCount = Math.max(0, apps.length - 3);
+                const isSelected = selectedEmpIds.includes(emp.id);
 
                 return (
                   <tr
                     key={emp.id}
                     onClick={() => openDrawer(emp)}
-                    className="hover:bg-neutral-50/80 dark:hover:bg-neutral-900/50 cursor-pointer transition-colors group"
+                    className={`hover:bg-neutral-50/80 dark:hover:bg-neutral-900/50 cursor-pointer transition-colors group ${
+                      isSelected ? 'bg-blue-50/40 dark:bg-blue-950/15' : ''
+                    }`}
                   >
-                    <td className="py-2.5 px-3 text-neutral-400 font-mono text-[11px] text-center">
+                    {isManagementRole(activeRole) && (
+                      <td className="py-2.5 pl-3.5 pr-1 align-middle" onClick={e => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => toggleRowSelection(emp.id)}
+                          aria-label={`Select ${fullName}`}
+                          className="h-3.5 w-3.5 rounded border-neutral-300 cursor-pointer accent-neutral-900"
+                        />
+                      </td>
+                    )}
+                    <td className="py-2.5 px-2.5 text-neutral-400 font-mono text-[11px] text-center align-middle">
                       {index + 1}
                     </td>
-                    <td className="py-2.5 px-3.5">
+
+                    {/* 1. Identity: Avatar + Name + Emp Code + Email */}
+                    <td className="py-2.5 px-3.5 align-middle">
                       <div className="flex items-center gap-2.5">
                         <div className={`h-8 w-8 rounded-lg border font-bold text-xs flex items-center justify-center flex-shrink-0 shadow-2xs ${avatarStyle}`}>
                           {initials || <User className="h-3.5 w-3.5" />}
                         </div>
                         <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 flex-wrap">
+                          <div className="flex items-center gap-1.5">
                             <span className="font-semibold text-neutral-900 dark:text-neutral-100 group-hover:text-blue-600 transition-colors truncate">
                               {fullName}
                             </span>
-                            {emp.user_id ? (
-                              Number(emp.user_is_active ?? 1) === 0 ? (
-                                <span className="text-[10px] font-semibold px-1.5 py-0.2 rounded bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/30 dark:text-rose-400 dark:border-rose-800/60">
-                                  {_t("Login Disabled")}
-                                </span>
-                              ) : (
-                                <span className="text-[10px] font-semibold px-1.5 py-0.2 rounded bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-950/30 dark:text-blue-300 dark:border-blue-800/60">
-                                  {emp.user_role || 'Employee'}
-                                </span>
-                              )
-                            ) : (
-                              <span className="text-[10px] font-medium px-1.5 py-0.2 rounded bg-neutral-100 text-neutral-500 border border-neutral-200 dark:bg-neutral-800 dark:text-neutral-400 dark:border-neutral-700">
-                                {_t("HR Only")}
+                            <span className="shrink-0 font-mono text-[10px] font-bold text-neutral-600 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-800 px-1.5 py-0.2 rounded border border-neutral-200/80 dark:border-neutral-700">
+                              {emp.emp_code}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 mt-0.5">
+                            <span className="text-[11px] text-neutral-500 truncate">{emp.email || '—'}</span>
+                            {emp.email && duplicateEmailSet.has(emp.email.trim().toLowerCase()) && (
+                              <span className="shrink-0 text-[9.5px] font-bold px-1.5 py-0.2 rounded bg-rose-100 text-rose-700 border border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800">
+                                {_t("Duplicate Email")}
                               </span>
                             )}
                           </div>
-                          <div className="text-[11px] text-neutral-500 truncate">{emp.email || '—'}</div>
                         </div>
                       </div>
                     </td>
-                    <td className="py-2.5 px-3">
-                      <span className="font-mono text-[11px] font-bold text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-800 px-2 py-0.5 rounded border border-neutral-200/80 dark:border-neutral-700">
-                        {emp.emp_code}
-                      </span>
+
+                    {/* 2. Role & Apps */}
+                    <td className="py-2.5 px-3 align-middle">
+                      <div className="flex flex-col gap-1">
+                        <div>
+                          <span className={`inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-md border ${roleBadgeClass(emp)}`}>
+                            {!emp.user_id
+                              ? _t("HR Only")
+                              : Number(emp.user_is_active ?? 1) === 0
+                                ? _t("Login Disabled")
+                                : (emp.user_role || 'Employee')}
+                          </span>
+                        </div>
+                        {apps.length > 0 ? (
+                          <div className="flex items-center gap-1 flex-nowrap" title={apps.map(a => a.toUpperCase()).join(', ')}>
+                            {visibleApps.map(app => (
+                              <span
+                                key={app}
+                                className="text-[9.5px] font-semibold px-1.5 py-0.2 rounded bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300 border border-neutral-200/80 dark:border-neutral-700 whitespace-nowrap"
+                              >
+                                {shortAppLabel(app)}
+                              </span>
+                            ))}
+                            {extraAppsCount > 0 && (
+                              <span className="text-[9.5px] font-bold px-1.5 py-0.2 rounded bg-neutral-200/70 dark:bg-neutral-700 text-neutral-700 dark:text-neutral-200 whitespace-nowrap">
+                                +{extraAppsCount}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-[10.5px] text-neutral-400">
+                            {emp.user_id ? _t("No apps") : _t("No login")}
+                          </span>
+                        )}
+                      </div>
                     </td>
-                    <td className="py-2.5 px-3 text-neutral-700 dark:text-neutral-200 font-medium">{emp.department_name || '—'}</td>
-                    <td className="py-2.5 px-3 text-neutral-600 dark:text-neutral-300">{emp.designation_name || '—'}</td>
-                    <td className="py-2.5 px-3">
-                      <span className="text-[11px] text-neutral-600 dark:text-neutral-400 bg-neutral-100 dark:bg-neutral-800/60 px-2 py-0.5 rounded border border-neutral-200/80 dark:border-neutral-700/40">
-                        {emp.employment_type || 'Full-time'}
-                      </span>
+
+                    {/* 3. Department & Designation */}
+                    <td className="py-2.5 px-3 align-middle">
+                      <div className="font-medium text-neutral-800 dark:text-neutral-200 truncate">
+                        {emp.department_name || '—'}
+                      </div>
+                      <div className="text-[11px] text-neutral-500 truncate mt-0.5">
+                        {emp.designation_name || _t("Staff")} · {emp.employment_type || 'Full-time'}
+                      </div>
                     </td>
-                    <td className="py-2.5 px-3 text-neutral-500 text-[11px] font-mono">
-                      {formatDate(emp.date_of_joining)}
+
+                    {/* 4. Office Show & Inline Assignment */}
+                    <td className="py-2.5 px-3 align-middle" onClick={e => e.stopPropagation()}>
+                      {isManagementRole(activeRole) ? (
+                        offices.length > 0 ? (
+                          <select
+                            value={emp.office_id ? String(emp.office_id) : ''}
+                            disabled={updatingOfficeEmpId === emp.id}
+                            onChange={e => handleInlineOfficeChange(emp, e.target.value)}
+                            className={`w-full max-w-[165px] h-7 px-2 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer outline-none ${
+                              emp.office_id
+                                ? 'bg-neutral-50 dark:bg-neutral-800/80 border-neutral-200 dark:border-neutral-700 text-neutral-800 dark:text-neutral-200 hover:border-neutral-300'
+                                : 'bg-amber-50 dark:bg-amber-950/30 border-amber-300 dark:border-amber-700/70 text-amber-800 dark:text-amber-300 hover:border-amber-400'
+                            }`}
+                          >
+                            <option value="">{_t("Assign office...")}</option>
+                            {offices.map(o => (
+                              <option key={o.id} value={String(o.id)}>
+                                {o.name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => navigate('/offices')}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 cursor-pointer"
+                          >
+                            <Plus className="h-3 w-3" /> {_t("Add Office")}
+                          </button>
+                        )
+                      ) : (
+                        <div className="inline-flex items-center gap-1 text-[11px] font-medium text-neutral-700 dark:text-neutral-300">
+                          <MapPin className={`h-3 w-3 shrink-0 ${emp.office_name ? 'text-blue-500' : 'text-amber-500'}`} />
+                          <span className="truncate">{emp.office_name || _t("Unassigned")}</span>
+                        </div>
+                      )}
                     </td>
-                    <td className="py-2.5 px-3 text-center">
-                      <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${
-                        emp.status === 'Active' ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-400' :
-                        emp.status === 'On Probation' ? 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-400' :
-                        emp.status === 'Resigned' ? 'border-purple-200 bg-purple-50 text-purple-700 dark:border-purple-800/60 dark:bg-purple-950/40 dark:text-purple-400' :
-                        'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-400'
-                      }`}>
-                        <span className={`h-1.5 w-1.5 rounded-full ${
-                          emp.status === 'Active' ? 'bg-emerald-500' :
-                          emp.status === 'On Probation' ? 'bg-amber-500' :
-                          emp.status === 'Resigned' ? 'bg-purple-500' :
-                          'bg-rose-500'
-                        }`} />
-                        {emp.status}
-                      </span>
+
+                    {/* 5. Status & Joining Date */}
+                    <td className="py-2.5 px-3 align-middle">
+                      <div className="flex flex-col items-start gap-1">
+                        <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+                          emp.status === 'Active' ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-400' :
+                          emp.status === 'On Probation' ? 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-400' :
+                          emp.status === 'Resigned' ? 'border-purple-200 bg-purple-50 text-purple-700 dark:border-purple-800/60 dark:bg-purple-950/40 dark:text-purple-400' :
+                          'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-400'
+                        }`}>
+                          <span className={`h-1.5 w-1.5 rounded-full ${
+                            emp.status === 'Active' ? 'bg-emerald-500' :
+                            emp.status === 'On Probation' ? 'bg-amber-500' :
+                            emp.status === 'Resigned' ? 'bg-purple-500' :
+                            'bg-rose-500'
+                          }`} />
+                          {emp.status}
+                        </span>
+                        {emp.date_of_joining && !String(emp.date_of_joining).startsWith('0000') && (
+                          <span className="text-[10px] text-neutral-400 font-mono pl-0.5">
+                            {formatDate(emp.date_of_joining)}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="py-2.5 px-3.5 text-right pr-4" onClick={e => e.stopPropagation()}>
                       <div className="flex items-center justify-end gap-1">
+                        {isManagementRole(activeRole) && emp.user_id && Number(emp.user_id) !== Number(currentUser?.id) && Number(emp.user_is_active ?? 1) !== 0 && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => handleImpersonate(emp)}
+                            className="h-7 w-7 text-neutral-500 hover:text-blue-600 hover:bg-blue-50 dark:text-neutral-400 dark:hover:text-blue-400 dark:hover:bg-blue-950/40"
+                            title={_t("Impersonate")}
+                          >
+                            <UserCheck className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
                         <Button
                           variant="ghost"
                           size="icon"
@@ -979,6 +1608,17 @@ const Employees = () => {
                 <Select value={form.designation_id} onChange={e => setForm({ ...form, designation_id: e.target.value })}>
                   <option value="">{_t("Select Designation")}</option>
                   {filteredDesignations.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+                </Select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">{_t("Assigned Office")}</label>
+                <Select value={form.office_id} onChange={e => setForm({ ...form, office_id: e.target.value })}>
+                  <option value="">{_t("Default / Unassigned")}</option>
+                  {offices.map(o => (
+                    <option key={o.id} value={o.id}>
+                      {o.name}{o.city ? ` (${o.city})` : ''}{Number(o.is_default) === 1 ? ' — Default' : ''}
+                    </option>
+                  ))}
                 </Select>
               </div>
               <div>
@@ -1122,8 +1762,17 @@ const Employees = () => {
             <Button type="button" variant="outline" size="sm" onClick={() => setShowModal(false)}>
               {_t("Cancel")}
             </Button>
-            <Button type="submit" size="sm" className="bg-neutral-900 hover:bg-neutral-800 text-white dark:bg-neutral-100 dark:hover:bg-white dark:text-neutral-900 font-semibold shadow-xs">
-              {editingEmployee ? _t("Save Changes") : _t("Create Employee")}
+            <Button
+              type="submit"
+              size="sm"
+              disabled={submittingEmployee}
+              className="bg-neutral-900 hover:bg-neutral-800 text-white dark:bg-neutral-100 dark:hover:bg-white dark:text-neutral-900 font-semibold shadow-xs"
+            >
+              {submittingEmployee
+                ? _t("Saving...")
+                : editingEmployee
+                  ? _t("Save Changes")
+                  : _t("Create Employee")}
             </Button>
           </DialogFooter>
         </form>
@@ -1164,14 +1813,26 @@ const Employees = () => {
                     </div>
                   </div>
                 </div>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setShowDrawer(false)}
-                  className="h-8 w-8 text-neutral-500 hover:text-neutral-900 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-lg"
-                >
-                  <X className="h-4 w-4" />
-                </Button>
+                <div className="flex items-center gap-1.5">
+                  {isManagementRole(activeRole) && selectedEmployee.user_id && Number(selectedEmployee.user_id) !== Number(currentUser?.id) && Number(selectedEmployee.user_is_active ?? 1) !== 0 && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleImpersonate(selectedEmployee)}
+                      className="h-8 gap-1.5 text-xs border-blue-200 text-blue-700 bg-blue-50 hover:bg-blue-100 dark:border-blue-800/60 dark:bg-blue-950/30 dark:text-blue-300"
+                    >
+                      <UserCheck className="h-3.5 w-3.5" /> {_t("Impersonate")}
+                    </Button>
+                  )}
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => setShowDrawer(false)}
+                    className="h-8 w-8 text-neutral-500 hover:text-neutral-900 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-lg"
+                  >
+                    <X className="h-4 w-4" />
+                  </Button>
+                </div>
               </div>
 
               {/* Navigation Tabs */}
@@ -1243,6 +1904,7 @@ const Employees = () => {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       {[
                         { icon: Building, label: 'Department', value: selectedEmployee.department_name },
+                        { icon: MapPin, label: 'Assigned Office', value: selectedEmployee.office_name },
                         { icon: Briefcase, label: 'Designation', value: selectedEmployee.designation_name },
                         { icon: Calendar, label: 'Date of Joining', value: selectedEmployee.date_of_joining ? new Date(selectedEmployee.date_of_joining).toLocaleDateString() : null },
                         { icon: Briefcase, label: 'Employment Type', value: selectedEmployee.employment_type },
@@ -2279,6 +2941,124 @@ const Employees = () => {
             </Button>
             <Button type="submit" size="sm" disabled={submittingResign} className="bg-red-600 hover:bg-red-500 text-white font-medium">
               {submittingResign ? _t("Submitting...") : _t("Submit Resignation")}
+            </Button>
+          </DialogFooter>
+        </form>
+      </Dialog>
+
+      {/* MERGE DUPLICATE EMPLOYEES DIALOG */}
+      <Dialog open={showMergeModal} onClose={() => setShowMergeModal(false)} maxWidth="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>
+            <GitMerge className="h-5 w-5 text-amber-500" />
+            {_t("Map & Merge Duplicate Employees")}
+          </DialogTitle>
+          <DialogDescription>
+            {_t("Consolidate duplicate employee or login records into one primary profile. All attendance, leaves, payroll, GPS logs, devices, and app permissions will move safely to the Primary employee.")}
+          </DialogDescription>
+        </DialogHeader>
+
+        <form onSubmit={handleMergeSubmit} className="space-y-4 text-xs mt-1 max-h-[72vh] overflow-y-auto pr-1">
+          {duplicateGroups.length > 0 && (
+            <div className="p-3 rounded-xl border border-amber-200 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/20 space-y-2">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                {_t("Detected Possible Duplicates")} ({duplicateGroups.length})
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {duplicateGroups.map(g => (
+                  <button
+                    key={g.key}
+                    type="button"
+                    onClick={() => {
+                      setMergeTargetId(String(g.items[0].id));
+                      setMergeSourceId(String(g.items[1].id));
+                    }}
+                    className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-white dark:bg-neutral-900 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 hover:bg-amber-100/70 transition-colors cursor-pointer"
+                  >
+                    {g.label} ({g.items.map(i => i.emp_code).join(' vs ')})
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="p-3 rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/50 dark:bg-emerald-950/20 space-y-2">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                {_t("Keep Primary Employee")}
+              </label>
+              <Select value={mergeTargetId} onChange={e => setMergeTargetId(e.target.value)}>
+                <option value="">{_t("Select primary record...")}</option>
+                {employees.map(emp => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.first_name} {emp.last_name} ({emp.emp_code}) {emp.email ? `· ${emp.email}` : ''}
+                  </option>
+                ))}
+              </Select>
+              {(() => {
+                const tEmp = employees.find(x => String(x.id) === String(mergeTargetId));
+                if (!tEmp) return null;
+                return (
+                  <div className="text-[11px] text-neutral-600 dark:text-neutral-300 space-y-0.5 pt-1">
+                    <div><strong>{_t("Code:")}</strong> {tEmp.emp_code} · <strong>{_t("Status:")}</strong> {tEmp.status}</div>
+                    <div><strong>{_t("Email:")}</strong> {tEmp.email || '—'}</div>
+                    <div><strong>{_t("Login:")}</strong> {tEmp.user_id ? (tEmp.user_role || 'Active') : _t('HR Only')} · <strong>{_t("Office:")}</strong> {tEmp.office_name || '—'}</div>
+                  </div>
+                );
+              })()}
+            </div>
+
+            <div className="p-3 rounded-xl border border-rose-200 dark:border-rose-800/60 bg-rose-50/50 dark:bg-rose-950/20 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300">
+                  {_t("Duplicate to Merge & Remove")}
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const prevTarget = mergeTargetId;
+                    setMergeTargetId(mergeSourceId);
+                    setMergeSourceId(prevTarget);
+                  }}
+                  className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                >
+                  {_t("Swap")}
+                </button>
+              </div>
+              <Select value={mergeSourceId} onChange={e => setMergeSourceId(e.target.value)}>
+                <option value="">{_t("Select duplicate record...")}</option>
+                {employees.map(emp => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.first_name} {emp.last_name} ({emp.emp_code}) {emp.email ? `· ${emp.email}` : ''}
+                  </option>
+                ))}
+              </Select>
+              {(() => {
+                const sEmp = employees.find(x => String(x.id) === String(mergeSourceId));
+                if (!sEmp) return null;
+                return (
+                  <div className="text-[11px] text-neutral-600 dark:text-neutral-300 space-y-0.5 pt-1">
+                    <div><strong>{_t("Code:")}</strong> {sEmp.emp_code} · <strong>{_t("Status:")}</strong> {sEmp.status}</div>
+                    <div><strong>{_t("Email:")}</strong> {sEmp.email || '—'}</div>
+                    <div><strong>{_t("Login:")}</strong> {sEmp.user_id ? (sEmp.user_role || 'Active') : _t('HR Only')} · <strong>{_t("Office:")}</strong> {sEmp.office_name || '—'}</div>
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
+
+          <DialogFooter className="pt-3 border-t border-neutral-200 dark:border-neutral-800">
+            <Button type="button" variant="outline" size="sm" onClick={() => setShowMergeModal(false)}>
+              {_t("Cancel")}
+            </Button>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={merging || !mergeTargetId || !mergeSourceId || mergeTargetId === mergeSourceId}
+              className="bg-neutral-900 hover:bg-neutral-800 text-white dark:bg-white dark:text-neutral-900 font-semibold gap-1.5"
+            >
+              <GitMerge className="h-3.5 w-3.5" />
+              {merging ? _t("Merging...") : _t("Merge into Primary")}
             </Button>
           </DialogFooter>
         </form>

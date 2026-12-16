@@ -4,6 +4,7 @@ require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/jwt.php';
 require_once __DIR__ . '/language_helper.php';
 require_once __DIR__ . '/location_tracking.php';
+require_once __DIR__ . '/device_security.php';
 
 header('Content-Type: application/json');
 
@@ -54,6 +55,40 @@ try {
         http_response_code(403);
         echo json_encode(["success" => false, "error" => "This organization workspace has been suspended. Please contact system administrator."]);
         exit();
+    }
+
+    // Enforce session revocation & bound mobile device lock on /me
+    $hdrs = getHttpHeadersLower();
+    $reqSessId = trim((string)($hdrs['x-session-id'] ?? ($_SERVER['HTTP_X_SESSION_ID'] ?? '')));
+    if ($reqSessId !== '') {
+        $sStmt = $pdo->prepare("SELECT status FROM login_activities WHERE session_id = ? AND user_id = ? ORDER BY id DESC LIMIT 1");
+        $sStmt->execute([$reqSessId, intval($user['id'])]);
+        if ($sStmt->fetchColumn() === 'revoked') {
+            http_response_code(401);
+            echo json_encode([
+                "success" => false,
+                "code" => "SESSION_REVOKED",
+                "error_code" => "SESSION_REVOKED",
+                "error" => "Your session was terminated because your account was signed in elsewhere or reset by an administrator."
+            ]);
+            exit();
+        }
+    }
+
+    $devMeta = extractIncomingDeviceMeta();
+    if (!empty($devMeta['device_id'])) {
+        $polTid = ($user['role'] === 'Superadmin' || empty($user['tenant_id'])) ? 0 : intval($user['tenant_id']);
+        $devErr = verifyActiveMobileDeviceAccess($pdo, intval($user['id']), $polTid, $devMeta['device_id']);
+        if ($devErr !== null) {
+            http_response_code(intval($devErr['http'] ?? 401));
+            echo json_encode([
+                "success" => false,
+                "code" => $devErr['code'],
+                "error_code" => $devErr['code'],
+                "error" => $devErr['error'],
+            ]);
+            exit();
+        }
     }
 
     unset($user['password']); // security

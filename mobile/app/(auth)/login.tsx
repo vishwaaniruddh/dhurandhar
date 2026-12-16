@@ -30,7 +30,7 @@ import { useAuth } from '../../src/context/AuthContext';
 import { useTheme } from '../../src/context/ThemeContext';
 import { useI18n } from '../../src/i18n/I18nContext';
 import { LanguageSwitcher } from '../../src/components/ui/LanguageSwitcher';
-import { apiFetch, getApiBaseUrl, getDevApiTarget, setDevApiTarget, DevApiTarget } from '../../src/api/client';
+import { apiFetch } from '../../src/api/client';
 import { getStorageItem, setStorageItem, removeStorageItem } from '../../src/utils/storage';
 import { getDeviceIdentity, MobileDeviceIdentity } from '../../src/utils/deviceInfo';
 import { Card, Button, FieldInput, Badge, BauhausLogo } from '../../src/components/ui/Primitives';
@@ -64,8 +64,6 @@ export default function LoginScreen() {
   } | null>(null);
   const [deviceInfo, setDeviceInfo] = useState<MobileDeviceIdentity | null>(null);
   const [infoMsg, setInfoMsg] = useState('');
-  const [devApiTarget, setDevApiTargetState] = useState<DevApiTarget>('auto');
-  const [resolvedApiUrl, setResolvedApiUrl] = useState('');
 
   // Forgot Password
   const [forgotEmail, setForgotEmail] = useState('');
@@ -92,10 +90,6 @@ export default function LoginScreen() {
       }
     });
     getDeviceIdentity().then(setDeviceInfo).catch(() => {});
-    if (__DEV__) {
-      getDevApiTarget().then(setDevApiTargetState).catch(() => {});
-      getApiBaseUrl().then(setResolvedApiUrl).catch(() => {});
-    }
   }, []);
 
   useEffect(() => {
@@ -655,38 +649,6 @@ export default function LoginScreen() {
                 {t('Powered by SAR Cryptographic Engine')}
               </Text>
             </View>
-            {__DEV__ ? (
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingTop: 6, borderTopWidth: 1, borderTopColor: colors.borderSubtle }}>
-                <Text style={{ fontSize: 10.5, color: colors.textMuted, flex: 1 }} numberOfLines={1}>
-                  DEV API: {resolvedApiUrl || 'loading...'}
-                </Text>
-                {!process.env.EXPO_PUBLIC_API_URL ? (
-                  <TouchableOpacity
-                    onPress={async () => {
-                      const next: DevApiTarget = devApiTarget === 'prod' ? 'auto' : 'prod';
-                      await setDevApiTarget(next);
-                      setDevApiTargetState(next);
-                      const nextUrl = await getApiBaseUrl();
-                      setResolvedApiUrl(nextUrl);
-                      setError('');
-                      setLockAlert(null);
-                    }}
-                    style={{
-                      paddingHorizontal: 8,
-                      paddingVertical: 3,
-                      borderRadius: 6,
-                      backgroundColor: colors.accentBg,
-                      borderWidth: 1,
-                      borderColor: colors.accentBorder,
-                    }}
-                  >
-                    <Text style={{ fontSize: 10, fontWeight: '800', color: colors.accent }}>
-                      {devApiTarget === 'prod' ? 'Use Local' : 'Use Prod'}
-                    </Text>
-                  </TouchableOpacity>
-                ) : null}
-              </View>
-            ) : null}
           </Card>
         </ScrollView>
       </KeyboardAvoidingView>

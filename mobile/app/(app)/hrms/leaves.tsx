@@ -6,11 +6,12 @@ import {
   RefreshControl,
   TouchableOpacity,
 } from 'react-native';
-import { Plus, Trash2, Edit2, X, Calendar, Check } from 'lucide-react-native';
+import { Plus, Trash2, Edit2, X, Calendar, Check, ArrowLeft } from 'lucide-react-native';
+import { useRouter } from 'expo-router';
 import { apiFetch } from '../../../src/api/client';
 import { useTheme } from '../../../src/context/ThemeContext';
 import { useAuth } from '../../../src/context/AuthContext';
-import { Card, Badge, Button, FieldInput, KeyboardModal } from '../../../src/components/ui/Primitives';
+import { Card, Badge, Button, FieldInput, KeyboardModal, SearchBar, SegmentedControl } from '../../../src/components/ui/Primitives';
 import { LEAVE_STATUSES, getLocalDateString, getStatusTone } from '../../../src/constants/hrms';
 import { confirmAction, notify } from '../../../src/utils/feedback';
 import { useI18n } from '../../../src/i18n/I18nContext';
@@ -29,6 +30,7 @@ function countLeaveDays(fromDate: string, toDate: string): number | null {
 
 export default function HRMSLeavesScreen() {
   const { t: _t } = useI18n();
+  const router = useRouter();
   const { colors } = useTheme();
   const { user } = useAuth();
   const isAdmin = ['Admin', 'Manager', 'Superadmin'].includes(user?.role || '');
@@ -223,48 +225,75 @@ export default function HRMSLeavesScreen() {
         refreshControl={<RefreshControl refreshing={loading} onRefresh={loadAll} />}
       >
         {/* Header Row */}
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-          <View style={{ flex: 1, gap: 2 }}>
-            <Text style={{ fontSize: 20, fontWeight: '800', color: colors.text }}>{isAdmin ? _t("Leave Management") : _t("My leave")}</Text>
-            {!isAdmin ? <Text style={{ fontSize: 12, color: colors.textMuted }}>{_t("Check your balance and manage time off.")}</Text> : null}
+        {isAdmin ? (
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <TouchableOpacity
+              activeOpacity={0.75}
+              onPress={() => router.push('/(app)/more' as any)}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 4 }}
+            >
+              <ArrowLeft size={16} color={colors.accent} />
+              <Text style={{ fontSize: 13, fontWeight: '700', color: colors.accent }}>{_t("More")}</Text>
+            </TouchableOpacity>
+            <Text style={{ fontSize: 17, fontWeight: '800', color: colors.text, flex: 1, textAlign: 'center' }} numberOfLines={1}>
+              {_t("Leave Requests")}
+            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              {counts.Pending > 0 ? (
+                <View style={{ paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999, backgroundColor: colors.accentBg }}>
+                  <Text style={{ fontSize: 11, fontWeight: '800', color: colors.accent, fontVariant: ['tabular-nums'] }}>
+                    {counts.Pending} {_t("Pending")}
+                  </Text>
+                </View>
+              ) : null}
+              <TouchableOpacity
+                activeOpacity={0.82}
+                onPress={() => {
+                  if (tab === 'requests') openApplyModal();
+                  else {
+                    setEditingPolicy(null);
+                    setPolicyForm({ name: '', default_days: '12' });
+                    setPolicyModalOpen(true);
+                  }
+                }}
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 10,
+                  backgroundColor: colors.accent,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Plus size={17} color="#ffffff" />
+              </TouchableOpacity>
+            </View>
           </View>
-          {tab === 'requests' ? (
+        ) : (
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={{ fontSize: 20, fontWeight: '800', color: colors.text }}>{_t("My leave")}</Text>
+              <Text style={{ fontSize: 12, color: colors.textMuted }}>{_t("Check your balance and manage time off.")}</Text>
+            </View>
             <Button
               title={_t("Apply Leave")}
               style={{ height: 36, paddingHorizontal: 12 }}
               icon={<Plus size={14} color={colors.primaryText} />}
               onPress={openApplyModal}
             />
-          ) : (
-            <Button
-              title={_t("Add Policy")}
-              style={{ height: 36, paddingHorizontal: 12 }}
-              icon={<Plus size={14} color={colors.primaryText} />}
-              onPress={() => {
-                setEditingPolicy(null);
-                setPolicyForm({ name: '', default_days: '12' });
-                setPolicyModalOpen(true);
-              }}
-            />
-          )}
-        </View>
+          </View>
+        )}
 
         {/* Admin Sub-tabs */}
         {isAdmin ? (
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            <Button
-              title={`Leave Requests (${leaves.length})`}
-              variant={tab === 'requests' ? 'primary' : 'outline'}
-              style={{ flex: 1, height: 34 }}
-              onPress={() => setTab('requests')}
-            />
-            <Button
-              title={`Leave Policies (${leaveTypes.length})`}
-              variant={tab === 'policies' ? 'primary' : 'outline'}
-              style={{ flex: 1, height: 34 }}
-              onPress={() => setTab('policies')}
-            />
-          </View>
+          <SegmentedControl
+            value={tab}
+            onChange={setTab}
+            options={[
+              { key: 'requests', label: `Leave Requests (${leaves.length})` },
+              { key: 'policies', label: `Leave Policies (${leaveTypes.length})` },
+            ]}
+          />
         ) : null}
 
         {/* Leave Balances Strip (ESS always sees own; Admin sees summary) */}
@@ -290,16 +319,29 @@ export default function HRMSLeavesScreen() {
 
         {tab === 'requests' ? (
           <>
-            <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-              {LEAVE_STATUSES.map((st) => (
-                <Button
-                  key={st}
-                  title={`${st} (${counts[st as keyof typeof counts] ?? 0})`}
-                  variant={statusFilter === st ? 'primary' : 'outline'}
-                  style={{ height: 30, paddingHorizontal: 10 }}
-                  onPress={() => setStatusFilter(st)}
-                />
-              ))}
+            <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7 }}>
+              {LEAVE_STATUSES.map((st) => {
+                const active = statusFilter === st;
+                return (
+                  <TouchableOpacity
+                    key={st}
+                    activeOpacity={0.8}
+                    onPress={() => setStatusFilter(st)}
+                    style={{
+                      paddingHorizontal: 13,
+                      paddingVertical: 7,
+                      borderRadius: 999,
+                      backgroundColor: active ? colors.text : colors.card,
+                      borderWidth: 1,
+                      borderColor: active ? colors.text : colors.border,
+                    }}
+                  >
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: active ? colors.bg : colors.textMuted }}>
+                      {st} ({counts[st as keyof typeof counts] ?? 0})
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
             </ScrollView>
 
             {isAdmin && leaveTypes.length > 0 ? (
@@ -322,7 +364,14 @@ export default function HRMSLeavesScreen() {
               </ScrollView>
             ) : null}
 
-            {isAdmin ? <FieldInput value={search} onChangeText={setSearch} placeholder={_t("Search employee, code, reason...")} /> : null}
+            {isAdmin ? (
+              <SearchBar
+                value={search}
+                onChangeText={setSearch}
+                placeholder={_t("Search employee, code, reason...")}
+                speechFieldId="leaves-admin-search"
+              />
+            ) : null}
 
             {filteredLeaves.length === 0 ? (
               <Card>
@@ -331,52 +380,128 @@ export default function HRMSLeavesScreen() {
                 </Text>
               </Card>
             ) : (
-              filteredLeaves.map((lv) => (
-                <Card key={String(lv.id)} style={{ gap: 8 }}>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={{ fontSize: 14, fontWeight: '800', color: colors.text }}>
-                        {isAdmin ? (lv.employee_name || _t("Leave Request")) : (lv.leave_type_name || _t("Leave request"))}
-                      </Text>
-                      <Text style={{ fontSize: 11, color: colors.textMuted }}>
-                        {isAdmin ? `${lv.leave_type_name || _t("Leave")} • ` : ''}{lv.from_date} → {lv.to_date} ({lv.days || 1} {_t("days")})
-                      </Text>
-                      {isAdmin && lv.department_name ? (
-                        <Text style={{ fontSize: 10, color: colors.textSubtle }}>
-                          {lv.emp_code} • {lv.department_name}
-                        </Text>
+              filteredLeaves.map((lv) => {
+                const isSick = (lv.leave_type_name || '').toLowerCase().includes('sick');
+                const empName = lv.employee_name || _t("Leave Request");
+                const initials = empName
+                  .split(/\s+/)
+                  .map((p: string) => p.charAt(0))
+                  .join('')
+                  .slice(0, 2)
+                  .toUpperCase() || 'LR';
+                return (
+                  <Card key={String(lv.id)} accentColor={isAdmin && lv.status === 'Pending' ? colors.accent : undefined} style={{ gap: 10, padding: 14 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                      {isAdmin ? (
+                        <View
+                          style={{
+                            width: 42,
+                            height: 42,
+                            borderRadius: 21,
+                            backgroundColor: colors.cardMuted,
+                            borderWidth: 1,
+                            borderColor: colors.border,
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          <Text style={{ fontSize: 13, fontWeight: '800', color: colors.text }}>{initials}</Text>
+                        </View>
                       ) : null}
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text }}>
+                          {isAdmin ? empName : (lv.leave_type_name || _t("Leave request"))}
+                        </Text>
+                        <Text style={{ fontSize: 11.5, color: colors.textMuted, marginTop: 1 }}>
+                          {isAdmin ? `${lv.emp_code || ''}${lv.department_name ? ` • ${lv.department_name}` : ''}` : `${lv.from_date} → ${lv.to_date}`}
+                        </Text>
+                      </View>
+                      <Badge
+                        label={isAdmin ? (lv.leave_type_name || 'Leave') : lv.status}
+                        tone={isAdmin ? (isSick ? 'danger' : 'accent') : getStatusTone(lv.status)}
+                      />
                     </View>
-                    <Badge label={lv.status} tone={getStatusTone(lv.status)} />
-                  </View>
 
-                  {lv.reason ? <Text style={{ fontSize: 12, color: colors.textMuted }}>{lv.reason}</Text> : null}
+                    {/* Date & Duration Sub-bar */}
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        paddingHorizontal: 10,
+                        paddingVertical: 8,
+                        borderRadius: 10,
+                        backgroundColor: colors.cardMuted,
+                      }}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                        <Calendar size={13} color={colors.accent} />
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: colors.text }}>
+                          {lv.from_date} → {lv.to_date}
+                        </Text>
+                      </View>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Text style={{ fontSize: 12, fontWeight: '800', color: colors.accent }}>
+                          {lv.days || 1} {_t("Days")}
+                        </Text>
+                        {isAdmin ? <Badge label={lv.status} tone={getStatusTone(lv.status)} /> : null}
+                      </View>
+                    </View>
 
-                  <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-                    {isAdmin && lv.status === 'Pending' ? (
-                      <>
-                        <Button
-                          title={_t("Approve")}
-                          style={{ flex: 1, height: 34 }}
-                          icon={<Check size={13} color={colors.primaryText} />}
-                          onPress={() => handleDecision(lv.id, 'Approved')}
-                        />
-                        <Button
-                          title={_t("Reject")}
-                          variant="danger"
-                          style={{ flex: 1, height: 34 }}
-                          onPress={() => handleDecision(lv.id, 'Rejected')}
-                        />
-                      </>
+                    {lv.reason ? <Text style={{ fontSize: 12.5, color: colors.textMuted, lineHeight: 17 }}>{lv.reason}</Text> : null}
+
+                    {(isAdmin && lv.status === 'Pending') || lv.status === 'Pending' ? (
+                      <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                        {isAdmin && lv.status === 'Pending' ? (
+                          <>
+                            <TouchableOpacity
+                              activeOpacity={0.8}
+                              onPress={() => handleDecision(lv.id, 'Rejected')}
+                              style={{
+                                flex: 1,
+                                height: 38,
+                                borderRadius: 10,
+                                borderWidth: 1,
+                                borderColor: colors.danger,
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: 5,
+                              }}
+                            >
+                              <X size={14} color={colors.danger} />
+                              <Text style={{ fontSize: 13, fontWeight: '700', color: colors.danger }}>{_t("Reject")}</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              activeOpacity={0.85}
+                              onPress={() => handleDecision(lv.id, 'Approved')}
+                              style={{
+                                flex: 1,
+                                height: 38,
+                                borderRadius: 10,
+                                backgroundColor: colors.accent,
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: 5,
+                              }}
+                            >
+                              <Check size={14} color="#ffffff" />
+                              <Text style={{ fontSize: 13, fontWeight: '700', color: '#ffffff' }}>{_t("Approve")}</Text>
+                            </TouchableOpacity>
+                          </>
+                        ) : null}
+                        {lv.status === 'Pending' ? (
+                          <TouchableOpacity onPress={() => handleCancelLeave(lv)} style={{ padding: 6 }}>
+                            <Trash2 size={16} color={colors.danger} />
+                          </TouchableOpacity>
+                        ) : null}
+                      </View>
                     ) : null}
-                    {lv.status === 'Pending' ? (
-                      <TouchableOpacity onPress={() => handleCancelLeave(lv)} style={{ padding: 6 }}>
-                        <Trash2 size={16} color={colors.danger} />
-                      </TouchableOpacity>
-                    ) : null}
-                  </View>
-                </Card>
-              ))
+                  </Card>
+                );
+              })
             )}
           </>
         ) : (

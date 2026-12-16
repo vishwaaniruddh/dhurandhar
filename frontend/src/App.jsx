@@ -10,7 +10,6 @@ import Pipeline from './features/leads/pages/Pipeline';
 import Contacts from './pages/Contacts';
 import SettingsPage from './pages/SettingsPage';
 import HelpCenter from './pages/HelpCenter';
-import Users from './pages/Users';
 import LeadSources from './features/leads/pages/LeadSources';
 import EmailTemplates from './features/leads/pages/EmailTemplates';
 import Workflows from './features/leads/pages/Workflows';
@@ -42,6 +41,7 @@ import SATasks from './features/leads/pages/SATasks';
 import HRMSDashboard from './features/hrms/pages/HRMSDashboard';
 import HRMSEmployees from './features/hrms/pages/Employees';
 import HRMSDepartments from './features/hrms/pages/Departments';
+import HRMSOffices from './features/hrms/pages/Offices';
 import HRMSAttendance from './features/hrms/pages/Attendance';
 import HRMSOvertime from './features/hrms/pages/Overtime';
 import HRMSContractors from './features/hrms/pages/Contractors';
@@ -51,6 +51,7 @@ import HRMSHolidays from './features/hrms/pages/Holidays';
 import HRMSBulkOperations from './features/hrms/pages/BulkOperations';
 import HRMSRecruitment from './features/hrms/pages/Recruitment';
 import HRMSAssets from './features/hrms/pages/Assets';
+import HRMSWorkUpdates from './features/hrms/pages/WorkUpdates';
 import HRMSPayslipPage from './features/hrms/pages/PayslipPage';
 import SelectApp from './pages/SelectApp';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -427,6 +428,11 @@ function App() {
                   <HRMSDepartments />
                 </ProtectedRoute>
               } />
+              <Route path="offices" element={
+                <ProtectedRoute allowedRoles={['Admin', 'Manager', 'Sales Associate', 'Employee']}>
+                  <HRMSOffices />
+                </ProtectedRoute>
+              } />
               <Route path="attendance" element={
                 <ProtectedRoute allowedRoles={['Admin', 'Manager', 'Sales Associate', 'Employee']}>
                   <HRMSAttendance />
@@ -470,6 +476,11 @@ function App() {
               <Route path="assets" element={
                 <ProtectedRoute allowedRoles={['Admin', 'Manager', 'Sales Associate', 'Employee']}>
                   <HRMSAssets />
+                </ProtectedRoute>
+              } />
+              <Route path="work-updates" element={
+                <ProtectedRoute allowedRoles={['Admin', 'Manager', 'Sales Associate', 'Employee']}>
+                  <HRMSWorkUpdates />
                 </ProtectedRoute>
               } />
             </Route>
@@ -618,6 +629,20 @@ function App() {
             </Route>
 
             {/* Core / Shell Routes */}
+            <Route path="employees" element={
+              <ProtectedRoute allowedRoles={['Admin', 'Manager', 'Sales Associate', 'Employee']}>
+                <HRMSProvider>
+                  <HRMSEmployees />
+                </HRMSProvider>
+              </ProtectedRoute>
+            } />
+            <Route path="offices" element={
+              <ProtectedRoute allowedRoles={['Admin', 'Manager', 'Sales Associate', 'Employee']}>
+                <HRMSProvider>
+                  <HRMSOffices />
+                </HRMSProvider>
+              </ProtectedRoute>
+            } />
             <Route path="contacts" element={
               <ProtectedRoute allowedRoles={['Admin', 'Manager']}>
                 <Contacts />
@@ -625,7 +650,7 @@ function App() {
             } />
             <Route path="users" element={
               <ProtectedRoute allowedRoles={['Admin', 'Manager']}>
-                <Users />
+                <Navigate to="/employees" replace />
               </ProtectedRoute>
             } />
             <Route path="settings" element={

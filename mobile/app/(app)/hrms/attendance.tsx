@@ -23,11 +23,12 @@ import {
   ChevronRight,
   Copy,
   Users,
+  Clock,
 } from 'lucide-react-native';
 import { apiFetch, getDefaultApiBaseUrl } from '../../../src/api/client';
 import { useTheme } from '../../../src/context/ThemeContext';
 import { useAuth } from '../../../src/context/AuthContext';
-import { Card, Badge, Button, FieldInput, KpiCard } from '../../../src/components/ui/Primitives';
+import { Card, Badge, Button, FieldInput, KpiCard, SearchBar } from '../../../src/components/ui/Primitives';
 import {
   ATTENDANCE_STATUSES,
   MONTH_NAMES,
@@ -42,13 +43,17 @@ import {
 } from '../../../src/components/hrms/AttendanceModals';
 import { confirmAction, notify, shareTextOrCopy } from '../../../src/utils/feedback';
 import { useI18n } from '../../../src/i18n/I18nContext';
+import { PunchModal, PunchOfficeInfo, PunchPolicyInfo } from '../../../src/components/hrms/PunchModal';
 
 type MainTab = 'roster' | 'calendar' | 'biometric' | 'punches' | 'cloud';
 
 interface RowAttEntry {
   status: string;
+  work_mode?: string;
+  office_name?: string;
   clock_in: string;
   clock_out: string;
+  clock_in_distance_m?: number | null;
   working_hours?: number | null;
   remarks: string;
 }
@@ -69,6 +74,11 @@ export default function HRMSAttendanceScreen() {
   const [departments, setDepartments] = useState<any[]>([]);
   const [attMap, setAttMap] = useState<Record<number, RowAttEntry>>({});
   const [myTodayRecord, setMyTodayRecord] = useState<any>(null);
+  const [myEmpId, setMyEmpId] = useState<number | null>(null);
+  const [myOffice, setMyOffice] = useState<PunchOfficeInfo | null>(null);
+  const [attPolicy, setAttPolicy] = useState<PunchPolicyInfo | null>(null);
+  const [punchModalOpen, setPunchModalOpen] = useState(false);
+  const [punchKind, setPunchKind] = useState<'in' | 'out'>('in');
 
   // Calendar state
   const [calMonth, setCalMonth] = useState(new Date().getMonth() + 1);
@@ -85,6 +95,17 @@ export default function HRMSAttendanceScreen() {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [expandedEmpId, setExpandedEmpId] = useState<number | null>(null);
+
+  const shiftSelectedDate = (deltaDays: number) => {
+    const parts = selectedDate.split('-').map((n) => parseInt(n, 10));
+    const base =
+      parts.length === 3 && !parts.some(Number.isNaN)
+        ? new Date(parts[0], parts[1] - 1, parts[2])
+        : new Date();
+    base.setDate(base.getDate() + deltaDays);
+    setSelectedDate(getLocalDateString(base));
+  };
 
   // Modals
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -95,36 +116,57 @@ export default function HRMSAttendanceScreen() {
 
   const loadCalendar = useCallback(async () => {
     try {
-      const targetEmp = isAdmin ? (calEmpId === 'me' && employees[0]?.id ? String(employees[0].id) : calEmpId) : 'me';
+      const targetEmp = isAdmin
+        ? calEmpId === 'me'
+          ? (myEmpId ? String(myEmpId) : 'me')
+          : calEmpId
+        : 'me';
       const query =
         targetEmp && targetEmp !== 'me'
           ? `/hrms/attendance?employee_id=${targetEmp}&month=${calMonth}&year=${calYear}`
-          : `/hrms/attendance?month=${calMonth}&year=${calYear}`;
+          : `/hrms/attendance?employee_id=me&month=${calMonth}&year=${calYear}`;
       const res = await apiFetch(query);
       if (res.success && Array.isArray(res.data)) setCalRecords(res.data);
     } catch {
       // ignore
     }
-  }, [isAdmin, calEmpId, employees, calMonth, calYear]);
+  }, [isAdmin, calEmpId, myEmpId, calMonth, calYear]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
+      const todayStr = getLocalDateString();
       const attRes = await apiFetch(`/hrms/attendance?date=${selectedDate}`).catch(() => ({ success: false }));
       if (attRes?.success && Array.isArray(attRes.data)) {
         const m: Record<number, RowAttEntry> = {};
         attRes.data.forEach((a: any) => {
           m[a.employee_id] = {
             status: a.status,
+            work_mode: a.work_mode || '',
+            office_name: a.office_name || '',
             clock_in: a.clock_in || '',
             clock_out: a.clock_out || '',
+            clock_in_distance_m: a.clock_in_distance_m ?? null,
             working_hours: a.working_hours ?? null,
             remarks: a.remarks || '',
           };
         });
         setAttMap(m);
-        setMyTodayRecord(attRes.data[0] || null);
+        if (!isAdmin) {
+          setMyTodayRecord(attRes.data[0] || null);
+        }
       }
+
+      const dashUrl = isAdmin ? `/hrms/dashboard?date=${todayStr}` : `/hrms/dashboard?date=${todayStr}&ess=1`;
+      apiFetch(dashUrl)
+        .then((dRes) => {
+          if (dRes?.success && dRes.data) {
+            if (dRes.data.my_office !== undefined) setMyOffice(dRes.data.my_office || null);
+            if (dRes.data.attendance_policy) setAttPolicy(dRes.data.attendance_policy);
+            if (!isAdmin && dRes.data.my_attendance) setMyTodayRecord(dRes.data.my_attendance);
+          }
+        })
+        .catch(() => {});
 
       if (isAdmin) {
         const [empRes, depRes, dRes, sRes, lRes] = await Promise.all([
@@ -134,12 +176,30 @@ export default function HRMSAttendanceScreen() {
           apiFetch('/hrms/biometric-devices?action=summary').catch(() => ({ success: false })),
           apiFetch('/hrms/biometric-devices?action=punch_logs&limit=50').catch(() => ({ success: false })),
         ]);
+        let foundMyId: number | null = null;
         if (empRes?.success && Array.isArray(empRes.data)) {
           setEmployees(empRes.data);
-          if (calEmpId === 'me' && empRes.data[0]?.id) {
+          const emailLower = (user?.email || '').trim().toLowerCase();
+          const matched = empRes.data.find(
+            (e: any) =>
+              (user?.id && Number(e.user_id) === Number(user.id)) ||
+              (emailLower && e.email && String(e.email).trim().toLowerCase() === emailLower)
+          );
+          if (matched?.id) {
+            foundMyId = Number(matched.id);
+          }
+          setMyEmpId(foundMyId);
+          if (calEmpId === 'me' && foundMyId) {
+            setCalEmpId(String(foundMyId));
+          } else if (calEmpId === 'me' && empRes.data[0]?.id) {
             setCalEmpId(String(empRes.data[0].id));
           }
         }
+        const myAttUrl = foundMyId
+          ? `/hrms/attendance?employee_id=${foundMyId}&date=${todayStr}`
+          : `/hrms/attendance?employee_id=me&date=${todayStr}`;
+        const myAttRes = await apiFetch(myAttUrl).catch(() => null);
+        setMyTodayRecord(myAttRes?.success && Array.isArray(myAttRes.data) ? myAttRes.data[0] || null : null);
         if (depRes?.success && Array.isArray(depRes.data)) setDepartments(depRes.data);
         if (dRes?.success && Array.isArray(dRes.data)) setDevices(dRes.data);
         if (sRes?.success && sRes.data) setSummary(sRes.data);
@@ -148,7 +208,7 @@ export default function HRMSAttendanceScreen() {
     } finally {
       setLoading(false);
     }
-  }, [selectedDate, isAdmin, calEmpId]);
+  }, [selectedDate, isAdmin, calEmpId, user?.id, user?.email]);
 
   useEffect(() => {
     loadData();
@@ -252,41 +312,9 @@ export default function HRMSAttendanceScreen() {
     }
   };
 
-  const handleEssPunch = async (kind: 'in' | 'out') => {
-    const now = new Date();
-    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:00`;
-    const today = getLocalDateString(now);
-    const payload =
-      kind === 'in'
-        ? {
-            date: today,
-            status: 'Present',
-            clock_in: timeStr,
-            remarks: 'Mobile self-service clock-in',
-          }
-        : {
-            date: today,
-            status: myTodayRecord?.status || 'Present',
-            clock_in: myTodayRecord?.clock_in || timeStr,
-            clock_out: timeStr,
-            remarks: 'Mobile self-service clock-out',
-          };
-    setSaving(true);
-    try {
-      const res = await apiFetch('/hrms/attendance', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-      if (res.success) {
-        notify(_t("Punched"), kind === 'in' ? `${_t("Clocked in at")} ${timeStr}` : `${_t("Clocked out at")} ${timeStr}`);
-        await loadData();
-        await loadCalendar();
-      } else {
-        notify(_t("Error"), res.error || 'Could not record punch.');
-      }
-    } finally {
-      setSaving(false);
-    }
+  const openPunchModal = (kind: 'in' | 'out') => {
+    setPunchKind(kind);
+    setPunchModalOpen(true);
   };
 
   const handleTestPing = async (device: any) => {
@@ -382,144 +410,350 @@ export default function HRMSAttendanceScreen() {
       </View>
 
       <ScrollView
-        contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 36 }}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: isAdmin && subTab === 'roster' ? 88 : 36 }}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={loadData} />}
       >
         {/* DAILY ROSTER */}
         {subTab === 'roster' ? (
           isAdmin ? (
             <>
-              <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+              {/* Stitch #20 Header: Attendance / Live shift & punch telemetry + Date Stepper */}
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
+                <View style={{ flex: 1, minWidth: 150 }}>
+                  <Text style={{ fontSize: 10.5, fontWeight: '800', letterSpacing: 0.8, textTransform: 'uppercase', color: colors.textSubtle }}>
+                    {_t("HRMS Operations")}
+                  </Text>
+                  <Text style={{ fontSize: 22, fontWeight: '800', color: colors.text, letterSpacing: -0.5, marginTop: 2 }}>
+                    {_t("Attendance")}
+                  </Text>
+                  <Text style={{ fontSize: 11.5, color: colors.textMuted }}>
+                    {_t("Live shift & punch telemetry")}
+                  </Text>
+                </View>
+
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 4,
+                    backgroundColor: colors.card,
+                    borderWidth: 1,
+                    borderColor: colors.border,
+                    borderRadius: 999,
+                    paddingHorizontal: 6,
+                    paddingVertical: 5,
+                  }}
+                >
+                  <TouchableOpacity onPress={() => shiftSelectedDate(-1)} style={{ padding: 4 }}>
+                    <ChevronLeft size={15} color={colors.textMuted} />
+                  </TouchableOpacity>
+                  <Calendar size={13} color={colors.accent} />
+                  <Text style={{ fontSize: 12, fontWeight: '800', color: colors.text, fontVariant: ['tabular-nums'], paddingHorizontal: 2 }}>
+                    {selectedDate}
+                  </Text>
+                  <TouchableOpacity onPress={() => shiftSelectedDate(1)} style={{ padding: 4 }}>
+                    <ChevronRight size={15} color={colors.textMuted} />
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              {/* Admin / Manager Self Check-In Bar */}
+              <Card accentColor={colors.accent} style={{ padding: 12, gap: 6 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Clock size={13} color={colors.accent} />
+                      <Text style={{ fontSize: 12, fontWeight: '800', color: colors.text }}>
+                        {_t("My Self Check-In")}
+                      </Text>
+                      <Badge
+                        label={myTodayRecord?.status || _t("Not Marked")}
+                        tone={myTodayRecord?.status === 'Present' ? 'accent' : getStatusTone(myTodayRecord?.status)}
+                      />
+                    </View>
+                    <Text style={{ fontSize: 11.5, color: colors.textMuted, fontVariant: ['tabular-nums'] }} numberOfLines={1}>
+                      {myEmpId === null && !loading
+                        ? _t("Link your Employee profile in Team to self-punch.")
+                        : `${_t("In:")} ${myTodayRecord?.clock_in || '—'}  •  ${_t("Out:")} ${myTodayRecord?.clock_out || '—'}`}
+                    </Text>
+                  </View>
+                  {myEmpId === null && !loading ? null : !myTodayRecord?.clock_in ? (
+                    <Button
+                      title={_t("Clock In")}
+                      style={{ height: 34, paddingHorizontal: 14, backgroundColor: colors.accent }}
+                      onPress={() => openPunchModal('in')}
+                    />
+                  ) : !myTodayRecord?.clock_out ? (
+                    <Button
+                      title={_t("Clock Out")}
+                      style={{ height: 34, paddingHorizontal: 14, backgroundColor: colors.text }}
+                      onPress={() => openPunchModal('out')}
+                    />
+                  ) : (
+                    <Badge label={_t("Shift Done")} tone="success" />
+                  )}
+                </View>
+                {myTodayRecord?.work_mode || myOffice ? (
+                  <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+                    {myTodayRecord?.work_mode ? (
+                      <Badge
+                        label={myTodayRecord.work_mode === 'wfh' ? _t("WFH") : (myTodayRecord.office_name || _t("Office"))}
+                        tone={myTodayRecord.work_mode === 'wfh' ? 'info' : 'accent'}
+                      />
+                    ) : null}
+                    {myOffice && !myTodayRecord?.work_mode ? (
+                      <Badge label={`${_t("Office:")} ${myOffice.name}`} tone="neutral" />
+                    ) : null}
+                  </View>
+                ) : null}
+              </Card>
+
+              {/* Department Filter Chips */}
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7 }}>
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  onPress={() => setDeptFilter('All')}
+                  style={{
+                    paddingHorizontal: 13,
+                    paddingVertical: 7,
+                    borderRadius: 999,
+                    backgroundColor: deptFilter === 'All' ? colors.accent : colors.card,
+                    borderWidth: 1,
+                    borderColor: deptFilter === 'All' ? colors.accent : colors.border,
+                  }}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: deptFilter === 'All' ? '#ffffff' : colors.textMuted }}>
+                    {_t("All Sites")}
+                  </Text>
+                </TouchableOpacity>
+                {departments.map((d) => {
+                  const active = deptFilter === String(d.id);
+                  return (
+                    <TouchableOpacity
+                      key={d.id}
+                      activeOpacity={0.8}
+                      onPress={() => setDeptFilter(String(d.id))}
+                      style={{
+                        paddingHorizontal: 13,
+                        paddingVertical: 7,
+                        borderRadius: 999,
+                        backgroundColor: active ? colors.accent : colors.card,
+                        borderWidth: 1,
+                        borderColor: active ? colors.accent : colors.border,
+                      }}
+                    >
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: active ? '#ffffff' : colors.textMuted }}>
+                        {d.name}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+
+              {/* 4-Cell Attendance KPI Strip */}
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                {[
+                  { label: 'Present', value: rosterStats.present, dotColor: colors.accent, valueColor: colors.text },
+                  { label: 'Late', value: rosterStats.late, dotColor: colors.danger, valueColor: colors.danger },
+                  { label: 'Absent', value: rosterStats.absent, dotColor: colors.danger, valueColor: colors.danger },
+                  { label: 'On Leave', value: rosterStats.onLeave, dotColor: colors.textSubtle, valueColor: colors.textMuted },
+                ].map((cell) => (
+                  <Card key={cell.label} style={{ flex: 1, padding: 10, gap: 4, alignItems: 'center' }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: cell.dotColor }} />
+                      <Text style={{ fontSize: 10.5, fontWeight: '700', color: colors.textMuted }} numberOfLines={1}>
+                        {_t(cell.label)}
+                      </Text>
+                    </View>
+                    <Text style={{ fontSize: 20, fontWeight: '800', color: cell.valueColor, fontVariant: ['tabular-nums'] }}>
+                      {cell.value}
+                    </Text>
+                  </Card>
+                ))}
+              </View>
+
+              {/* Voice Search Bar */}
+              <SearchBar
+                value={search}
+                onChangeText={setSearch}
+                placeholder={_t("Search employee, ID, or department...")}
+                speechFieldId="attendance-roster-search"
+              />
+
+              {/* Quick Bulk & Operations Bar */}
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7 }}>
                 <Button
                   title={_t("Settings")}
                   variant="outline"
-                  style={{ height: 34, paddingHorizontal: 10 }}
+                  style={{ height: 32, paddingHorizontal: 10 }}
                   icon={<Settings size={13} color={colors.text} />}
                   onPress={() => setSettingsOpen(true)}
                 />
                 <Button
                   title={_t("CSV Import")}
                   variant="outline"
-                  style={{ height: 34, paddingHorizontal: 10 }}
+                  style={{ height: 32, paddingHorizontal: 10 }}
                   icon={<Upload size={13} color={colors.text} />}
                   onPress={() => setImportOpen(true)}
                 />
                 <Button
-                  title={_t("Save All")}
-                  style={{ flex: 1, height: 34 }}
-                  loading={saving}
-                  icon={<Save size={13} color={colors.primaryText} />}
-                  onPress={handleSaveAttendance}
-                />
-              </View>
-
-              <FieldInput
-                label={_t("Roster Date (YYYY-MM-DD)")}
-                value={selectedDate}
-                onChangeText={setSelectedDate}
-                placeholder="2026-12-08"
-              />
-
-              {/* 7 Summary Pills */}
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-                <Badge label={`Total ${rosterStats.total}`} tone="neutral" />
-                <Badge label={`Present ${rosterStats.present}`} tone="success" />
-                <Badge label={`Late ${rosterStats.late}`} tone="warning" />
-                <Badge label={`Half-Day ${rosterStats.halfDay}`} tone="warning" />
-                <Badge label={`Leave ${rosterStats.onLeave}`} tone="info" />
-                <Badge label={`Absent ${rosterStats.absent}`} tone="danger" />
-                <Badge label={`Unmarked ${rosterStats.unmarked}`} tone="neutral" />
-              </ScrollView>
-
-              <FieldInput value={search} onChangeText={setSearch} placeholder={_t("Search employee name or code...")} />
-
-              {departments.length > 0 ? (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-                  <Button
-                    title={_t("All Depts")}
-                    variant={deptFilter === 'All' ? 'primary' : 'outline'}
-                    style={{ height: 28, paddingHorizontal: 10 }}
-                    onPress={() => setDeptFilter('All')}
-                  />
-                  {departments.map((d) => (
-                    <Button
-                      key={d.id}
-                      title={d.name}
-                      variant={deptFilter === String(d.id) ? 'primary' : 'outline'}
-                      style={{ height: 28, paddingHorizontal: 10 }}
-                      onPress={() => setDeptFilter(String(d.id))}
-                    />
-                  ))}
-                </ScrollView>
-              ) : null}
-
-              <View style={{ flexDirection: 'row', gap: 8 }}>
-                <Button
                   title={_t("Mark All Present")}
                   variant="outline"
-                  style={{ flex: 1, height: 34 }}
+                  style={{ height: 32, paddingHorizontal: 10 }}
                   onPress={() => handleMarkAll('Present')}
                 />
                 <Button
                   title={_t("Mark All Absent")}
                   variant="outline"
-                  style={{ flex: 1, height: 34 }}
+                  style={{ height: 32, paddingHorizontal: 10 }}
                   onPress={() => handleMarkAll('Absent')}
                 />
+              </ScrollView>
+
+              {/* Roster Section Header */}
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 2 }}>
+                <Text style={{ fontSize: 13.5, fontWeight: '800', color: colors.text }}>
+                  {_t("Shift Roster")} ({filteredEmployees.length})
+                </Text>
+                <Text style={{ fontSize: 12, fontWeight: '700', color: colors.danger, fontVariant: ['tabular-nums'] }}>
+                  {rosterStats.late + rosterStats.absent + rosterStats.unmarked} {_t("Exceptions")}
+                </Text>
               </View>
 
               {filteredEmployees.map((emp) => {
                 const entry = attMap[emp.id] || { status: '', clock_in: '', clock_out: '', remarks: '' };
                 const st = entry.status || 'Not Marked';
+                const isException = ['Late', 'Absent', 'Half-Day', 'Not Marked'].includes(st);
+                const isExpanded = expandedEmpId === emp.id;
+                const initials = `${(emp.first_name || '').charAt(0)}${(emp.last_name || '').charAt(0)}`.toUpperCase() || 'E';
+
                 return (
-                  <Card key={String(emp.id)} style={{ gap: 8 }}>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Card
+                    key={String(emp.id)}
+                    accentColor={isException ? colors.danger : st === 'Present' ? colors.accent : undefined}
+                    style={{ gap: 10, padding: 14 }}
+                  >
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                      <View
+                        style={{
+                          width: 40,
+                          height: 40,
+                          borderRadius: 20,
+                          backgroundColor: colors.cardMuted,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          borderWidth: 1,
+                          borderColor: colors.borderSubtle,
+                        }}
+                      >
+                        <Text style={{ fontSize: 13, fontWeight: '800', color: colors.text }}>{initials}</Text>
+                      </View>
                       <View style={{ flex: 1 }}>
-                        <Text style={{ fontSize: 14, fontWeight: '700', color: colors.text }}>
+                        <Text style={{ fontSize: 14.5, fontWeight: '800', color: colors.text }} numberOfLines={1}>
                           {emp.first_name} {emp.last_name}
                         </Text>
-                        <Text style={{ fontSize: 11, color: colors.textMuted }}>
+                        <Text style={{ fontSize: 11.5, color: colors.textMuted, marginTop: 1 }} numberOfLines={1}>
                           {emp.emp_code} • {emp.department_name || 'General'}
                         </Text>
                       </View>
-                      <Badge label={st} tone={getStatusTone(st)} />
+                      <Badge
+                        label={st}
+                        tone={st === 'Present' ? 'accent' : st === 'Late' || st === 'Absent' ? 'danger' : getStatusTone(st)}
+                      />
                     </View>
 
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 5 }}>
-                      {ATTENDANCE_STATUSES.map((opt) => (
-                        <Button
-                          key={opt}
-                          title={opt}
-                          variant={st === opt ? 'primary' : 'outline'}
-                          style={{ height: 28, paddingHorizontal: 8 }}
-                          onPress={() => updateRowField(emp.id, { status: opt })}
-                        />
-                      ))}
-                    </ScrollView>
-
-                    <View style={{ flexDirection: 'row', gap: 6 }}>
-                      <View style={{ flex: 1 }}>
-                        <FieldInput
-                          placeholder={_t("In 09:30")}
-                          value={entry.clock_in}
-                          onChangeText={(v) => updateRowField(emp.id, { clock_in: v })}
-                        />
+                    {/* Telemetry & Quick Actions Strip */}
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        paddingHorizontal: 10,
+                        paddingVertical: 8,
+                        borderRadius: 10,
+                        backgroundColor: colors.cardMuted,
+                      }}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                        <Clock size={13} color={colors.textSubtle} />
+                        <Text style={{ fontSize: 11.5, fontWeight: '600', color: colors.textMuted }} numberOfLines={1}>
+                          {_t("In:")} {entry.clock_in || _t("No Punch")} • {_t("Out:")} {entry.clock_out || '—'}
+                          {entry.work_mode ? ` • ${entry.work_mode === 'wfh' ? 'WFH' : 'Office'}` : ''}
+                        </Text>
                       </View>
-                      <View style={{ flex: 1 }}>
-                        <FieldInput
-                          placeholder={_t("Out 18:30")}
-                          value={entry.clock_out}
-                          onChangeText={(v) => updateRowField(emp.id, { clock_out: v })}
-                        />
-                      </View>
-                      <View style={{ flex: 1.3 }}>
-                        <FieldInput
-                          placeholder={_t("Remarks")}
-                          value={entry.remarks}
-                          onChangeText={(v) => updateRowField(emp.id, { remarks: v })}
-                        />
+                      <View style={{ flexDirection: 'row', gap: 6 }}>
+                        {st !== 'Present' ? (
+                          <TouchableOpacity
+                            activeOpacity={0.8}
+                            onPress={() => updateRowField(emp.id, { status: 'Present' })}
+                            style={{
+                              paddingHorizontal: 10,
+                              paddingVertical: 5,
+                              borderRadius: 7,
+                              backgroundColor: colors.text,
+                            }}
+                          >
+                            <Text style={{ fontSize: 11, fontWeight: '700', color: colors.bg }}>{_t("Mark Present")}</Text>
+                          </TouchableOpacity>
+                        ) : null}
+                        <TouchableOpacity
+                          activeOpacity={0.8}
+                          onPress={() => setExpandedEmpId(isExpanded ? null : emp.id)}
+                          style={{
+                            paddingHorizontal: 10,
+                            paddingVertical: 5,
+                            borderRadius: 7,
+                            backgroundColor: colors.accent,
+                          }}
+                        >
+                          <Text style={{ fontSize: 11, fontWeight: '700', color: '#ffffff' }}>
+                            {isExpanded ? _t("Done") : _t("Review")}
+                          </Text>
+                        </TouchableOpacity>
                       </View>
                     </View>
+
+                    {isExpanded ? (
+                      <View style={{ gap: 8, paddingTop: 4 }}>
+                        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                          {ATTENDANCE_STATUSES.map((opt) => (
+                            <Button
+                              key={opt}
+                              title={opt}
+                              variant={st === opt ? 'primary' : 'outline'}
+                              style={{ height: 30, paddingHorizontal: 10 }}
+                              onPress={() => updateRowField(emp.id, { status: opt })}
+                            />
+                          ))}
+                        </ScrollView>
+
+                        <View style={{ flexDirection: 'row', gap: 6 }}>
+                          <View style={{ flex: 1 }}>
+                            <FieldInput
+                              placeholder={_t("In 09:30")}
+                              value={entry.clock_in}
+                              onChangeText={(v) => updateRowField(emp.id, { clock_in: v })}
+                            />
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <FieldInput
+                              placeholder={_t("Out 18:30")}
+                              value={entry.clock_out}
+                              onChangeText={(v) => updateRowField(emp.id, { clock_out: v })}
+                            />
+                          </View>
+                          <View style={{ flex: 1.3 }}>
+                            <FieldInput
+                              placeholder={_t("Remarks")}
+                              value={entry.remarks}
+                              onChangeText={(v) => updateRowField(emp.id, { remarks: v })}
+                            />
+                          </View>
+                        </View>
+                      </View>
+                    ) : null}
                   </Card>
                 );
               })}
@@ -549,11 +783,24 @@ export default function HRMSAttendanceScreen() {
                     <Text style={{ fontSize: 16, fontWeight: '800', color: colors.text, marginTop: 3 }}>{myTodayRecord?.clock_out || '—'}</Text>
                   </View>
                 </View>
+                {myTodayRecord?.work_mode || myOffice ? (
+                  <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+                    {myTodayRecord?.work_mode ? (
+                      <Badge
+                        label={myTodayRecord.work_mode === 'wfh' ? _t("Work From Home") : (myTodayRecord.office_name || _t("From Office"))}
+                        tone={myTodayRecord.work_mode === 'wfh' ? 'info' : 'accent'}
+                      />
+                    ) : null}
+                    {myOffice && !myTodayRecord?.work_mode ? (
+                      <Badge label={`${_t("Office:")} ${myOffice.name}`} tone="neutral" />
+                    ) : null}
+                  </View>
+                ) : null}
                 {myTodayRecord?.remarks ? <Text style={{ fontSize: 12, color: colors.textSubtle }}>{myTodayRecord.remarks}</Text> : null}
                 {!myTodayRecord?.clock_in ? (
-                  <Button title={_t("Clock in now")} loading={saving} onPress={() => handleEssPunch('in')} />
+                  <Button title={_t("Clock in now")} onPress={() => openPunchModal('in')} />
                 ) : !myTodayRecord?.clock_out ? (
-                  <Button title={_t("Clock out now")} loading={saving} onPress={() => handleEssPunch('out')} />
+                  <Button title={_t("Clock out now")} onPress={() => openPunchModal('out')} />
                 ) : (
                   <Text style={{ fontSize: 12, fontWeight: '700', color: colors.success }}>{_t("Your shift is complete for today.")}</Text>
                 )}
@@ -601,6 +848,14 @@ export default function HRMSAttendanceScreen() {
           <>
             {isAdmin && employees.length > 0 ? (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                {myEmpId ? (
+                  <Button
+                    title={_t("My Attendance")}
+                    variant={calEmpId === String(myEmpId) ? 'primary' : 'outline'}
+                    style={{ height: 30, paddingHorizontal: 10 }}
+                    onPress={() => setCalEmpId(String(myEmpId))}
+                  />
+                ) : null}
                 {employees.slice(0, 30).map((e) => (
                   <Button
                     key={e.id}
@@ -826,11 +1081,46 @@ export default function HRMSAttendanceScreen() {
         ) : null}
       </ScrollView>
 
+      {isAdmin && subTab === 'roster' ? (
+        <View
+          style={{
+            paddingHorizontal: 14,
+            paddingVertical: 10,
+            backgroundColor: colors.card,
+            borderTopWidth: 1,
+            borderTopColor: colors.border,
+          }}
+        >
+          <Button
+            title={_t("Save Shift Roster")}
+            loading={saving}
+            style={{ height: 42, backgroundColor: colors.accent }}
+            icon={<Save size={15} color="#ffffff" />}
+            onPress={handleSaveAttendance}
+          />
+        </View>
+      ) : null}
+
       {/* Modals */}
       <AttendanceSettingsModal visible={settingsOpen} onClose={() => setSettingsOpen(false)} onSaved={() => { setSettingsOpen(false); loadData(); }} />
       <BiometricDeviceModal visible={deviceModalOpen} device={editingDevice} onClose={() => setDeviceModalOpen(false)} onSaved={() => { setDeviceModalOpen(false); loadData(); }} />
       <SimulatePunchModal visible={simulateOpen} devices={devices} employees={employees} onClose={() => setSimulateOpen(false)} onSimulated={() => { setSimulateOpen(false); loadData(); }} />
       <AttendanceCsvImportModal visible={importOpen} defaultDate={selectedDate} onClose={() => setImportOpen(false)} onImported={() => { setImportOpen(false); loadData(); }} />
+      <PunchModal
+        visible={punchModalOpen}
+        kind={punchKind}
+        employeeId={myEmpId}
+        isAdmin={isAdmin}
+        todayRecord={myTodayRecord}
+        office={myOffice}
+        policy={attPolicy}
+        onClose={() => setPunchModalOpen(false)}
+        onSuccess={() => {
+          setPunchModalOpen(false);
+          void loadData();
+          void loadCalendar();
+        }}
+      />
     </View>
   );
 }

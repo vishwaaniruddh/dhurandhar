@@ -23,7 +23,7 @@ const ImpersonationBanner = () => {
     if (tenantAdminToken) {
       localStorage.setItem('crm_token', tenantAdminToken);
       localStorage.removeItem('crm_tenant_admin_token');
-      const targetUrl = window.location.origin + basePath + '/users';
+      const targetUrl = window.location.origin + basePath + '/employees';
       window.location.href = targetUrl;
     } else if (superadminToken) {
       localStorage.setItem('crm_token', superadminToken);

@@ -24,6 +24,8 @@ if (strpos($route, 'index.php/') === 0) {
 $route = trim($route, '/');
 
 require_once __DIR__ . '/core/db.php';
+require_once __DIR__ . '/core/jwt.php';
+require_once __DIR__ . '/core/device_security.php';
 
 if (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(200);
@@ -43,10 +45,11 @@ if (!in_array($route, $route_exempt)) {
         exit();
     }
 
-    // Single active session enforcement: check if current device session was revoked by a newer login
+    // Single active session enforcement: check if current device session was revoked by a newer login or device reset
     $headers = function_exists('getallheaders') ? getallheaders() : [];
-    $sessionId = $headers['X-Session-ID'] ?? $headers['x-session-id'] ?? ($_SERVER['HTTP_X_SESSION_ID'] ?? null);
-    if ($sessionId) {
+    $headersLower = is_array($headers) ? array_change_key_case($headers, CASE_LOWER) : [];
+    $sessionId = trim((string)($headersLower['x-session-id'] ?? ($_SERVER['HTTP_X_SESSION_ID'] ?? '')));
+    if ($sessionId !== '') {
         $chkSess = $pdo->prepare("SELECT status FROM login_activities WHERE session_id = ? ORDER BY id DESC LIMIT 1");
         $chkSess->execute([$sessionId]);
         $sessStatus = $chkSess->fetchColumn();
@@ -59,6 +62,30 @@ if (!in_array($route, $route_exempt)) {
                 "error" => "Your session was terminated because your account was signed in elsewhere or reset by an administrator."
             ]);
             exit();
+        }
+    }
+
+    // Enforce mobile device binding/unlinking/blocking across ALL authenticated endpoints
+    $bearerToken = getBearerToken();
+    $devMeta = extractIncomingDeviceMeta();
+    if ($bearerToken && !empty($devMeta['device_id'])) {
+        $decodedTok = jwt_decode($bearerToken);
+        if ($decodedTok && !empty($decodedTok['user_id'])) {
+            $tokUid = intval($decodedTok['user_id']);
+            $tokRole = (string)($decodedTok['role'] ?? '');
+            $tokTid = !empty($decodedTok['tenant_id']) ? intval($decodedTok['tenant_id']) : 0;
+            $polTid = ($tokRole === 'Superadmin' || $tokTid <= 0) ? 0 : $tokTid;
+            $devErr = verifyActiveMobileDeviceAccess($pdo, $tokUid, $polTid, $devMeta['device_id']);
+            if ($devErr !== null) {
+                http_response_code(intval($devErr['http'] ?? 401));
+                echo json_encode([
+                    "success" => false,
+                    "code" => $devErr['code'],
+                    "error_code" => $devErr['code'],
+                    "error" => $devErr['error'],
+                ]);
+                exit();
+            }
         }
     }
 }
@@ -232,6 +259,9 @@ switch ($route) {
     case 'hrms/departments':
         require_once __DIR__ . '/modules/hrms/departments.php';
         break;
+    case 'hrms/offices':
+        require_once __DIR__ . '/modules/hrms/offices.php';
+        break;
     case 'hrms/designations':
         require_once __DIR__ . '/modules/hrms/designations.php';
         break;
@@ -313,6 +343,10 @@ switch ($route) {
         break;
     case 'hrms/offer_letters':
         require_once __DIR__ . '/modules/hrms/offer_letters.php';
+        break;
+    case 'hrms/work-updates':
+    case 'hrms/work-updates/settings':
+        require_once __DIR__ . '/modules/hrms/work_updates.php';
         break;
     // Inventory Module Routes
     case 'inventory/dashboard':

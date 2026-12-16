@@ -22,6 +22,7 @@ import {
   Laptop,
   Award,
   Plus,
+  UserCheck,
 } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { apiFetch, getDefaultApiBaseUrl } from '../../api/client';
@@ -69,6 +70,7 @@ interface Props {
   isAdmin: boolean;
   onClose: () => void;
   onEdit: (emp: any) => void;
+  onImpersonate?: (emp: any) => void;
   onRefreshList: () => void;
 }
 
@@ -81,6 +83,7 @@ export const EmployeeDetailModal: React.FC<Props> = ({
   isAdmin,
   onClose,
   onEdit,
+  onImpersonate,
   onRefreshList,
 }) => {
   const { t: _t } = useI18n();
@@ -92,6 +95,17 @@ export const EmployeeDetailModal: React.FC<Props> = ({
 
   const [tab, setTab] = useState<DetailTab>('personal');
   const [empData, setEmpData] = useState<any>(employee);
+  const isSelf = Boolean(user?.id && Number((empData || employee)?.user_id) === Number(user.id));
+  const visibleTabs = useMemo(
+    () => (isAdmin || isSelf ? TABS : TABS.filter((t) => t.id === 'personal' || t.id === 'job')),
+    [isAdmin, isSelf]
+  );
+
+  useEffect(() => {
+    if (!visibleTabs.some((t) => t.id === tab)) {
+      setTab('personal');
+    }
+  }, [visibleTabs, tab]);
   const [salaryStruct, setSalaryStruct] = useState<any>(null);
   const [documents, setDocuments] = useState<any[]>([]);
   const [onboarding, setOnboarding] = useState<{ tasks: any[]; total: number; completed: number; progress: number }>({
@@ -135,9 +149,21 @@ export const EmployeeDetailModal: React.FC<Props> = ({
   const loadDetails = useCallback(async () => {
     if (!employee?.id) return;
     const id = employee.id;
+    const canViewFull = isAdmin || Boolean(user?.id && Number(employee?.user_id) === Number(user.id));
     try {
-      const [eRes, sRes, dRes, oRes, tRes, rRes, aRes] = await Promise.all([
-        apiFetch(`/hrms/employees?id=${id}`).catch(() => ({ success: false })),
+      const eRes = await apiFetch(`/hrms/employees?id=${id}`).catch(() => ({ success: false }));
+      if (eRes?.success && eRes.data) setEmpData(eRes.data);
+
+      if (!canViewFull) {
+        setSalaryStruct(null);
+        setDocuments([]);
+        setTransfers([]);
+        setResignation(null);
+        setEmpAssets([]);
+        return;
+      }
+
+      const [sRes, dRes, oRes, tRes, rRes, aRes] = await Promise.all([
         apiFetch(`/hrms/payroll?action=structure&employee_id=${id}`).catch(() => ({ success: false })),
         apiFetch(`/hrms/documents?employee_id=${id}`).catch(() => ({ success: false })),
         apiFetch(`/hrms/onboarding?employee_id=${id}`).catch(() => ({ success: false })),
@@ -146,7 +172,6 @@ export const EmployeeDetailModal: React.FC<Props> = ({
         apiFetch(`/hrms/assets?employee_id=${id}`).catch(() => ({ success: false })),
       ]);
 
-      if (eRes?.success && eRes.data) setEmpData(eRes.data);
       if (sRes?.success && sRes.data) {
         const s = Array.isArray(sRes.data) ? sRes.data[0] : sRes.data;
         setSalaryStruct(s || null);
@@ -168,7 +193,7 @@ export const EmployeeDetailModal: React.FC<Props> = ({
     } catch {
       // ignore
     }
-  }, [employee?.id]);
+  }, [employee?.id, employee?.user_id, isAdmin, user?.id]);
 
   useEffect(() => {
     if (visible && employee?.id) {
@@ -428,9 +453,9 @@ export const EmployeeDetailModal: React.FC<Props> = ({
             </TouchableOpacity>
           </View>
 
-          {/* 9 Scrollable Tabs */}
+          {/* Scrollable Tabs */}
           <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 2 }}>
-            {TABS.map((t) => (
+            {visibleTabs.map((t) => (
               <Button
                 key={t.id}
                 title={t.label}
@@ -467,25 +492,38 @@ export const EmployeeDetailModal: React.FC<Props> = ({
                   </View>
                   <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text }}>{activeEmp.phone || '—'}</Text>
                 </Card>
-                <Card style={{ gap: 4 }}>
-                  <Text style={{ fontSize: 11, color: colors.textSubtle }}>{_t("GENDER • BLOOD GROUP • DOB")}</Text>
-                  <Text style={{ fontSize: 13, fontWeight: '600', color: colors.text }}>
-                    {activeEmp.gender || '—'} • {activeEmp.blood_group || '—'} • {activeEmp.dob || '—'}
-                  </Text>
-                </Card>
-                <Card style={{ gap: 4 }}>
-                  <Text style={{ fontSize: 11, color: colors.textSubtle }}>{_t("RESIDENTIAL ADDRESS")}</Text>
-                  <Text style={{ fontSize: 13, color: colors.text }}>{activeEmp.address || '—'}</Text>
-                </Card>
+                {(isAdmin || isSelf) ? (
+                  <>
+                    <Card style={{ gap: 4 }}>
+                      <Text style={{ fontSize: 11, color: colors.textSubtle }}>{_t("GENDER • BLOOD GROUP • DOB")}</Text>
+                      <Text style={{ fontSize: 13, fontWeight: '600', color: colors.text }}>
+                        {activeEmp.gender || '—'} • {activeEmp.blood_group || '—'} • {activeEmp.dob || '—'}
+                      </Text>
+                    </Card>
+                    <Card style={{ gap: 4 }}>
+                      <Text style={{ fontSize: 11, color: colors.textSubtle }}>{_t("RESIDENTIAL ADDRESS")}</Text>
+                      <Text style={{ fontSize: 13, color: colors.text }}>{activeEmp.address || '—'}</Text>
+                    </Card>
+                  </>
+                ) : null}
                 {isAdmin ? (
-                  <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
+                  <View style={{ flexDirection: 'row', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
                     <Button
                       title={_t("Edit Profile")}
                       variant="outline"
                       icon={<Edit3 size={14} color={colors.text} />}
                       onPress={() => onEdit(activeEmp)}
-                      style={{ flex: 1 }}
+                      style={{ flex: 1, minWidth: 120 }}
                     />
+                    {onImpersonate && activeEmp.user_id && Number(activeEmp.user_id) !== Number(user?.id) && Number(activeEmp.user_is_active ?? 1) !== 0 ? (
+                      <Button
+                        title={_t("Impersonate")}
+                        variant="outline"
+                        icon={<UserCheck size={14} color={colors.accent} />}
+                        onPress={() => onImpersonate(activeEmp)}
+                        style={{ flex: 1, minWidth: 120, borderColor: colors.accent }}
+                      />
+                    ) : null}
                     {activeEmp.status !== 'Terminated' ? (
                       <Button
                         title={_t("Terminate")}
@@ -506,6 +544,7 @@ export const EmployeeDetailModal: React.FC<Props> = ({
                 <Card style={{ gap: 8 }}>
                   <Text style={{ fontSize: 12, color: colors.text }}>{_t("Employee Code:")} {activeEmp.emp_code || '—'}</Text>
                   <Text style={{ fontSize: 12, color: colors.text }}>{_t("Department:")} {activeEmp.department_name || 'Unassigned'}</Text>
+                  <Text style={{ fontSize: 12, color: colors.text }}>{_t("Assigned Office:")} {activeEmp.office_name || 'Default / Unassigned'}</Text>
                   <Text style={{ fontSize: 12, color: colors.text }}>{_t("Designation:")} {activeEmp.designation_name || 'Staff'}</Text>
                   <Text style={{ fontSize: 12, color: colors.text }}>{_t("Reporting Manager:")} {activeEmp.manager_name || '—'}</Text>
                   <Text style={{ fontSize: 12, color: colors.text }}>{_t("Employment Type:")} {activeEmp.employment_type || 'Full-time'}</Text>

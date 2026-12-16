@@ -296,13 +296,23 @@ switch ($method) {
             $employees->execute([$tenant_id]);
             
             $processed = 0;
+            $skippedPaid = 0;
             $otStmt = $pdo->prepare("SELECT COALESCE(SUM(overtime_hours), 0) as ot_hours, COALESCE(SUM(payout_amount), 0) as ot_pay FROM hrms_overtime_records WHERE employee_id = ? AND tenant_id = ? AND MONTH(date) = ? AND YEAR(date) = ? AND status IN ('Approved', 'Paid')");
             $linkOT = $pdo->prepare("UPDATE hrms_overtime_records SET status = 'Paid', payroll_run_id = ? WHERE employee_id = ? AND tenant_id = ? AND MONTH(date) = ? AND YEAR(date) = ? AND status = 'Approved'");
 
+            $checkExistingRun = $pdo->prepare("SELECT id, status, paid_on FROM hrms_payroll_runs WHERE employee_id = ? AND month = ? AND year = ? AND tenant_id = ? ORDER BY FIELD(status, 'Paid', 'Processed'), id DESC LIMIT 1");
             $delRunItems = $pdo->prepare("DELETE FROM hrms_payroll_run_items WHERE payroll_run_id = ? AND tenant_id = ?");
             $insRunItem = $pdo->prepare("INSERT INTO hrms_payroll_run_items (payroll_run_id, component_id, component_code, component_name, type, amount, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?)");
 
             foreach ($employees->fetchAll(PDO::FETCH_ASSOC) as $emp) {
+                // Never overwrite or reset already-paid payroll slips
+                $checkExistingRun->execute([$emp['employee_id'], $month, $year, $tenant_id]);
+                $existing = $checkExistingRun->fetch(PDO::FETCH_ASSOC);
+                if ($existing && strcasecmp((string)($existing['status'] ?? ''), 'Paid') === 0) {
+                    $skippedPaid++;
+                    continue;
+                }
+
                 // Fetch approved overtime for this employee
                 $otStmt->execute([$emp['employee_id'], $tenant_id, $month, $year]);
                 $otData = $otStmt->fetch(PDO::FETCH_ASSOC);
@@ -350,12 +360,8 @@ switch ($method) {
                 }
 
                 $net = max(0, round($gross + $otPay - $deductions, 2));
-                
-                // Check if already processed
-                $check = $pdo->prepare("SELECT id FROM hrms_payroll_runs WHERE employee_id = ? AND month = ? AND year = ? AND tenant_id = ?");
-                $check->execute([$emp['employee_id'], $month, $year, $tenant_id]);
-                
-                if ($existing = $check->fetch()) {
+
+                if ($existing) {
                     $runId = $existing['id'];
                     $update = $pdo->prepare("UPDATE hrms_payroll_runs SET gross_salary = ?, overtime_hours = ?, overtime_pay = ?, total_deductions = ?, net_salary = ?, status = 'Processed' WHERE id = ?");
                     $update->execute([$gross, $otHours, $otPay, $deductions, $net, $runId]);
@@ -395,8 +401,17 @@ switch ($method) {
 
                 $processed++;
             }
-            
-            echo json_encode(["success" => true, "message" => "Payroll processed successfully for $processed employees."]);
+
+            $msg = "Payroll processed for {$processed} employee(s).";
+            if ($skippedPaid > 0) {
+                $msg .= " {$skippedPaid} already-paid record(s) preserved unchanged.";
+            }
+            echo json_encode([
+                "success" => true,
+                "processed" => $processed,
+                "skipped_paid" => $skippedPaid,
+                "message" => $msg
+            ]);
         }
         break;
 

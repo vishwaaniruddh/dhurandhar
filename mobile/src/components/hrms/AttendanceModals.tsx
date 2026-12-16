@@ -7,7 +7,8 @@ import {
   Switch,
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
-import { X, Upload, Download, CheckCircle2, Copy } from 'lucide-react-native';
+import { X, Upload, Download, CheckCircle2, Copy, MapPin } from 'lucide-react-native';
+import { useRouter } from 'expo-router';
 import { apiFetch, getDefaultApiBaseUrl } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -29,9 +30,10 @@ export const AttendanceSettingsModal: React.FC<{
   const { t: _t } = useI18n();
   const { user } = useAuth();
   const { colors } = useTheme();
+  const router = useRouter();
   const apiBase = getDefaultApiBaseUrl();
 
-  const [tab, setTab] = useState<'shift' | 'biometric' | 'webhook'>('shift');
+  const [tab, setTab] = useState<'shift' | 'biometric' | 'webhook' | 'geofence'>('shift');
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [form, setForm] = useState({
@@ -47,6 +49,9 @@ export const AttendanceSettingsModal: React.FC<{
     biometric_device_key: '',
     auto_sync_enabled: false,
     webhook_secret: '',
+    geofence_enabled: false,
+    geofence_radius_meters: '100',
+    allow_wfh: true,
   });
 
   useEffect(() => {
@@ -68,6 +73,9 @@ export const AttendanceSettingsModal: React.FC<{
             biometric_device_key: d.biometric_device_key || '',
             auto_sync_enabled: Boolean(Number(d.auto_sync_enabled)),
             webhook_secret: d.webhook_secret || '',
+            geofence_enabled: Boolean(Number(d.geofence_enabled)),
+            geofence_radius_meters: String(d.geofence_radius_meters ?? '100'),
+            allow_wfh: d.allow_wfh === undefined ? true : Boolean(Number(d.allow_wfh)),
           });
         }
       })
@@ -104,6 +112,9 @@ export const AttendanceSettingsModal: React.FC<{
           overtime_threshold: parseFloat(form.overtime_threshold) || 9.0,
           biometric_device_port: Number(form.biometric_device_port) || 4370,
           auto_sync_enabled: form.auto_sync_enabled ? 1 : 0,
+          geofence_enabled: form.geofence_enabled ? 1 : 0,
+          geofence_radius_meters: Math.max(10, Math.min(50000, Number(form.geofence_radius_meters) || 100)),
+          allow_wfh: form.allow_wfh ? 1 : 0,
         }),
       });
       if (res.success) {
@@ -132,7 +143,8 @@ export const AttendanceSettingsModal: React.FC<{
           <View style={{ flexDirection: 'row', gap: 6 }}>
             {(
               [
-                { id: 'shift', label: 'Shift Rules' },
+                { id: 'shift', label: 'Shift' },
+                { id: 'geofence', label: 'Geofence' },
                 { id: 'biometric', label: 'Biometric' },
                 { id: 'webhook', label: 'Webhook' },
               ] as const
@@ -268,6 +280,73 @@ export const AttendanceSettingsModal: React.FC<{
                   onChangeText={(v) => setForm((p) => ({ ...p, webhook_secret: v }))}
                 />
               </Card>
+            ) : null}
+
+            {tab === 'geofence' ? (
+              <View style={{ gap: 12 }}>
+                <Card style={{ backgroundColor: colors.cardMuted, gap: 10 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text }}>
+                        {_t("Enforce Office Geofencing")}
+                      </Text>
+                      <Text style={{ fontSize: 11, color: colors.textMuted, marginTop: 2 }}>
+                        {_t("Require employees punching in/out from Office to be within the configured meter radius.")}
+                      </Text>
+                    </View>
+                    <Switch
+                      value={form.geofence_enabled}
+                      onValueChange={(v) => setForm((p) => ({ ...p, geofence_enabled: v }))}
+                    />
+                  </View>
+
+                  <FieldInput
+                    label={_t("Allowed Punch Radius (meters)")}
+                    value={form.geofence_radius_meters}
+                    onChangeText={(v) => setForm((p) => ({ ...p, geofence_radius_meters: v }))}
+                    keyboardType="numeric"
+                    placeholder="100"
+                  />
+                  <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+                    {['50', '100', '200', '500'].map((preset) => (
+                      <Button
+                        key={preset}
+                        title={`${preset}m`}
+                        variant={form.geofence_radius_meters === preset ? 'primary' : 'outline'}
+                        style={{ height: 30, paddingHorizontal: 10 }}
+                        onPress={() => setForm((p) => ({ ...p, geofence_radius_meters: preset }))}
+                      />
+                    ))}
+                  </View>
+                </Card>
+
+                <Card style={{ backgroundColor: colors.cardMuted }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text }}>
+                        {_t("Allow Work From Home (WFH)")}
+                      </Text>
+                      <Text style={{ fontSize: 11, color: colors.textMuted, marginTop: 2 }}>
+                        {_t("Ask employees on punch-in whether they are working from Office or Home.")}
+                      </Text>
+                    </View>
+                    <Switch
+                      value={form.allow_wfh}
+                      onValueChange={(v) => setForm((p) => ({ ...p, allow_wfh: v }))}
+                    />
+                  </View>
+                </Card>
+
+                <Button
+                  title={_t("Manage Office Locations")}
+                  variant="outline"
+                  icon={<MapPin size={14} color={colors.accent} />}
+                  onPress={() => {
+                    onClose();
+                    router.push('/(app)/hrms/offices' as any);
+                  }}
+                />
+              </View>
             ) : null}
 
             <Button title={_t("Save Settings")} loading={saving} onPress={handleSave} />

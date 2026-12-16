@@ -8,7 +8,7 @@ import {
   AlertCircle, CheckCircle2, XCircle, ChevronRight, Building,
   CalendarDays, UserCheck, Cake, ArrowUpRight, ArrowDownRight,
   Sparkles, TrendingUp, Download, RefreshCw, Wallet, Timer,
-  Layers, BarChart3, PieChart, ShieldCheck, DollarSign, Activity
+  Layers, BarChart3, PieChart, ShieldCheck, DollarSign, Activity, ClipboardCheck
 } from 'lucide-react';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../../../components/ui/card';
 import { Badge } from '../../../components/ui/badge';
@@ -387,6 +387,14 @@ const HRMSDashboard = () => {
               <Clock className="h-3.5 w-3.5 text-neutral-500" /> {_t("Clock In / Out")}
             </Button>
             <Button 
+              variant="outline" 
+              size="sm" 
+              className="h-8 text-xs gap-1.5 px-3 border-neutral-200/80 dark:border-neutral-800" 
+              onClick={() => navigate('/feature/hrms/work-updates')}
+            >
+              <ClipboardCheck className="h-3.5 w-3.5 text-blue-600" /> {_t("Work Updates")}
+            </Button>
+            <Button 
               size="sm" 
               className="h-8 text-xs gap-1.5 px-3 bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 font-semibold shadow-xs" 
               onClick={() => navigate('/feature/hrms/leaves')}
@@ -409,9 +417,16 @@ const HRMSDashboard = () => {
                 <div className="flex flex-col gap-2">
                   <div className="flex justify-between items-center text-xs">
                     <span className="text-neutral-500">{_t("Punch Status:")}</span>
-                    <Badge variant="outline" className="font-semibold text-emerald-600 border-emerald-200 bg-emerald-50">
-                      {data.my_attendance.status}
-                    </Badge>
+                    <div className="flex items-center gap-1.5">
+                      {data.my_attendance.work_mode && (
+                        <Badge variant="outline" className="text-[10px]">
+                          {data.my_attendance.work_mode === 'wfh' ? _t("WFH") : (data.my_attendance.office_name || _t("Office"))}
+                        </Badge>
+                      )}
+                      <Badge variant="outline" className="font-semibold text-emerald-600 border-emerald-200 bg-emerald-50">
+                        {data.my_attendance.status}
+                      </Badge>
+                    </div>
                   </div>
                   <div className="flex justify-between items-center text-xs">
                     <span className="text-neutral-500">{_t("Clock In:")}</span>
@@ -494,6 +509,15 @@ const HRMSDashboard = () => {
           >
             <Download className="h-3.5 w-3.5 text-neutral-500" />
             {_t("Export Excel")}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => navigate('/feature/hrms/work-updates')}
+            className="h-8 text-xs gap-1.5 border-neutral-200 dark:border-neutral-800 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+          >
+            <ClipboardCheck className="h-3.5 w-3.5 text-blue-600" />
+            {_t("Work Updates")}
           </Button>
           <Button
             variant="outline"

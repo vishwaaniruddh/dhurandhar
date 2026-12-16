@@ -19,6 +19,7 @@ interface Props {
   employee: any | null;
   departments: any[];
   designations: any[];
+  offices?: any[];
   managers: any[];
   onClose: () => void;
   onSaved: () => void;
@@ -44,6 +45,7 @@ export const EmployeeFormModal: React.FC<Props> = ({
   employee,
   departments,
   designations,
+  offices = [],
   managers,
   onClose,
   onSaved,
@@ -65,6 +67,7 @@ export const EmployeeFormModal: React.FC<Props> = ({
     blood_group: 'O+',
     address: '',
     department_id: '',
+    office_id: '',
     designation_id: '',
     reporting_manager_id: '',
     date_of_joining: getLocalDateString(),
@@ -98,6 +101,7 @@ export const EmployeeFormModal: React.FC<Props> = ({
         blood_group: employee.blood_group || 'O+',
         address: employee.address || '',
         department_id: employee.department_id ? String(employee.department_id) : '',
+        office_id: employee.office_id ? String(employee.office_id) : '',
         designation_id: employee.designation_id ? String(employee.designation_id) : '',
         reporting_manager_id: employee.reporting_manager_id ? String(employee.reporting_manager_id) : '',
         date_of_joining: employee.date_of_joining || getLocalDateString(),
@@ -125,6 +129,7 @@ export const EmployeeFormModal: React.FC<Props> = ({
         blood_group: 'O+',
         address: '',
         department_id: departments[0]?.id ? String(departments[0].id) : '',
+        office_id: offices.find((o) => Number(o.is_default) === 1)?.id ? String(offices.find((o) => Number(o.is_default) === 1).id) : '',
         designation_id: '',
         reporting_manager_id: '',
         date_of_joining: getLocalDateString(),
@@ -173,6 +178,22 @@ export const EmployeeFormModal: React.FC<Props> = ({
       notify(_t("Validation"), _t("Please enter a valid work email address."));
       return;
     }
+    const cleanEmail = form.email.trim();
+    if (cleanEmail !== '') {
+      const dupEmp = managers.find(
+        (m) =>
+          (!isEdit || Number(m.id) !== Number(employee?.id)) &&
+          String(m.email || '').trim().toLowerCase() === cleanEmail.toLowerCase()
+      );
+      if (dupEmp) {
+        setSection('basic');
+        notify(
+          _t("Duplicate Email"),
+          `${cleanEmail} is already used by ${dupEmp.first_name} ${dupEmp.last_name} (${dupEmp.emp_code}).`
+        );
+        return;
+      }
+    }
     if (form.phone.trim() !== '' && !isPhoneOk(form.phone)) {
       setSection('basic');
       notify(_t("Validation"), _t("Please enter a valid phone number (7–15 digits)."));
@@ -197,6 +218,7 @@ export const EmployeeFormModal: React.FC<Props> = ({
         blood_group: form.blood_group,
         address: form.address.trim(),
         department_id: form.department_id ? Number(form.department_id) : null,
+        office_id: form.office_id ? Number(form.office_id) : null,
         designation_id: form.designation_id ? Number(form.designation_id) : null,
         reporting_manager_id: form.reporting_manager_id ? Number(form.reporting_manager_id) : null,
         date_of_joining: form.date_of_joining.trim() || null,
@@ -381,6 +403,29 @@ export const EmployeeFormModal: React.FC<Props> = ({
                         variant={form.department_id === String(d.id) ? 'primary' : 'outline'}
                         style={{ height: 32, paddingHorizontal: 10 }}
                         onPress={() => setForm((p) => ({ ...p, department_id: String(d.id), designation_id: '' }))}
+                      />
+                    ))}
+                  </ScrollView>
+                </View>
+
+                <View style={{ gap: 6 }}>
+                  <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textMuted, textTransform: 'uppercase' }}>
+                    {_t("Assigned Office")}
+                  </Text>
+                  <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                    <Button
+                      title={_t("Default / Unassigned")}
+                      variant={form.office_id === '' ? 'primary' : 'outline'}
+                      style={{ height: 32, paddingHorizontal: 10 }}
+                      onPress={() => setForm((p) => ({ ...p, office_id: '' }))}
+                    />
+                    {offices.map((o) => (
+                      <Button
+                        key={o.id}
+                        title={o.name}
+                        variant={form.office_id === String(o.id) ? 'primary' : 'outline'}
+                        style={{ height: 32, paddingHorizontal: 10 }}
+                        onPress={() => setForm((p) => ({ ...p, office_id: String(o.id) }))}
                       />
                     ))}
                   </ScrollView>

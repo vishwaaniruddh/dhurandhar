@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import { Alert, Platform } from 'react-native';
+import { Alert, AppState, Platform } from 'react-native';
 import { apiFetch, setAuthRevokedHandler } from '../api/client';
 import { getStorageItem, setStorageItem, removeStorageItem } from '../utils/storage';
 
@@ -102,12 +102,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
         return data.user;
       } else {
-        await removeStorageItem('crm_token');
+        await Promise.all([
+          removeStorageItem('crm_token'),
+          removeStorageItem('crm_session_id'),
+        ]);
         setUser(null);
         return null;
       }
     } catch {
-      setUser(null);
+      if (!userRef.current) {
+        setUser(null);
+      }
       return null;
     } finally {
       setLoading(false);
@@ -179,7 +184,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const title =
             code === 'DEVICE_BLOCKED' || code === 'DEVICE_LOCKED'
               ? 'Device Access Locked'
-              : 'Session Ended';
+              : code === 'ACCOUNT_DISABLED'
+                ? 'Account Disabled'
+                : 'Session Ended';
           Alert.alert(
             title,
             msg || 'Your device binding or session was reset by an administrator. Please sign in again.'
@@ -193,6 +200,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
     return () => setAuthRevokedHandler(null);
   }, []);
+
+  // Re-verify active session & device binding on app resume and periodically while open
+  useEffect(() => {
+    if (!user) return;
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && userRef.current) {
+        void fetchUser();
+      }
+    });
+    const timer = setInterval(() => {
+      if (userRef.current && AppState.currentState === 'active') {
+        void fetchUser();
+      }
+    }, 30000);
+    return () => {
+      sub.remove();
+      clearInterval(timer);
+    };
+  }, [user?.id, fetchUser]);
 
   return (
     <AuthContext.Provider

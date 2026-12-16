@@ -23,12 +23,15 @@ import {
   UserPlus,
   X,
   ShieldAlert,
+  ArrowLeft,
+  ArrowRight,
+  Clock,
 } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { apiFetch, getDefaultApiBaseUrl } from '../../../src/api/client';
 import { useAuth } from '../../../src/context/AuthContext';
 import { useTheme } from '../../../src/context/ThemeContext';
-import { Card, Badge, Button, FieldInput, KeyboardModal } from '../../../src/components/ui/Primitives';
+import { Card, Badge, Button, FieldInput, KeyboardModal, SearchBar, SegmentedControl } from '../../../src/components/ui/Primitives';
 import {
   CANDIDATE_SOURCES,
   CANDIDATE_STAGES,
@@ -50,7 +53,7 @@ export default function HRMSRecruitmentScreen() {
   const apiBase = getDefaultApiBaseUrl();
   const isAdmin = ['Admin', 'Manager', 'Superadmin'].includes(user?.role || '');
 
-  const [tab, setTab] = useState<AtsTab>('jobs');
+  const [tab, setTab] = useState<AtsTab>('pipeline');
   const [jobs, setJobs] = useState<any[]>([]);
   const [candidates, setCandidates] = useState<any[]>([]);
   const [interviews, setInterviews] = useState<any[]>([]);
@@ -149,16 +152,65 @@ export default function HRMSRecruitmentScreen() {
     loadAll();
   }, [loadAll]);
 
+  const stageCounts = useMemo(() => {
+    const map: Record<string, number> = {
+      Applied: 0,
+      Screening: 0,
+      Interviewing: 0,
+      Offered: 0,
+      Hired: 0,
+      Rejected: 0,
+    };
+    candidates.forEach((c) => {
+      const st = c.stage || 'Applied';
+      map[st] = (map[st] || 0) + 1;
+    });
+    return map;
+  }, [candidates]);
+
   const filteredCandidates = useMemo(() => {
     const q = search.trim().toLowerCase();
     return candidates.filter((c) => {
       if (stageFilter !== 'All' && c.stage !== stageFilter) return false;
       if (!q) return true;
-      return `${c.first_name || ''} ${c.last_name || ''} ${c.email || ''} ${c.job_title || ''}`
+      return `${c.first_name || ''} ${c.last_name || ''} ${c.email || ''} ${c.job_title || ''} ${c.source || ''}`
         .toLowerCase()
         .includes(q);
     });
   }, [candidates, stageFilter, search]);
+
+  const filteredJobs = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return jobs;
+    return jobs.filter((j) =>
+      `${j.title || ''} ${j.department_name || ''} ${j.designation_name || ''}`.toLowerCase().includes(q)
+    );
+  }, [jobs, search]);
+
+  const filteredInterviews = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return interviews;
+    return interviews.filter((iv) =>
+      `${iv.candidate_first_name || ''} ${iv.candidate_last_name || ''} ${iv.job_title || ''} ${iv.interviewer_name || ''} ${iv.round_name || ''}`
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [interviews, search]);
+
+  const getNextStage = (cur?: string): string | null => {
+    if (!cur || cur === 'Applied') return 'Screening';
+    if (cur === 'Screening') return 'Interviewing';
+    if (cur === 'Interviewing') return 'Offered';
+    return null;
+  };
+
+  const getStageAccentColor = (stage?: string) => {
+    if (stage === 'Interviewing') return colors.accent;
+    if (stage === 'Offered') return colors.danger;
+    if (stage === 'Screening') return colors.text;
+    if (stage === 'Hired') return colors.success;
+    return colors.border;
+  };
 
   const openJobModal = (job: any = null) => {
     setEditingJob(job);
@@ -495,91 +547,68 @@ export default function HRMSRecruitmentScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <ScrollView keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 36 }}
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 92 }}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={loadAll} />}
       >
-        {/* Header Row */}
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <Text style={{ fontSize: 18, fontWeight: '800', color: colors.text }}>{_t("Recruitment (ATS)")}</Text>
-          <Button
-            title={tab === 'jobs' ? _t("Post Job") : tab === 'pipeline' ? 'Add Candidate' : 'Schedule'}
-            style={{ height: 36, paddingHorizontal: 12 }}
-            icon={<Plus size={14} color={colors.primaryText} />}
-            onPress={() => {
-              if (tab === 'jobs') openJobModal();
-              else if (tab === 'pipeline') {
-                setCandForm({
-                  job_opening_id: jobs.find((j) => j.status === 'Open')?.id
-                    ? String(jobs.find((j) => j.status === 'Open').id)
-                    : jobs[0]?.id
-                    ? String(jobs[0].id)
-                    : '',
-                  first_name: '',
-                  last_name: '',
-                  email: '',
-                  phone: '',
-                  source: 'Direct',
-                  experience_years: '2',
-                });
-                setCandModalOpen(true);
-              } else {
-                setIntForm({
-                  candidate_id: candidates[0]?.id ? String(candidates[0].id) : '',
-                  interviewer_employee_id: employees[0]?.id ? String(employees[0].id) : '',
-                  interview_date: `${getLocalDateString()} 11:00:00`,
-                  round_name: 'Technical Round 1',
-                });
-                setInterviewOpen(true);
-              }
-            }}
-          />
+        {/* Stitch #27 Context Header: <- More | Recruitment Pipeline */}
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+          <TouchableOpacity
+            activeOpacity={0.75}
+            onPress={() => router.push('/(app)/more' as any)}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 4 }}
+          >
+            <ArrowLeft size={16} color={colors.accent} />
+            <Text style={{ fontSize: 13, fontWeight: '700', color: colors.accent }}>{_t("More")}</Text>
+          </TouchableOpacity>
+          <Text style={{ fontSize: 17, fontWeight: '800', color: colors.text, flex: 1, textAlign: 'center' }} numberOfLines={1}>
+            {_t("Recruitment Pipeline")}
+          </Text>
+          <View style={{ width: 52 }} />
         </View>
 
+        {/* Voice Search Bar */}
+        <SearchBar
+          value={search}
+          onChangeText={setSearch}
+          placeholder={_t("Search candidate, role, or interviewer...")}
+          speechFieldId="recruitment-ats-search"
+        />
+
         {/* 3 Main Tabs */}
-        <View style={{ flexDirection: 'row', gap: 6 }}>
-          <Button
-            title={`Jobs (${jobs.length})`}
-            variant={tab === 'jobs' ? 'primary' : 'outline'}
-            style={{ flex: 1, height: 34, paddingHorizontal: 4 }}
-            onPress={() => setTab('jobs')}
-          />
-          <Button
-            title={`Pipeline (${candidates.length})`}
-            variant={tab === 'pipeline' ? 'primary' : 'outline'}
-            style={{ flex: 1, height: 34, paddingHorizontal: 4 }}
-            onPress={() => setTab('pipeline')}
-          />
-          <Button
-            title={`Interviews (${interviews.length})`}
-            variant={tab === 'interviews' ? 'primary' : 'outline'}
-            style={{ flex: 1, height: 34, paddingHorizontal: 4 }}
-            onPress={() => setTab('interviews')}
-          />
-        </View>
+        <SegmentedControl
+          value={tab}
+          onChange={setTab}
+          options={[
+            { key: 'pipeline', label: `Pipeline (${candidates.length})` },
+            { key: 'jobs', label: `Jobs (${jobs.length})` },
+            { key: 'interviews', label: `Interviews (${interviews.length})` },
+          ]}
+        />
 
         {/* TAB 1: JOB OPENINGS */}
         {tab === 'jobs' ? (
-          jobs.length === 0 ? (
+          filteredJobs.length === 0 ? (
             <Card>
               <Text style={{ textAlign: 'center', fontSize: 13, color: colors.textMuted, paddingVertical: 20 }}>
                 {_t("No open job requisitions found.")}
               </Text>
             </Card>
           ) : (
-            jobs.map((j) => (
-              <Card key={String(j.id)} style={{ gap: 8 }}>
+            filteredJobs.map((j) => (
+              <Card key={String(j.id)} accentColor={j.status === 'Open' ? colors.accent : colors.border} style={{ gap: 10, padding: 14 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                   <View style={{ flex: 1 }}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                       <Briefcase size={15} color={colors.accent} />
-                      <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text }}>{j.title}</Text>
+                      <Text style={{ fontSize: 15.5, fontWeight: '800', color: colors.text }}>{j.title}</Text>
                     </View>
-                    <Text style={{ fontSize: 11, color: colors.textMuted, marginTop: 2 }}>
+                    <Text style={{ fontSize: 11.5, color: colors.textMuted, marginTop: 2 }}>
                       {j.department_name || 'General'} • {j.designation_name || 'Role'} • {j.experience_required || 'Open'}
                     </Text>
                   </View>
-                  <Badge label={j.status || 'Open'} tone={getStatusTone(j.status)} />
+                  <Badge label={j.status || 'Open'} tone={j.status === 'Open' ? 'accent' : getStatusTone(j.status)} />
                 </View>
                 <View style={{ flexDirection: 'row', gap: 8 }}>
                   <Badge label={`${j.vacancies || 1} Vacancies`} tone="info" />
@@ -594,14 +623,14 @@ export default function HRMSRecruitmentScreen() {
                   <Button
                     title={_t("Edit")}
                     variant="outline"
-                    style={{ height: 30, paddingHorizontal: 10 }}
+                    style={{ height: 32, paddingHorizontal: 12 }}
                     icon={<Edit2 size={12} color={colors.text} />}
                     onPress={() => openJobModal(j)}
                   />
                   <Button
                     title={_t("Delete")}
                     variant="danger"
-                    style={{ height: 30, paddingHorizontal: 10 }}
+                    style={{ height: 32, paddingHorizontal: 12 }}
                     icon={<Trash2 size={12} color="#ffffff" />}
                     onPress={() => handleDeleteJob(j)}
                   />
@@ -614,18 +643,83 @@ export default function HRMSRecruitmentScreen() {
         {/* TAB 2: CANDIDATE PIPELINE */}
         {tab === 'pipeline' ? (
           <>
-            <FieldInput value={search} onChangeText={setSearch} placeholder={_t("Search candidate name, email, job...")} />
-            <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-              {['All', ...CANDIDATE_STAGES].map((st) => (
-                <Button
-                  key={st}
-                  title={st}
-                  variant={stageFilter === st ? 'primary' : 'outline'}
-                  style={{ height: 30, paddingHorizontal: 10 }}
-                  onPress={() => setStageFilter(st)}
-                />
-              ))}
-            </ScrollView>
+            {/* 4-Stage Counts / Funnel Strip (Stitch #27) */}
+            <View style={{ flexDirection: 'row', gap: 7 }}>
+              {[
+                { key: 'Applied', label: 'Applied' },
+                { key: 'Screening', label: 'Screening' },
+                { key: 'Interviewing', label: 'Interview' },
+                { key: 'Offered', label: 'Offer' },
+              ].map((st) => {
+                const active = stageFilter === st.key;
+                return (
+                  <TouchableOpacity
+                    key={st.key}
+                    activeOpacity={0.82}
+                    onPress={() => setStageFilter(active ? 'All' : st.key)}
+                    style={{
+                      flex: 1,
+                      paddingVertical: 10,
+                      paddingHorizontal: 6,
+                      borderRadius: 12,
+                      backgroundColor: active ? colors.accent : colors.card,
+                      borderWidth: 1,
+                      borderColor: active ? colors.accent : colors.border,
+                      alignItems: 'center',
+                      gap: 2,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 10.5,
+                        fontWeight: '700',
+                        color: active ? '#ffffff' : colors.textMuted,
+                      }}
+                      numberOfLines={1}
+                    >
+                      {_t(st.label)}
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 18,
+                        fontWeight: '800',
+                        color: active ? '#ffffff' : colors.text,
+                        fontVariant: ['tabular-nums'],
+                      }}
+                    >
+                      {stageCounts[st.key] || 0}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            {/* Optional extra stages Hired / Rejected if present */}
+            {(stageCounts.Hired > 0 || stageCounts.Rejected > 0) ? (
+              <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                {CANDIDATE_STAGES.filter((s) => s === 'Hired' || s === 'Rejected').map((st) => (
+                  <Button
+                    key={st}
+                    title={`${st} (${stageCounts[st] || 0})`}
+                    variant={stageFilter === st ? 'primary' : 'outline'}
+                    style={{ height: 28, paddingHorizontal: 10 }}
+                    onPress={() => setStageFilter(stageFilter === st ? 'All' : st)}
+                  />
+                ))}
+              </ScrollView>
+            ) : null}
+
+            {/* Section Header: Active Candidates + Show All */}
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <Text style={{ fontSize: 13.5, fontWeight: '800', color: colors.text }}>
+                {_t("Active Candidates")} ({filteredCandidates.length})
+              </Text>
+              {stageFilter !== 'All' ? (
+                <TouchableOpacity onPress={() => setStageFilter('All')}>
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: colors.accent }}>{_t("Show All")}</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
 
             {filteredCandidates.length === 0 ? (
               <Card>
@@ -634,53 +728,137 @@ export default function HRMSRecruitmentScreen() {
                 </Text>
               </Card>
             ) : (
-              filteredCandidates.map((c) => (
-                <TouchableOpacity key={String(c.id)} onPress={() => setSelectedCand(c)} activeOpacity={0.85}>
-                  <Card style={{ gap: 6 }}>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text }}>
-                          {c.first_name} {c.last_name}
-                        </Text>
-                        <Text style={{ fontSize: 11, color: colors.textMuted }}>
-                          {c.job_title} • {c.experience_years || 0} {_t("yrs exp •")} {c.source || 'Direct'}
-                        </Text>
+              filteredCandidates.map((c) => {
+                const nextStage = getNextStage(c.stage);
+                return (
+                  <Card key={String(c.id)} accentColor={getStageAccentColor(c.stage)} style={{ gap: 10, padding: 14 }}>
+                    <TouchableOpacity onPress={() => setSelectedCand(c)} activeOpacity={0.84} style={{ gap: 8 }}>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontSize: 15.5, fontWeight: '800', color: colors.text }}>
+                            {c.first_name} {c.last_name}
+                          </Text>
+                          <Text style={{ fontSize: 12, color: colors.textMuted, marginTop: 2 }}>
+                            {c.job_title} • {c.experience_years || 0} {_t("yrs exp")}
+                          </Text>
+                        </View>
+                        <Badge
+                          label={c.stage}
+                          tone={c.stage === 'Interviewing' ? 'accent' : c.stage === 'Offered' ? 'danger' : getStatusTone(c.stage)}
+                        />
                       </View>
-                      <Badge label={c.stage} tone={getStatusTone(c.stage)} />
-                    </View>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <Text style={{ fontSize: 11, color: colors.textSubtle }}>{c.email}</Text>
-                      {c.resume_path ? <Badge label={_t("Resume Attached")} tone="info" /> : null}
+
+                      <View
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          paddingHorizontal: 10,
+                          paddingVertical: 8,
+                          borderRadius: 10,
+                          backgroundColor: colors.cardMuted,
+                        }}
+                      >
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                          <Clock size={12} color={colors.textSubtle} />
+                          <Text style={{ fontSize: 11.5, color: colors.textMuted }} numberOfLines={1}>
+                            {c.email || '—'}
+                          </Text>
+                        </View>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                          <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textSubtle }}>
+                            {c.source || 'Direct'}
+                          </Text>
+                          {c.resume_path ? <Badge label={_t("CV")} tone="info" /> : null}
+                        </View>
+                      </View>
+                    </TouchableOpacity>
+
+                    {/* 2-Col Action Row: Schedule & Advance Stage / Review */}
+                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                      <TouchableOpacity
+                        activeOpacity={0.8}
+                        onPress={() => {
+                          setIntForm({
+                            candidate_id: String(c.id),
+                            interviewer_employee_id: employees[0]?.id ? String(employees[0].id) : '',
+                            interview_date: `${getLocalDateString()} 11:00:00`,
+                            round_name: 'Technical Round 1',
+                          });
+                          setInterviewOpen(true);
+                        }}
+                        style={{
+                          flex: 1,
+                          height: 36,
+                          borderRadius: 9,
+                          borderWidth: 1,
+                          borderColor: colors.border,
+                          backgroundColor: colors.card,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 5,
+                        }}
+                      >
+                        <Calendar size={13} color={colors.text} />
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: colors.text }}>{_t("Schedule")}</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        activeOpacity={0.85}
+                        onPress={() => {
+                          if (nextStage) {
+                            handleStageUpdate(c.id, nextStage);
+                          } else {
+                            setSelectedCand(c);
+                          }
+                        }}
+                        style={{
+                          flex: 1.2,
+                          height: 36,
+                          borderRadius: 9,
+                          backgroundColor: colors.accentBg,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 5,
+                        }}
+                      >
+                        <Text style={{ fontSize: 12, fontWeight: '800', color: colors.accent }}>
+                          {nextStage ? _t("Advance Stage") : _t("Offer / Hire")}
+                        </Text>
+                        <ArrowRight size={13} color={colors.accent} />
+                      </TouchableOpacity>
                     </View>
                   </Card>
-                </TouchableOpacity>
-              ))
+                );
+              })
             )}
           </>
         ) : null}
 
         {/* TAB 3: INTERVIEWS */}
         {tab === 'interviews' ? (
-          interviews.length === 0 ? (
+          filteredInterviews.length === 0 ? (
             <Card>
               <Text style={{ textAlign: 'center', fontSize: 13, color: colors.textMuted, paddingVertical: 20 }}>
                 {_t("No interviews scheduled yet.")}
               </Text>
             </Card>
           ) : (
-            interviews.map((iv) => (
-              <Card key={String(iv.id)} style={{ gap: 8 }}>
+            filteredInterviews.map((iv) => (
+              <Card key={String(iv.id)} accentColor={iv.status === 'Completed' ? colors.success : colors.accent} style={{ gap: 8, padding: 14 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                   <View style={{ flex: 1 }}>
-                    <Text style={{ fontSize: 14, fontWeight: '800', color: colors.text }}>
+                    <Text style={{ fontSize: 14.5, fontWeight: '800', color: colors.text }}>
                       {iv.candidate_first_name} {iv.candidate_last_name} — {iv.round_name}
                     </Text>
-                    <Text style={{ fontSize: 11, color: colors.textMuted }}>
+                    <Text style={{ fontSize: 11.5, color: colors.textMuted, marginTop: 2 }}>
                       {iv.job_title} {_t("• Interviewer:")} {iv.interviewer_name}
                     </Text>
-                    <Text style={{ fontSize: 11, color: colors.textSubtle }}>{iv.interview_date}</Text>
+                    <Text style={{ fontSize: 11, color: colors.textSubtle, marginTop: 2 }}>{iv.interview_date}</Text>
                   </View>
-                  <Badge label={iv.status || 'Scheduled'} tone={getStatusTone(iv.status)} />
+                  <Badge label={iv.status || 'Scheduled'} tone={iv.status === 'Scheduled' ? 'accent' : getStatusTone(iv.status)} />
                 </View>
 
                 {iv.status === 'Completed' && iv.rating ? (
@@ -691,7 +869,7 @@ export default function HRMSRecruitmentScreen() {
                   <Button
                     title={_t("Submit Evaluation / Feedback")}
                     variant="outline"
-                    style={{ height: 32 }}
+                    style={{ height: 34 }}
                     onPress={() => {
                       setFeedbackInt(iv);
                       setFbForm({ rating: Number(iv.rating || 4), feedback: iv.feedback || '', status: 'Completed' });
@@ -703,6 +881,56 @@ export default function HRMSRecruitmentScreen() {
           )
         ) : null}
       </ScrollView>
+
+      {/* Stitch #27 Sticky Bottom Primary CTA */}
+      <View
+        style={{
+          paddingHorizontal: 16,
+          paddingVertical: 10,
+          backgroundColor: colors.card,
+          borderTopWidth: 1,
+          borderTopColor: colors.border,
+        }}
+      >
+        <Button
+          title={
+            tab === 'pipeline'
+              ? _t("Add Candidate")
+              : tab === 'jobs'
+              ? _t("Post Job Opening")
+              : _t("Schedule Interview")
+          }
+          style={{ height: 46, backgroundColor: colors.accent }}
+          icon={<Plus size={16} color="#ffffff" />}
+          onPress={() => {
+            if (tab === 'jobs') openJobModal();
+            else if (tab === 'pipeline') {
+              setCandForm({
+                job_opening_id: jobs.find((j) => j.status === 'Open')?.id
+                  ? String(jobs.find((j) => j.status === 'Open').id)
+                  : jobs[0]?.id
+                  ? String(jobs[0].id)
+                  : '',
+                first_name: '',
+                last_name: '',
+                email: '',
+                phone: '',
+                source: 'Direct',
+                experience_years: '2',
+              });
+              setCandModalOpen(true);
+            } else {
+              setIntForm({
+                candidate_id: candidates[0]?.id ? String(candidates[0].id) : '',
+                interviewer_employee_id: employees[0]?.id ? String(employees[0].id) : '',
+                interview_date: `${getLocalDateString()} 11:00:00`,
+                round_name: 'Technical Round 1',
+              });
+              setInterviewOpen(true);
+            }
+          }}
+        />
+      </View>
 
       {/* Post/Edit Job Modal */}
       <KeyboardModal visible={jobModalOpen} onRequestClose={() => setJobModalOpen(false)}>

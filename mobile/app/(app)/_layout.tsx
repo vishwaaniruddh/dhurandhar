@@ -8,8 +8,9 @@ import {
   Pressable,
   Image,
   Linking,
+  ActivityIndicator,
 } from 'react-native';
-import { Slot, useRouter, usePathname, useGlobalSearchParams } from 'expo-router';
+import { Slot, Redirect, useRouter, usePathname, useGlobalSearchParams } from 'expo-router';
 import {
   X,
   Grid,
@@ -47,6 +48,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useAuth } from '../../src/context/AuthContext';
 import { useTheme } from '../../src/context/ThemeContext';
 import { useAppUpdate } from '../../src/context/AppUpdateContext';
+import { useWorkUpdate } from '../../src/context/WorkUpdateContext';
 import { getDefaultApiBaseUrl } from '../../src/api/client';
 import { useI18n } from '../../src/i18n/I18nContext';
 import { LanguageSwitcher } from '../../src/components/ui/LanguageSwitcher';
@@ -64,7 +66,7 @@ export default function AppShellLayout() {
   const pathname = usePathname();
   const searchParams = useGlobalSearchParams<{ tab?: string }>();
   const insets = useSafeAreaInsets();
-  const { user, activeApp, isImpersonating, returnToSuperadmin, logout } = useAuth();
+  const { user, loading: authLoading, activeApp, isImpersonating, returnToSuperadmin, logout } = useAuth();
   const { colors, setMode } = useTheme();
   const { t, languageInfo, isRTL } = useI18n();
   const {
@@ -78,6 +80,11 @@ export default function AppShellLayout() {
     dismissNotice,
     dismissUpdateBanner,
   } = useAppUpdate();
+  const {
+    status: workUpdateStatus,
+    bannerDismissed: workUpdateDismissed,
+    dismissBanner: dismissWorkUpdateBanner,
+  } = useWorkUpdate();
 
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [quickLeadOpen, setQuickLeadOpen] = useState(false);
@@ -87,6 +94,24 @@ export default function AppShellLayout() {
   useEffect(() => {
     setAvatarLoadError(false);
   }, [user?.profile_photo]);
+
+  useEffect(() => {
+    if (!authLoading && !user) {
+      router.replace('/(auth)/login' as any);
+    }
+  }, [authLoading, user, router]);
+
+  if (authLoading) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center' }}>
+        <ActivityIndicator size="large" color={colors.accent} />
+      </SafeAreaView>
+    );
+  }
+
+  if (!user) {
+    return <Redirect href="/(auth)/login" />;
+  }
 
   const getUserInitials = () => {
     const first = user?.first_name?.trim()?.charAt(0) || '';
@@ -286,12 +311,18 @@ export default function AppShellLayout() {
           ) : null}
 
           <TouchableOpacity
-            onPress={() => (updateAvailable ? openUpdateModal() : setProfileMenuOpen(true))}
+            onPress={() =>
+              updateAvailable
+                ? openUpdateModal()
+                : workUpdateStatus?.is_due && workUpdateStatus?.enabled && workUpdateStatus?.is_applicable
+                  ? router.push('/(app)/hrms/work-updates?compose=1' as any)
+                  : setProfileMenuOpen(true)
+            }
             activeOpacity={0.75}
             style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center', position: 'relative' }}
           >
             <Bell size={19} color={colors.text} />
-            {(updateAvailable || backendNotices.length > 0) ? (
+            {(updateAvailable || backendNotices.length > 0 || (workUpdateStatus?.is_due && workUpdateStatus?.enabled && workUpdateStatus?.is_applicable)) ? (
               <View
                 style={{
                   position: 'absolute',
@@ -480,6 +511,75 @@ export default function AppShellLayout() {
               </View>
             );
           })}
+        </View>
+      ) : null}
+
+      {/* Periodic HRMS Work Update Overdue Banner */}
+      {workUpdateStatus?.is_due &&
+      workUpdateStatus?.enabled &&
+      workUpdateStatus?.is_applicable &&
+      !workUpdateDismissed &&
+      pathname !== '/hrms/work-updates' ? (
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 10,
+            paddingHorizontal: 14,
+            paddingVertical: 9,
+            backgroundColor: workUpdateStatus.is_mandatory ? colors.danger : colors.warningBg,
+            borderBottomWidth: 1,
+            borderBottomColor: workUpdateStatus.is_mandatory ? colors.danger : colors.warningBorder,
+          }}
+        >
+          <AlertTriangle size={15} color={workUpdateStatus.is_mandatory ? '#FFFFFF' : colors.warning} />
+          <View style={{ flex: 1 }}>
+            <Text
+              style={{
+                fontSize: 12,
+                fontWeight: '800',
+                color: workUpdateStatus.is_mandatory ? '#FFFFFF' : colors.text,
+              }}
+              numberOfLines={1}
+            >
+              {workUpdateStatus.is_mandatory ? t('Mandatory Work Update Due') : t('Work Update Reminder')}
+              {workUpdateStatus.minutes_overdue > 0 ? ` • ${workUpdateStatus.minutes_overdue}m` : ''}
+            </Text>
+            <Text
+              style={{
+                fontSize: 11,
+                color: workUpdateStatus.is_mandatory ? 'rgba(255,255,255,0.88)' : colors.textMuted,
+              }}
+              numberOfLines={1}
+            >
+              {workUpdateStatus.settings?.interval_label || t('Scheduled check-in')} — {t('Tap to post progress & GPS')}
+            </Text>
+          </View>
+          <TouchableOpacity
+            onPress={() => router.push('/(app)/hrms/work-updates?compose=1' as any)}
+            activeOpacity={0.85}
+            style={{
+              paddingHorizontal: 10,
+              paddingVertical: 5,
+              borderRadius: 8,
+              backgroundColor: workUpdateStatus.is_mandatory ? '#FFFFFF' : colors.primary,
+            }}
+          >
+            <Text
+              style={{
+                fontSize: 11,
+                fontWeight: '800',
+                color: workUpdateStatus.is_mandatory ? colors.danger : colors.primaryText,
+              }}
+            >
+              {t('Post Update')}
+            </Text>
+          </TouchableOpacity>
+          {!workUpdateStatus.is_mandatory ? (
+            <TouchableOpacity onPress={dismissWorkUpdateBanner} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
+              <X size={15} color={colors.textMuted} />
+            </TouchableOpacity>
+          ) : null}
         </View>
       ) : null}
 

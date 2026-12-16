@@ -134,8 +134,8 @@ const TenantUsers = () => {
       return;
     }
 
-    if (isCreate && editForm.role !== 'Superadmin' && !editForm.tenant_id) {
-      toast.error(_t("Please select an organization (Tenant) for this user."));
+    if (editForm.role !== 'Superadmin' && !editForm.tenant_id) {
+      toast.error(_t("Please select an organization (Tenant) for non-Superadmin users."));
       return;
     }
 
