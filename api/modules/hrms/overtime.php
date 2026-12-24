@@ -1,10 +1,12 @@
 <?php
 // HRMS Overtime (OT) Management & Payout Engine API
 require_once __DIR__ . '/../../core/db.php';
+require_once __DIR__ . '/overtime_helper.php';
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $tenant_id = getTenantId();
 $action = $_GET['action'] ?? '';
+ensureOvertimePolicySchema($pdo);
 
 $user_context = getCurrentUserContext();
 $is_admin_or_manager = $user_context && in_array($user_context['role'], ['Admin', 'Manager', 'Superadmin']);
@@ -55,6 +57,38 @@ if (!function_exists('isWeekendOrHoliday')) {
 
 switch ($method) {
     case 'GET':
+        // -------------------------------------------------------------
+        // 0. OVERTIME POLICY & CURRENT USER ELIGIBILITY
+        // -------------------------------------------------------------
+        if ($action === 'policy') {
+            $policy = getOvertimePolicy($pdo, $tenant_id);
+            $myEligibility = $current_emp_id
+                ? evaluateEmployeeOvertimeEligibility($pdo, $tenant_id, $current_emp_id, date('Y-m-d'), $policy)
+                : null;
+
+            $eligibilityMap = [];
+            if ($is_admin_or_manager) {
+                $eStmt = $pdo->prepare("SELECT id FROM hrms_employees WHERE tenant_id = ? AND COALESCE(status, 'Active') != 'Terminated'");
+                $eStmt->execute([$tenant_id]);
+                foreach ($eStmt->fetchAll(PDO::FETCH_COLUMN) as $eidVal) {
+                    $ev = evaluateEmployeeOvertimeEligibility($pdo, $tenant_id, intval($eidVal), date('Y-m-d'), $policy);
+                    $eligibilityMap[intval($eidVal)] = [
+                        'eligible' => $ev['eligible'],
+                        'reason_code' => $ev['reason_code'],
+                        'reason' => $ev['reason'],
+                    ];
+                }
+            }
+
+            echo json_encode([
+                "success" => true,
+                "data" => $policy,
+                "my_eligibility" => $myEligibility,
+                "employee_eligibility" => $eligibilityMap,
+            ]);
+            exit;
+        }
+
         // -------------------------------------------------------------
         // 1. SUMMARY METRICS ACTION
         // -------------------------------------------------------------
@@ -187,6 +221,90 @@ switch ($method) {
         $input = json_decode(file_get_contents("php://input"), true) ?: $_POST;
 
         // -------------------------------------------------------------
+        // ACTION: SAVE OVERTIME POLICY & MULTIPLIERS
+        // -------------------------------------------------------------
+        if ($action === 'policy') {
+            if (!$is_admin_or_manager) {
+                http_response_code(403);
+                echo json_encode(["success" => false, "error" => "Only Admins or Managers can update Overtime Policy."]);
+                exit;
+            }
+
+            $otEnabled = array_key_exists('ot_enabled', $input) ? (!empty($input['ot_enabled']) ? 1 : 0) : 1;
+            $allowSelfClaim = array_key_exists('allow_self_claim', $input) ? (!empty($input['allow_self_claim']) ? 1 : 0) : 1;
+            $excludeProbation = array_key_exists('exclude_probation', $input) ? (!empty($input['exclude_probation']) ? 1 : 0) : 1;
+            $excludeVendor = array_key_exists('exclude_vendor_contractors', $input) ? (!empty($input['exclude_vendor_contractors']) ? 1 : 0) : 1;
+            $allowedTypes = trim((string)($input['allowed_employment_types'] ?? 'Full-time'));
+            $excludedRoles = trim((string)($input['excluded_roles'] ?? ''));
+            $eligibleDeptIds = trim((string)($input['eligible_department_ids'] ?? ''));
+            $minTenureDays = max(0, min(3650, intval($input['min_tenure_days'] ?? 0)));
+            $maxDailyHours = max(0, min(24, floatval($input['max_daily_ot_hours'] ?? 6.0)));
+            $maxMonthlyHours = max(0, min(500, floatval($input['max_monthly_ot_hours'] ?? 40.0)));
+
+            $stmtPol = $pdo->prepare("
+                INSERT INTO hrms_overtime_policies
+                    (tenant_id, ot_enabled, allow_self_claim, exclude_probation, exclude_vendor_contractors, allowed_employment_types, excluded_roles, eligible_department_ids, min_tenure_days, max_daily_ot_hours, max_monthly_ot_hours, updated_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE
+                    ot_enabled = VALUES(ot_enabled),
+                    allow_self_claim = VALUES(allow_self_claim),
+                    exclude_probation = VALUES(exclude_probation),
+                    exclude_vendor_contractors = VALUES(exclude_vendor_contractors),
+                    allowed_employment_types = VALUES(allowed_employment_types),
+                    excluded_roles = VALUES(excluded_roles),
+                    eligible_department_ids = VALUES(eligible_department_ids),
+                    min_tenure_days = VALUES(min_tenure_days),
+                    max_daily_ot_hours = VALUES(max_daily_ot_hours),
+                    max_monthly_ot_hours = VALUES(max_monthly_ot_hours),
+                    updated_by = VALUES(updated_by)
+            ");
+            $stmtPol->execute([
+                $tenant_id,
+                $otEnabled,
+                $allowSelfClaim,
+                $excludeProbation,
+                $excludeVendor,
+                $allowedTypes,
+                $excludedRoles,
+                $eligibleDeptIds,
+                $minTenureDays,
+                $maxDailyHours,
+                $maxMonthlyHours,
+                $user_context['user_id'] ?? null,
+            ]);
+
+            // Persist calculation rates safely onto hrms_attendance_settings without touching unrelated attendance fields
+            $otThreshold = max(1.0, min(16.0, floatval($input['overtime_threshold'] ?? 9.0)));
+            $otMinMinutes = max(0, min(240, intval($input['ot_min_minutes'] ?? 30)));
+            $otBasis = in_array(($input['ot_calculation_basis'] ?? 'basic'), ['basic', 'gross'], true) ? $input['ot_calculation_basis'] : 'basic';
+            $otStdMult = max(1.0, min(5.0, floatval($input['ot_standard_multiplier'] ?? 1.5)));
+            $otWkdMult = max(1.0, min(5.0, floatval($input['ot_weekend_holiday_multiplier'] ?? 2.0)));
+            $otAutoDetect = array_key_exists('ot_auto_detect', $input) ? (!empty($input['ot_auto_detect']) ? 1 : 0) : 1;
+
+            if (function_exists('getTenantAttendanceSettingsRow')) {
+                getTenantAttendanceSettingsRow($pdo, $tenant_id);
+            }
+            $updRates = $pdo->prepare("
+                UPDATE hrms_attendance_settings
+                SET overtime_threshold = ?,
+                    ot_min_minutes = ?,
+                    ot_calculation_basis = ?,
+                    ot_standard_multiplier = ?,
+                    ot_weekend_holiday_multiplier = ?,
+                    ot_auto_detect = ?
+                WHERE tenant_id = ?
+            ");
+            $updRates->execute([$otThreshold, $otMinMinutes, $otBasis, $otStdMult, $otWkdMult, $otAutoDetect, $tenant_id]);
+
+            echo json_encode([
+                "success" => true,
+                "message" => "Overtime policy and calculation rules saved successfully.",
+                "data" => getOvertimePolicy($pdo, $tenant_id),
+            ]);
+            exit;
+        }
+
+        // -------------------------------------------------------------
         // ACTION: AUTO-DETECT OVERTIME FROM ATTENDANCE PUNCHES
         // -------------------------------------------------------------
         if ($action === 'auto_detect') {
@@ -196,26 +314,32 @@ switch ($method) {
                 exit;
             }
 
+            $policy = getOvertimePolicy($pdo, $tenant_id);
+            if (empty($policy['ot_enabled'])) {
+                echo json_encode([
+                    "success" => false,
+                    "error" => "Overtime is disabled in organization Overtime Policy.",
+                ]);
+                exit;
+            }
+
             $scanDate = $input['date'] ?? date('Y-m-d');
             $scanMonth = $input['month'] ?? null;
             $scanYear = $input['year'] ?? null;
 
-            // Load tenant attendance settings
-            $setStmt = $pdo->prepare("SELECT * FROM hrms_attendance_settings WHERE tenant_id = ?");
-            $setStmt->execute([$tenant_id]);
-            $settings = $setStmt->fetch(PDO::FETCH_ASSOC);
-
-            $otThreshold = floatval($settings['overtime_threshold'] ?? 9.00);
-            $otBasis = $settings['ot_calculation_basis'] ?? 'basic';
-            $stdMultiplier = floatval($settings['ot_standard_multiplier'] ?? 1.50);
-            $wkdMultiplier = floatval($settings['ot_weekend_holiday_multiplier'] ?? 2.00);
-            $minMinutes = intval($settings['ot_min_minutes'] ?? 30);
+            $otThreshold = floatval($policy['overtime_threshold'] ?? 9.00);
+            $otBasis = $policy['ot_calculation_basis'] ?? 'basic';
+            $stdMultiplier = floatval($policy['ot_standard_multiplier'] ?? 1.50);
+            $wkdMultiplier = floatval($policy['ot_weekend_holiday_multiplier'] ?? 2.00);
+            $minMinutes = intval($policy['ot_min_minutes'] ?? 30);
             $minHoursFraction = round($minMinutes / 60.0, 2);
+            $maxDailyOt = floatval($policy['max_daily_ot_hours'] ?? 0);
+            $maxMonthlyOt = floatval($policy['max_monthly_ot_hours'] ?? 0);
 
-            // Fetch eligible attendance records where working_hours exceeds overtime_threshold
-            $attSql = "SELECT a.* FROM hrms_attendance a 
+            // Fetch attendance records exceeding threshold (per-row shift threshold checked below)
+            $attSql = "SELECT a.* FROM hrms_attendance a
                        WHERE a.tenant_id = ? AND a.working_hours >= ?";
-            $attParams = [$tenant_id, $otThreshold + $minHoursFraction];
+            $attParams = [$tenant_id, max(1.0, min($otThreshold, 6.0) + $minHoursFraction)];
 
             if ($scanMonth && $scanYear) {
                 $attSql .= " AND MONTH(a.date) = ? AND YEAR(a.date) = ?";
@@ -231,6 +355,8 @@ switch ($method) {
             $punchRows = $attStmt->fetchAll(PDO::FETCH_ASSOC);
 
             $detectedCount = 0;
+            $skippedIneligible = 0;
+            $skippedCap = 0;
             $insCheck = $pdo->prepare("SELECT id FROM hrms_overtime_records WHERE tenant_id = ? AND employee_id = ? AND date = ?");
             $insertOT = $pdo->prepare("
                 INSERT INTO hrms_overtime_records 
@@ -245,18 +371,46 @@ switch ($method) {
             ");
 
             foreach ($punchRows as $punch) {
-                $empId = $punch['employee_id'];
+                $empId = intval($punch['employee_id']);
                 $pDate = $punch['date'];
                 $totalHours = floatval($punch['working_hours']);
-                $excessHours = round(max(0, $totalHours - $otThreshold), 2);
 
+                $elig = evaluateEmployeeOvertimeEligibility($pdo, $tenant_id, $empId, $pDate, $policy);
+                if (empty($elig['eligible'])) {
+                    $skippedIneligible++;
+                    continue;
+                }
+
+                // Determine threshold (respect custom shift full_day_hours + buffer if larger, or tenant overtime_threshold)
+                $rowThreshold = $otThreshold;
+                if (function_exists('getEmployeeEffectiveShiftForDate')) {
+                    $sh = getEmployeeEffectiveShiftForDate($pdo, $tenant_id, $empId, $pDate);
+                    if (!empty($sh['shift_id']) && floatval($sh['full_day_hours'] ?? 0) > 0) {
+                        $rowThreshold = max(floatval($sh['full_day_hours']), $otThreshold);
+                    }
+                }
+                if ($totalHours < ($rowThreshold + $minHoursFraction)) {
+                    continue;
+                }
+
+                $excessHours = round(max(0, $totalHours - $rowThreshold), 2);
+                if ($maxDailyOt > 0 && $excessHours > $maxDailyOt) {
+                    $excessHours = $maxDailyOt;
+                }
+                if ($maxMonthlyOt > 0) {
+                    $availMonth = max(0, round($maxMonthlyOt - floatval($elig['monthly_used_hours']), 2));
+                    if ($availMonth <= 0) {
+                        $skippedCap++;
+                        continue;
+                    }
+                    $excessHours = min($excessHours, $availMonth);
+                }
                 if ($excessHours <= 0) continue;
 
-                // Check multiplier
-                $isSpecialDay = isWeekendOrHoliday($pdo, $tenant_id, $pDate);
+                // Shift-aware weekend/holiday multiplier
+                $isSpecialDay = isEmployeeWeekendOrHolidayForOT($pdo, $tenant_id, $empId, $pDate);
                 $multiplier = $isSpecialDay ? $wkdMultiplier : $stdMultiplier;
 
-                // Calculate hourly rate & payout
                 $hourlyRate = getEmployeeHourlyRate($pdo, $tenant_id, $empId, $otBasis);
                 $payout = round($excessHours * $hourlyRate * $multiplier, 2);
 
@@ -270,7 +424,7 @@ switch ($method) {
                         $existing['id']
                     ]);
                 } else {
-                    $reason = "Auto-detected from biometric/attendance punch (" . round($totalHours, 2) . "h logged, threshold: " . round($otThreshold, 2) . "h).";
+                    $reason = "Auto-detected from attendance punch (" . round($totalHours, 2) . "h logged, threshold: " . round($rowThreshold, 2) . "h).";
                     $insertOT->execute([
                         $tenant_id, $empId, $punch['id'], $pDate,
                         $punch['clock_in'], $punch['clock_out'], $totalHours, $excessHours,
@@ -280,10 +434,20 @@ switch ($method) {
                 $detectedCount++;
             }
 
+            $msgParts = ["Processed {$detectedCount} overtime record(s)"];
+            if ($skippedIneligible > 0) {
+                $msgParts[] = "skipped {$skippedIneligible} ineligible staff (probation/vendor/policy)";
+            }
+            if ($skippedCap > 0) {
+                $msgParts[] = "skipped {$skippedCap} at monthly OT cap";
+            }
+
             echo json_encode([
                 "success" => true,
-                "message" => "Scanned punches and processed {$detectedCount} overtime record(s).",
-                "detected_count" => $detectedCount
+                "message" => implode('; ', $msgParts) . '.',
+                "detected_count" => $detectedCount,
+                "skipped_ineligible_count" => $skippedIneligible,
+                "skipped_cap_count" => $skippedCap,
             ]);
             exit;
         }
@@ -308,6 +472,25 @@ switch ($method) {
         }
 
         $date = !empty($input['date']) ? $input['date'] : date('Y-m-d');
+        $policy = getOvertimePolicy($pdo, $tenant_id);
+
+        if (!$is_admin_or_manager && empty($policy['allow_self_claim'])) {
+            http_response_code(403);
+            echo json_encode(["success" => false, "error" => "Employee self-claims for overtime are disabled. Only HR/Auto-Detect can log overtime."]);
+            exit;
+        }
+
+        $elig = evaluateEmployeeOvertimeEligibility($pdo, $tenant_id, $employee_id, $date, $policy);
+        if (empty($elig['eligible'])) {
+            http_response_code(403);
+            echo json_encode([
+                "success" => false,
+                "error" => $elig['reason'] ?: "Employee is not eligible for Overtime under company policy.",
+                "reason_code" => $elig['reason_code'],
+            ]);
+            exit;
+        }
+
         $clock_in = !empty($input['clock_in']) ? $input['clock_in'] : null;
         $clock_out = !empty($input['clock_out']) ? $input['clock_out'] : null;
         $overtime_hours = floatval($input['overtime_hours'] ?? 0);
@@ -329,16 +512,32 @@ switch ($method) {
             exit;
         }
 
-        // Settings lookup for multiplier
-        $setStmt = $pdo->prepare("SELECT * FROM hrms_attendance_settings WHERE tenant_id = ?");
-        $setStmt->execute([$tenant_id]);
-        $settings = $setStmt->fetch(PDO::FETCH_ASSOC);
+        $maxDailyOt = floatval($policy['max_daily_ot_hours'] ?? 0);
+        if ($maxDailyOt > 0 && $overtime_hours > $maxDailyOt) {
+            http_response_code(400);
+            echo json_encode([
+                "success" => false,
+                "error" => "Daily overtime cap is {$maxDailyOt} hrs per policy (requested {$overtime_hours} hrs)."
+            ]);
+            exit;
+        }
 
-        $otBasis = $settings['ot_calculation_basis'] ?? 'basic';
-        $stdMultiplier = floatval($settings['ot_standard_multiplier'] ?? 1.50);
-        $wkdMultiplier = floatval($settings['ot_weekend_holiday_multiplier'] ?? 2.00);
+        $maxMonthlyOt = floatval($policy['max_monthly_ot_hours'] ?? 0);
+        if ($maxMonthlyOt > 0 && (floatval($elig['monthly_used_hours']) + $overtime_hours) > $maxMonthlyOt) {
+            $rem = max(0, round($maxMonthlyOt - floatval($elig['monthly_used_hours']), 2));
+            http_response_code(400);
+            echo json_encode([
+                "success" => false,
+                "error" => "Monthly overtime limit of {$maxMonthlyOt} hrs exceeded (used: {$elig['monthly_used_hours']}h, remaining: {$rem}h)."
+            ]);
+            exit;
+        }
 
-        $isSpecial = isWeekendOrHoliday($pdo, $tenant_id, $date);
+        $otBasis = $policy['ot_calculation_basis'] ?? 'basic';
+        $stdMultiplier = floatval($policy['ot_standard_multiplier'] ?? 1.50);
+        $wkdMultiplier = floatval($policy['ot_weekend_holiday_multiplier'] ?? 2.00);
+
+        $isSpecial = isEmployeeWeekendOrHolidayForOT($pdo, $tenant_id, $employee_id, $date);
         $multiplier = !empty($input['ot_multiplier']) ? floatval($input['ot_multiplier']) : ($isSpecial ? $wkdMultiplier : $stdMultiplier);
 
         $hourlyRate = !empty($input['hourly_rate']) ? floatval($input['hourly_rate']) : getEmployeeHourlyRate($pdo, $tenant_id, $employee_id, $otBasis);
