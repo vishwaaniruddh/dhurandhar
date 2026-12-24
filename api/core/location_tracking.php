@@ -4,6 +4,9 @@ require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/jwt.php';
 require_once __DIR__ . '/device_security.php';
 require_once __DIR__ . '/socket_helper.php';
+if (file_exists(__DIR__ . '/../modules/hrms/shifts_helper.php')) {
+    require_once __DIR__ . '/../modules/hrms/shifts_helper.php';
+}
 
 function ensureLocationTrackingTables(PDO $pdo): void {
     static $ready = false;
@@ -471,6 +474,12 @@ function evaluateUserLocationTrackingWindow(
             'is_absent' => false,
             'clock_in_ts' => null,
             'clock_out_ts' => null,
+            'shift_id' => null,
+            'shift_name' => null,
+            'window_start' => $startHm,
+            'window_end' => $endHm,
+            'working_days' => $daysStr,
+            'weekly_offs' => null,
         ];
         try {
             $holStmt = $pdo->prepare("SELECT id FROM hrms_holidays WHERE tenant_id = ? AND date = ? LIMIT 1");
@@ -484,6 +493,24 @@ function evaluateUserLocationTrackingWindow(
             $empId = intval($empStmt->fetchColumn());
 
             if ($empId > 0) {
+                if (function_exists('getEmployeeEffectiveShiftForDate')) {
+                    ensureHrmsShiftsSchema($pdo);
+                    $effShift = getEmployeeEffectiveShiftForDate($pdo, $tenantId, $empId, $dateStr, [
+                        'shift_start' => $startHm . ':00',
+                        'shift_end' => $endHm . ':00',
+                    ]);
+                    if (!empty($effShift['shift_id'])) {
+                        $info['shift_id'] = intval($effShift['shift_id']);
+                        $info['shift_name'] = (string)($effShift['shift_name'] ?? 'Assigned Shift');
+                        $info['window_start'] = substr((string)($effShift['shift_start'] ?? $startHm), 0, 5);
+                        $info['window_end'] = substr((string)($effShift['shift_end'] ?? $endHm), 0, 5);
+                        $offs = array_filter(array_map('trim', explode(',', (string)($effShift['weekly_offs'] ?? 'Sun'))));
+                        $info['weekly_offs'] = implode(',', $offs);
+                        $allWeekDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+                        $info['working_days'] = implode(',', array_values(array_diff($allWeekDays, $offs)));
+                    }
+                }
+
                 $lvStmt = $pdo->prepare("
                     SELECT id FROM hrms_leave_requests
                     WHERE tenant_id = ? AND employee_id = ? AND status = 'Approved'
@@ -531,6 +558,9 @@ function evaluateUserLocationTrackingWindow(
         $dayCache[$cacheKey] = $info;
     }
     $day = $dayCache[$cacheKey];
+    $effStartHm = $day['window_start'] ?: $startHm;
+    $effEndHm = $day['window_end'] ?: $endHm;
+    $effDaysStr = $day['working_days'] ?: $daysStr;
 
     // Check leave / holiday first (unless employee actively clocked in without clocking out)
     $activelyPunchedAtTs = ($day['clock_in_ts'] !== null && $ts >= $day['clock_in_ts'] && ($day['clock_out_ts'] === null || $ts < $day['clock_out_ts']));
@@ -539,9 +569,11 @@ function evaluateUserLocationTrackingWindow(
             'allowed' => false,
             'reason' => 'on_leave',
             'working_hours_only' => true,
-            'window_start' => $startHm,
-            'window_end' => $endHm,
-            'working_days' => $daysStr,
+            'window_start' => $effStartHm,
+            'window_end' => $effEndHm,
+            'working_days' => $effDaysStr,
+            'shift_id' => $day['shift_id'],
+            'shift_name' => $day['shift_name'],
             'server_time' => date('Y-m-d H:i:s'),
         ];
     }
@@ -550,9 +582,11 @@ function evaluateUserLocationTrackingWindow(
             'allowed' => false,
             'reason' => 'holiday',
             'working_hours_only' => true,
-            'window_start' => $startHm,
-            'window_end' => $endHm,
-            'working_days' => $daysStr,
+            'window_start' => $effStartHm,
+            'window_end' => $effEndHm,
+            'working_days' => $effDaysStr,
+            'shift_id' => $day['shift_id'],
+            'shift_name' => $day['shift_name'],
             'server_time' => date('Y-m-d H:i:s'),
         ];
     }
@@ -563,28 +597,32 @@ function evaluateUserLocationTrackingWindow(
             'allowed' => false,
             'reason' => 'clocked_out',
             'working_hours_only' => true,
-            'window_start' => $startHm,
-            'window_end' => $endHm,
-            'working_days' => $daysStr,
+            'window_start' => $effStartHm,
+            'window_end' => $effEndHm,
+            'working_days' => $effDaysStr,
+            'shift_id' => $day['shift_id'],
+            'shift_name' => $day['shift_name'],
             'server_time' => date('Y-m-d H:i:s'),
         ];
     }
 
-    $allowedDays = array_filter(array_map('trim', explode(',', $daysStr)));
-    if (!empty($allowedDays) && !in_array($dow, $allowedDays, true)) {
+    $allowedDays = array_filter(array_map('trim', explode(',', $effDaysStr)));
+    if (!$activelyPunchedAtTs && !empty($allowedDays) && !in_array($dow, $allowedDays, true)) {
         return [
             'allowed' => false,
             'reason' => 'non_working_day',
             'working_hours_only' => true,
-            'window_start' => $startHm,
-            'window_end' => $endHm,
-            'working_days' => $daysStr,
+            'window_start' => $effStartHm,
+            'window_end' => $effEndHm,
+            'working_days' => $effDaysStr,
+            'shift_id' => $day['shift_id'],
+            'shift_name' => $day['shift_name'],
             'server_time' => date('Y-m-d H:i:s'),
         ];
     }
 
-    $sTime = strlen($startHm) === 5 ? "{$startHm}:00" : $startHm;
-    $eTime = strlen($endHm) === 5 ? "{$endHm}:00" : $endHm;
+    $sTime = strlen($effStartHm) === 5 ? "{$effStartHm}:00" : $effStartHm;
+    $eTime = strlen($effEndHm) === 5 ? "{$effEndHm}:00" : $effEndHm;
     $startTs = strtotime("{$dateStr} {$sTime}");
     $endTs = strtotime("{$dateStr} {$eTime}");
     $withinHours = true;
@@ -601,9 +639,11 @@ function evaluateUserLocationTrackingWindow(
         'allowed' => $withinHours,
         'reason' => $withinHours ? 'ok' : 'outside_hours',
         'working_hours_only' => true,
-        'window_start' => $startHm,
-        'window_end' => $endHm,
-        'working_days' => $daysStr,
+        'window_start' => $effStartHm,
+        'window_end' => $effEndHm,
+        'working_days' => $effDaysStr,
+        'shift_id' => $day['shift_id'],
+        'shift_name' => $day['shift_name'],
         'server_time' => date('Y-m-d H:i:s'),
     ];
 }
