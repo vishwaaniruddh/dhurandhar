@@ -38,7 +38,7 @@ const Input = React.forwardRef(({ className, type, placeholder, title, onClick, 
         if (onKeyDown) onKeyDown(e);
       }}
       className={cn(
-        "flex h-9 w-full rounded-lg border border-neutral-200 bg-white px-3.5 py-1 text-sm text-neutral-900 shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-neutral-400 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-neutral-950 focus-visible:border-neutral-950 disabled:cursor-not-allowed disabled:opacity-50",
+        "flex h-9 w-full rounded-none border-0 border-b border-neutral-300 dark:border-neutral-700 bg-transparent px-1.5 py-1 text-sm text-neutral-900 dark:text-neutral-100 shadow-none transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-neutral-400 focus-visible:outline-none focus-visible:ring-0 focus-visible:border-b-2 focus-visible:border-neutral-950 dark:focus-visible:border-neutral-100 disabled:cursor-not-allowed disabled:opacity-50",
         isPicker && "cursor-pointer select-none",
         className
       )}
