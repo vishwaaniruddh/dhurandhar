@@ -50,6 +50,7 @@ import {
   SegmentedControl,
   KeyboardModal,
 } from '../../../src/components/ui/Primitives';
+import { TimePickerField } from '../../../src/components/ui/DateTimePickerField';
 import { getLocalDateString } from '../../../src/constants/hrms';
 import { confirmAction, notify } from '../../../src/utils/feedback';
 import { useI18n } from '../../../src/i18n/I18nContext';
@@ -1171,19 +1172,17 @@ export default function HRMSWorkUpdatesScreen() {
 
                 <View style={{ flexDirection: 'row', gap: 10 }}>
                   <View style={{ flex: 1 }}>
-                    <FieldInput
-                      label="Window Start (HH:MM)"
+                    <TimePickerField
+                      label="Window Start"
                       value={draft.work_start_time}
-                      onChangeText={(v) => setDraft({ ...draft, work_start_time: v })}
-                      enableSpeech={false}
+                      onChange={(v) => setDraft({ ...draft, work_start_time: v })}
                     />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <FieldInput
-                      label="Window End (HH:MM)"
+                    <TimePickerField
+                      label="Window End"
                       value={draft.work_end_time}
-                      onChangeText={(v) => setDraft({ ...draft, work_end_time: v })}
-                      enableSpeech={false}
+                      onChange={(v) => setDraft({ ...draft, work_end_time: v })}
                     />
                   </View>
                 </View>

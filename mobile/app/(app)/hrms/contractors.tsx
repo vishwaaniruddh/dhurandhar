@@ -27,6 +27,7 @@ import { apiFetch } from '../../../src/api/client';
 import { useAuth } from '../../../src/context/AuthContext';
 import { useTheme } from '../../../src/context/ThemeContext';
 import { Card, Badge, Button, FieldInput, KeyboardModal, SearchBar } from '../../../src/components/ui/Primitives';
+import { DatePickerField } from '../../../src/components/ui/DateTimePickerField';
 import { formatMoney, getLocalDateString, getStatusTone } from '../../../src/constants/hrms';
 import { confirmAction, exportCsvContent, notify } from '../../../src/utils/feedback';
 import { useI18n } from '../../../src/i18n/I18nContext';
@@ -879,19 +880,19 @@ export default function HRMSContractorsScreen() {
 
               <View style={{ flexDirection: 'row', gap: 8 }}>
                 <View style={{ flex: 1 }}>
-                  <FieldInput
+                  <DatePickerField
                     label={_t("Start Date")}
                     value={depForm.start_date}
-                    onChangeText={(v) => setDepForm((p) => ({ ...p, start_date: v }))}
-                    placeholder={_t("YYYY-MM-DD")}
+                    onChange={(v) => setDepForm((p) => ({ ...p, start_date: v }))}
+                    clearable
                   />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <FieldInput
+                  <DatePickerField
                     label={_t("End Date")}
                     value={depForm.end_date}
-                    onChangeText={(v) => setDepForm((p) => ({ ...p, end_date: v }))}
-                    placeholder={_t("YYYY-MM-DD")}
+                    onChange={(v) => setDepForm((p) => ({ ...p, end_date: v }))}
+                    clearable
                   />
                 </View>
               </View>

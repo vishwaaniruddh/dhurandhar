@@ -11,6 +11,7 @@ import { apiFetch } from '../../../src/api/client';
 import { useAuth } from '../../../src/context/AuthContext';
 import { useTheme } from '../../../src/context/ThemeContext';
 import { Card, Badge, Button, FieldInput, KeyboardModal, SegmentedControl } from '../../../src/components/ui/Primitives';
+import { DatePickerField, TimePickerField } from '../../../src/components/ui/DateTimePickerField';
 import { MONTH_NAMES, getLocalDateString } from '../../../src/constants/hrms';
 import { confirmAction, notify } from '../../../src/utils/feedback';
 import { useI18n } from '../../../src/i18n/I18nContext';
@@ -480,8 +481,8 @@ export default function HRMSHolidaysScreen() {
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 10 }}>
             <FieldInput label={_t('Shift Name *')} value={shiftForm.name} onChangeText={(v) => setShiftForm((f) => ({ ...f, name: v }))} placeholder="Morning / General" />
             <View style={{ flexDirection: 'row', gap: 8 }}>
-              <View style={{ flex: 1 }}><FieldInput label={_t('Start (HH:MM)')} value={shiftForm.start_time} onChangeText={(v) => setShiftForm((f) => ({ ...f, start_time: v }))} /></View>
-              <View style={{ flex: 1 }}><FieldInput label={_t('End (HH:MM)')} value={shiftForm.end_time} onChangeText={(v) => setShiftForm((f) => ({ ...f, end_time: v }))} /></View>
+              <View style={{ flex: 1 }}><TimePickerField label={_t('Start Time')} value={shiftForm.start_time} onChange={(v) => setShiftForm((f) => ({ ...f, start_time: v }))} /></View>
+              <View style={{ flex: 1 }}><TimePickerField label={_t('End Time')} value={shiftForm.end_time} onChange={(v) => setShiftForm((f) => ({ ...f, end_time: v }))} /></View>
             </View>
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <View style={{ flex: 1 }}><FieldInput label={_t('Grace (mins)')} value={shiftForm.grace_minutes} onChangeText={(v) => setShiftForm((f) => ({ ...f, grace_minutes: v }))} keyboardType="numeric" /></View>
@@ -545,7 +546,7 @@ export default function HRMSHolidaysScreen() {
               <Button key={String(e.id)} title={`${e.first_name} ${e.last_name}`} variant={rosterForm.employee_id === String(e.id) ? 'primary' : 'outline'} style={{ height: 30, paddingHorizontal: 10 }} onPress={() => setRosterForm((f) => ({ ...f, employee_id: String(e.id) }))} />
             ))}
           </ScrollView>
-          <FieldInput label={_t('Effective From (YYYY-MM-DD)')} value={rosterForm.effective_from} onChangeText={(v) => setRosterForm((f) => ({ ...f, effective_from: v }))} />
+          <DatePickerField label={_t('Effective From')} value={rosterForm.effective_from} onChange={(v) => setRosterForm((f) => ({ ...f, effective_from: v }))} />
           <View style={{ gap: 6 }}>
             <Text style={{ fontSize: 12, fontWeight: '700', color: colors.textMuted }}>{_t('Day Rule (Optional)')}</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
@@ -577,7 +578,7 @@ export default function HRMSHolidaysScreen() {
             </View>
             <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12 }}>
               <FieldInput label={_t("Holiday Name *")} value={name} onChangeText={setName} placeholder={_t("Diwali / New Year")} />
-              <FieldInput label={_t("Date (YYYY-MM-DD) *")} value={date} onChangeText={setDate} placeholder={`${year}-10-20`} />
+              <DatePickerField label={_t("Holiday Date *")} value={date} onChange={setDate} />
               <View style={{ flexDirection: 'row', gap: 10 }}>
                 <Button title={_t("Cancel")} variant="outline" onPress={() => setModalOpen(false)} style={{ flex: 1 }} />
                 <Button title={_t("Save Holiday")} onPress={handleSave} loading={saving} style={{ flex: 1 }} />

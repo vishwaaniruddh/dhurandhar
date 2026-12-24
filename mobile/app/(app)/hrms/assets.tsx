@@ -27,6 +27,7 @@ import { apiFetch } from '../../../src/api/client';
 import { useAuth } from '../../../src/context/AuthContext';
 import { useTheme } from '../../../src/context/ThemeContext';
 import { Card, Badge, Button, FieldInput, KeyboardModal, SearchBar } from '../../../src/components/ui/Primitives';
+import { DatePickerField } from '../../../src/components/ui/DateTimePickerField';
 import {
   ASSET_CATEGORIES,
   ASSET_CONDITIONS,
@@ -634,11 +635,11 @@ export default function HRMSAssetsScreen() {
               />
               <View style={{ flexDirection: 'row', gap: 8 }}>
                 <View style={{ flex: 1 }}>
-                  <FieldInput
+                  <DatePickerField
                     label={_t("Purchase Date")}
                     value={assetForm.purchase_date}
-                    onChangeText={(v) => setAssetForm((p) => ({ ...p, purchase_date: v }))}
-                    placeholder={_t("YYYY-MM-DD")}
+                    onChange={(v) => setAssetForm((p) => ({ ...p, purchase_date: v }))}
+                    clearable
                   />
                 </View>
                 <View style={{ flex: 1 }}>
@@ -650,11 +651,11 @@ export default function HRMSAssetsScreen() {
                   />
                 </View>
               </View>
-              <FieldInput
+              <DatePickerField
                 label={_t("Warranty End Date")}
                 value={assetForm.warranty_end_date}
-                onChangeText={(v) => setAssetForm((p) => ({ ...p, warranty_end_date: v }))}
-                placeholder={_t("YYYY-MM-DD")}
+                onChange={(v) => setAssetForm((p) => ({ ...p, warranty_end_date: v }))}
+                clearable
               />
               <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
                 {ASSET_CONDITIONS.map((cond) => (
@@ -696,16 +697,16 @@ export default function HRMSAssetsScreen() {
                   />
                 ))}
               </ScrollView>
-              <FieldInput
+              <DatePickerField
                 label={_t("Assigned Date")}
                 value={assignForm.assigned_date}
-                onChangeText={(v) => setAssignForm((p) => ({ ...p, assigned_date: v }))}
+                onChange={(v) => setAssignForm((p) => ({ ...p, assigned_date: v }))}
               />
-              <FieldInput
+              <DatePickerField
                 label={_t("Expected Return Date (optional)")}
                 value={assignForm.expected_return_date}
-                onChangeText={(v) => setAssignForm((p) => ({ ...p, expected_return_date: v }))}
-                placeholder={_t("YYYY-MM-DD")}
+                onChange={(v) => setAssignForm((p) => ({ ...p, expected_return_date: v }))}
+                clearable
               />
               <FieldInput
                 label={_t("Handover Notes")}
@@ -729,10 +730,10 @@ export default function HRMSAssetsScreen() {
                 <X size={18} color={colors.textMuted} />
               </TouchableOpacity>
             </View>
-            <FieldInput
+            <DatePickerField
               label={_t("Return Date")}
               value={returnForm.actual_return_date}
-              onChangeText={(v) => setReturnForm((p) => ({ ...p, actual_return_date: v }))}
+              onChange={(v) => setReturnForm((p) => ({ ...p, actual_return_date: v }))}
             />
             <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
               {ASSET_CONDITIONS.map((cond) => (

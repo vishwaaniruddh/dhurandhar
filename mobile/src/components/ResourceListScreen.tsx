@@ -13,6 +13,7 @@ import { apiFetch } from '../api/client';
 import { useTheme } from '../context/ThemeContext';
 import { useI18n } from '../i18n/I18nContext';
 import { Card, Badge, Button, FieldInput, KeyboardModal } from './ui/Primitives';
+import { DatePickerField, TimePickerField, DateTimePickerField } from './ui/DateTimePickerField';
 
 export interface FormFieldDef {
   key: string;
@@ -20,6 +21,7 @@ export interface FormFieldDef {
   placeholder?: string;
   defaultValue?: string;
   keyboardType?: 'default' | 'numeric' | 'email-address' | 'phone-pad';
+  type?: 'text' | 'date' | 'time' | 'datetime';
   required?: boolean;
 }
 
@@ -225,16 +227,49 @@ export const ResourceListScreen: React.FC<ResourceListScreenProps> = ({
               </TouchableOpacity>
             </View>
             <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, paddingBottom: 16 }}>
-              {createFields.map((f) => (
-                <FieldInput
-                  key={f.key}
-                  label={`${f.label}${f.required ? ' *' : ''}`}
-                  value={formValues[f.key] || ''}
-                  onChangeText={(val) => setFormValues((prev) => ({ ...prev, [f.key]: val }))}
-                  placeholder={f.placeholder}
-                  keyboardType={f.keyboardType || 'default'}
-                />
-              ))}
+              {createFields.map((f) => {
+                const lbl = `${f.label}${f.required ? ' *' : ''}`;
+                if (f.type === 'date') {
+                  return (
+                    <DatePickerField
+                      key={f.key}
+                      label={lbl}
+                      value={formValues[f.key] || ''}
+                      onChange={(val) => setFormValues((prev) => ({ ...prev, [f.key]: val }))}
+                    />
+                  );
+                }
+                if (f.type === 'time') {
+                  return (
+                    <TimePickerField
+                      key={f.key}
+                      label={lbl}
+                      value={formValues[f.key] || ''}
+                      onChange={(val) => setFormValues((prev) => ({ ...prev, [f.key]: val }))}
+                    />
+                  );
+                }
+                if (f.type === 'datetime') {
+                  return (
+                    <DateTimePickerField
+                      key={f.key}
+                      label={lbl}
+                      value={formValues[f.key] || ''}
+                      onChange={(val) => setFormValues((prev) => ({ ...prev, [f.key]: val }))}
+                    />
+                  );
+                }
+                return (
+                  <FieldInput
+                    key={f.key}
+                    label={lbl}
+                    value={formValues[f.key] || ''}
+                    onChangeText={(val) => setFormValues((prev) => ({ ...prev, [f.key]: val }))}
+                    placeholder={f.placeholder}
+                    keyboardType={f.keyboardType || 'default'}
+                  />
+                );
+              })}
               <Button title={t("Save")} onPress={handleSave} loading={saving} style={{ marginTop: 6 }} />
             </ScrollView>
           </Card>

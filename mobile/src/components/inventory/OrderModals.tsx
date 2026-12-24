@@ -20,6 +20,7 @@ import {
   KeyboardModal,
   SegmentedControl,
 } from '../ui/Primitives';
+import { DatePickerField } from '../ui/DateTimePickerField';
 import {
   formatMoneyExact,
   getInventoryStatusTone,
@@ -275,7 +276,7 @@ export function PurchaseOrderFormModal({
             </ScrollView>
           </View>
 
-          <FieldInput label={_t("Order Date (YYYY-MM-DD)")} value={orderDate} onChangeText={setOrderDate} />
+          <DatePickerField label={_t("Order Date")} value={orderDate} onChange={setOrderDate} />
 
           <View style={{ gap: 6 }}>
             <Text style={{ fontSize: 12.5, fontWeight: '600', color: colors.textMuted }}>{_t("Initial Status")}</Text>
@@ -632,7 +633,7 @@ export function SalesOrderFormModal({
             onChangeText={setCustomerName}
             placeholder={_t("e.g. Acme Corp Retail")}
           />
-          <FieldInput label={_t("Order Date (YYYY-MM-DD)")} value={orderDate} onChangeText={setOrderDate} />
+          <DatePickerField label={_t("Order Date")} value={orderDate} onChange={setOrderDate} />
 
           <View style={{ gap: 6 }}>
             <Text style={{ fontSize: 12.5, fontWeight: '600', color: colors.textMuted }}>{_t("Initial Status")}</Text>

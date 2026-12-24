@@ -40,6 +40,25 @@ if (!function_exists('ensureOvertimePolicySchema')) {
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
             ");
 
+            $pdo->exec("
+                CREATE TABLE IF NOT EXISTS hrms_overtime_employee_settings (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    tenant_id INT NOT NULL,
+                    employee_id INT NOT NULL,
+                    ot_eligible_override VARCHAR(16) NOT NULL DEFAULT 'inherit',
+                    ot_standard_multiplier DECIMAL(4,2) NULL DEFAULT NULL,
+                    ot_weekend_holiday_multiplier DECIMAL(4,2) NULL DEFAULT NULL,
+                    ot_hourly_rate_override DECIMAL(10,2) NULL DEFAULT NULL,
+                    ot_max_daily_hours DECIMAL(4,2) NULL DEFAULT NULL,
+                    ot_max_monthly_hours DECIMAL(5,2) NULL DEFAULT NULL,
+                    notes VARCHAR(255) NULL DEFAULT NULL,
+                    updated_by INT NULL DEFAULT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    UNIQUE KEY uniq_ot_emp_settings (tenant_id, employee_id)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            ");
+
             // Ensure OT rate columns exist on hrms_attendance_settings
             if (function_exists('ensureHrmsColumn')) {
                 ensureHrmsColumn($pdo, 'hrms_attendance_settings', 'ot_calculation_basis', "VARCHAR(20) DEFAULT 'basic'");
@@ -99,6 +118,60 @@ if (!function_exists('getOvertimePolicy')) {
             'ot_standard_multiplier' => floatval($attSettings['ot_standard_multiplier'] ?? 1.5),
             'ot_weekend_holiday_multiplier' => floatval($attSettings['ot_weekend_holiday_multiplier'] ?? 2.0),
             'ot_auto_detect' => isset($attSettings['ot_auto_detect']) ? (bool)intval($attSettings['ot_auto_detect']) : true,
+        ];
+    }
+}
+
+if (!function_exists('getEmployeeOvertimeSettings')) {
+    function getEmployeeOvertimeSettings($pdo, $tenant_id, $employee_id, $policy = null) {
+        ensureOvertimePolicySchema($pdo);
+        $tid = max(1, intval($tenant_id));
+        $empId = intval($employee_id);
+        if (!$policy) {
+            $policy = getOvertimePolicy($pdo, $tid);
+        }
+
+        $row = null;
+        if ($empId > 0) {
+            try {
+                $stmt = $pdo->prepare("SELECT * FROM hrms_overtime_employee_settings WHERE tenant_id = ? AND employee_id = ? LIMIT 1");
+                $stmt->execute([$tid, $empId]);
+                $row = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+            } catch (\Throwable $e) {}
+        }
+
+        $overrideElig = $row && in_array($row['ot_eligible_override'] ?? 'inherit', ['inherit', 'allow', 'block'], true)
+            ? $row['ot_eligible_override']
+            : 'inherit';
+        $stdMultOverride = ($row && $row['ot_standard_multiplier'] !== null && floatval($row['ot_standard_multiplier']) > 0)
+            ? round(floatval($row['ot_standard_multiplier']), 2)
+            : null;
+        $wkdMultOverride = ($row && $row['ot_weekend_holiday_multiplier'] !== null && floatval($row['ot_weekend_holiday_multiplier']) > 0)
+            ? round(floatval($row['ot_weekend_holiday_multiplier']), 2)
+            : null;
+        $hourlyOverride = ($row && $row['ot_hourly_rate_override'] !== null && floatval($row['ot_hourly_rate_override']) > 0)
+            ? round(floatval($row['ot_hourly_rate_override']), 2)
+            : null;
+        $maxDailyOverride = ($row && $row['ot_max_daily_hours'] !== null)
+            ? max(0.0, round(floatval($row['ot_max_daily_hours']), 2))
+            : null;
+        $maxMonthlyOverride = ($row && $row['ot_max_monthly_hours'] !== null)
+            ? max(0.0, round(floatval($row['ot_max_monthly_hours']), 2))
+            : null;
+
+        return [
+            'ot_eligible_override' => $overrideElig,
+            'ot_standard_multiplier' => $stdMultOverride,
+            'ot_weekend_holiday_multiplier' => $wkdMultOverride,
+            'ot_hourly_rate_override' => $hourlyOverride,
+            'ot_max_daily_hours' => $maxDailyOverride,
+            'ot_max_monthly_hours' => $maxMonthlyOverride,
+            'notes' => $row ? (string)($row['notes'] ?? '') : '',
+            'effective_standard_multiplier' => $stdMultOverride ?? floatval($policy['ot_standard_multiplier'] ?? 1.50),
+            'effective_weekend_multiplier' => $wkdMultOverride ?? floatval($policy['ot_weekend_holiday_multiplier'] ?? 2.00),
+            'effective_max_daily_hours' => $maxDailyOverride !== null ? $maxDailyOverride : floatval($policy['max_daily_ot_hours'] ?? 6.0),
+            'effective_max_monthly_hours' => $maxMonthlyOverride !== null ? $maxMonthlyOverride : floatval($policy['max_monthly_ot_hours'] ?? 40.0),
+            'has_custom_ot_config' => ($overrideElig !== 'inherit' || $stdMultOverride !== null || $wkdMultOverride !== null || $hourlyOverride !== null || $maxDailyOverride !== null || $maxMonthlyOverride !== null),
         ];
     }
 }
@@ -183,11 +256,20 @@ if (!function_exists('evaluateEmployeeOvertimeEligibility')) {
         $usedStmt->execute([$tid, $empId, $monthNum, $yearNum]);
         $monthlyUsed = round(floatval($usedStmt->fetchColumn()), 2);
 
+        $empOv = getEmployeeOvertimeSettings($pdo, $tid, $empId, $policy);
+
         $base['is_probation'] = $isProbation;
         $base['is_vendor_contractor'] = $isVendorContractor;
         $base['employment_type'] = $empType;
         $base['employee_status'] = $empStatus;
         $base['monthly_used_hours'] = $monthlyUsed;
+        $base['ot_eligible_override'] = $empOv['ot_eligible_override'];
+        $base['effective_standard_multiplier'] = $empOv['effective_standard_multiplier'];
+        $base['effective_weekend_multiplier'] = $empOv['effective_weekend_multiplier'];
+        $base['ot_hourly_rate_override'] = $empOv['ot_hourly_rate_override'];
+        $base['max_daily_ot_hours'] = $empOv['effective_max_daily_hours'];
+        $base['max_monthly_ot_hours'] = $empOv['effective_max_monthly_hours'];
+        $base['has_custom_ot_config'] = $empOv['has_custom_ot_config'];
 
         if (empty($policy['ot_enabled'])) {
             $base['reason_code'] = 'disabled';
@@ -198,6 +280,19 @@ if (!function_exists('evaluateEmployeeOvertimeEligibility')) {
         if (in_array(strtolower($empStatus), ['resigned', 'terminated', 'inactive'], true)) {
             $base['reason_code'] = 'inactive';
             $base['reason'] = "Inactive employees ({$empStatus}) are not eligible for overtime.";
+            return $base;
+        }
+
+        if ($empOv['ot_eligible_override'] === 'block') {
+            $base['reason_code'] = 'employee_blocked';
+            $base['reason'] = 'Overtime is individually disabled for this employee in Employee Settings.';
+            return $base;
+        }
+
+        if ($empOv['ot_eligible_override'] === 'allow') {
+            $base['eligible'] = true;
+            $base['reason_code'] = 'employee_override';
+            $base['reason'] = 'Explicitly enabled in Employee Settings.';
             return $base;
         }
 

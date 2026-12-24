@@ -12,6 +12,7 @@ import { apiFetch } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { Card, Badge, Button, FieldInput, KeyboardModal } from '../ui/Primitives';
+import { DatePickerField } from '../ui/DateTimePickerField';
 import {
   MONTH_NAMES,
   formatMoneyExact,
@@ -364,11 +365,10 @@ export const SalaryPackageModal: React.FC<{
                   />
                 ))}
               </View>
-              <FieldInput
-                label={_t("Effective Date (YYYY-MM-DD)")}
+              <DatePickerField
+                label={_t("Effective Date")}
                 value={effectiveDate}
-                onChangeText={setEffectiveDate}
-                placeholder="2026-12-16"
+                onChange={setEffectiveDate}
               />
               <FieldInput
                 label={_t("Revision Note / Reason")}

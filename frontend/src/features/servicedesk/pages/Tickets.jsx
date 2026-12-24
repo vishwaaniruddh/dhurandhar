@@ -336,11 +336,11 @@ export default function Tickets({ myTicketsOnly = false }) {
           <option value="met">{_t("Met / Normal")}</option>
         </select>
 
-        <input type="date" className="form-control" value={dateFrom} onChange={e => { setDateFrom(e.target.value); setPage(1); fetchTickets(1, search, statusFilter, priorityFilter, categoryFilter, e.target.value, dateTo, assignedFilter, slaFilter, limit); }}
-          style={{ fontSize: '13px', height: '36px', width: '130px' }} title={_t("From date")} />
+        <input type="date" className="form-control" value={dateFrom} onClick={e => { try { e.currentTarget.showPicker?.(); } catch {} }} onKeyDown={e => { if (!['Tab', 'Escape', 'Enter'].includes(e.key)) e.preventDefault(); }} onChange={e => { setDateFrom(e.target.value); setPage(1); fetchTickets(1, search, statusFilter, priorityFilter, categoryFilter, e.target.value, dateTo, assignedFilter, slaFilter, limit); }}
+          style={{ fontSize: '13px', height: '36px', width: '130px', cursor: 'pointer' }} title={_t("From date")} />
 
-        <input type="date" className="form-control" value={dateTo} onChange={e => { setDateTo(e.target.value); setPage(1); fetchTickets(1, search, statusFilter, priorityFilter, categoryFilter, dateFrom, e.target.value, assignedFilter, slaFilter, limit); }}
-          style={{ fontSize: '13px', height: '36px', width: '130px' }} title={_t("To date")} />
+        <input type="date" className="form-control" value={dateTo} onClick={e => { try { e.currentTarget.showPicker?.(); } catch {} }} onKeyDown={e => { if (!['Tab', 'Escape', 'Enter'].includes(e.key)) e.preventDefault(); }} onChange={e => { setDateTo(e.target.value); setPage(1); fetchTickets(1, search, statusFilter, priorityFilter, categoryFilter, dateFrom, e.target.value, assignedFilter, slaFilter, limit); }}
+          style={{ fontSize: '13px', height: '36px', width: '130px', cursor: 'pointer' }} title={_t("To date")} />
 
         <select className="form-control" value={limit} onChange={e => { setLimit(parseInt(e.target.value)); setPage(1); fetchTickets(1, search, statusFilter, priorityFilter, categoryFilter, dateFrom, dateTo, assignedFilter, slaFilter, parseInt(e.target.value)); }}
           style={{ fontSize: '13px', height: '36px', width: '95px' }}>
@@ -567,7 +567,7 @@ export default function Tickets({ myTicketsOnly = false }) {
                   )}
                   <div className="form-group">
                     <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><Calendar size={13} /> {_t("Preferred Visit Schedule (Optional)")}</label>
-                    <input type="datetime-local" className="form-control" value={newSchedule} onChange={e => setNewSchedule(e.target.value)} style={{ fontSize: '13px' }} />
+                    <input type="datetime-local" className="form-control" onClick={e => { try { e.currentTarget.showPicker?.(); } catch {} }} onKeyDown={e => { if (!['Tab', 'Escape', 'Enter'].includes(e.key)) e.preventDefault(); }} value={newSchedule} onChange={e => setNewSchedule(e.target.value)} style={{ fontSize: '13px', cursor: 'pointer' }} />
                   </div>
                 </div>
 

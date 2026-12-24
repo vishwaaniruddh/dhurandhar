@@ -31,6 +31,7 @@ import { apiFetch, getDefaultApiBaseUrl } from '../../../src/api/client';
 import { useTheme } from '../../../src/context/ThemeContext';
 import { useAuth } from '../../../src/context/AuthContext';
 import { Card, Badge, Button, FieldInput, KeyboardModal, SearchBar } from '../../../src/components/ui/Primitives';
+import { DatePickerField } from '../../../src/components/ui/DateTimePickerField';
 import {
   EXPENSE_STATUSES,
   EXPENSE_CATEGORIES,
@@ -693,11 +694,10 @@ export default function HRMSExpensesScreen() {
               ))}
             </ScrollView>
 
-            <FieldInput
-              label={_t("Expense Date (YYYY-MM-DD)")}
+            <DatePickerField
+              label={_t("Expense Date")}
               value={claimForm.expense_date}
-              onChangeText={(v) => setClaimForm((p) => ({ ...p, expense_date: v }))}
-              placeholder="2026-12-16"
+              onChange={(v) => setClaimForm((p) => ({ ...p, expense_date: v }))}
             />
 
             {claimForm.claim_type === 'Travel' || claimForm.claim_type === 'Mileage' ? (

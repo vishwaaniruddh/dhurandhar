@@ -22,6 +22,7 @@ import { apiFetch } from '../../../src/api/client';
 import { useAuth } from '../../../src/context/AuthContext';
 import { useTheme } from '../../../src/context/ThemeContext';
 import { Card, Button, FieldInput, KeyboardModal, SearchBar } from '../../../src/components/ui/Primitives';
+import { DatePickerField } from '../../../src/components/ui/DateTimePickerField';
 import { extractAgentNames, uniqueCleanNames, formatMoney, subscribeLeadSaved } from '../../../src/constants/leads';
 import { confirmAction, notify } from '../../../src/utils/feedback';
 import { useI18n } from '../../../src/i18n/I18nContext';
@@ -590,11 +591,10 @@ export default function CRMTasksScreen() {
             />
 
             <View style={{ gap: 6 }}>
-              <FieldInput
-                label={_t("Due Date (YYYY-MM-DD) *")}
+              <DatePickerField
+                label={_t("Due Date *")}
                 value={dueDate}
-                onChangeText={setDueDate}
-                placeholder="2026-12-15"
+                onChange={setDueDate}
               />
               <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
                 {[

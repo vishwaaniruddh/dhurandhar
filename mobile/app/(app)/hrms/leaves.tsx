@@ -12,6 +12,7 @@ import { apiFetch } from '../../../src/api/client';
 import { useTheme } from '../../../src/context/ThemeContext';
 import { useAuth } from '../../../src/context/AuthContext';
 import { Card, Badge, Button, FieldInput, KeyboardModal, SearchBar, SegmentedControl } from '../../../src/components/ui/Primitives';
+import { DatePickerField } from '../../../src/components/ui/DateTimePickerField';
 import { LEAVE_STATUSES, getLocalDateString, getStatusTone } from '../../../src/constants/hrms';
 import { confirmAction, notify } from '../../../src/utils/feedback';
 import { useI18n } from '../../../src/i18n/I18nContext';
@@ -584,28 +585,24 @@ export default function HRMSLeavesScreen() {
                 <Text style={{ fontSize: 12, fontWeight: '700', color: colors.text }}>{_t("Dates")}</Text>
                 <View style={{ flexDirection: 'row', gap: 8 }}>
                 <View style={{ flex: 1 }}>
-                  <FieldInput
+                  <DatePickerField
                     label={_t("Start date")}
                     value={applyForm.from_date}
-                    onChangeText={(v) => setApplyForm((p) => ({ ...p, from_date: v }))}
-                    placeholder="YYYY-MM-DD"
-                    keyboardType="numbers-and-punctuation"
+                    onChange={(v) => setApplyForm((p) => ({ ...p, from_date: v }))}
                   />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <FieldInput
+                  <DatePickerField
                     label={_t("End date")}
                     value={applyForm.to_date}
-                    onChangeText={(v) => setApplyForm((p) => ({ ...p, to_date: v }))}
-                    placeholder="YYYY-MM-DD"
-                    keyboardType="numbers-and-punctuation"
+                    onChange={(v) => setApplyForm((p) => ({ ...p, to_date: v }))}
                   />
                 </View>
               </View>
                 <Text style={{ fontSize: 11, color: colors.textMuted }}>
                   {countLeaveDays(applyForm.from_date, applyForm.to_date)
                     ? `${countLeaveDays(applyForm.from_date, applyForm.to_date)} ${_t("calendar days requested")}`
-                    : _t("Use YYYY-MM-DD, for example 2026-12-18.")}
+                    : _t("Select start and end dates using calendar.")}
                 </Text>
               </View>
 

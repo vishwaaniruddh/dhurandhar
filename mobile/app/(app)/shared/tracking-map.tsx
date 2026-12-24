@@ -35,6 +35,7 @@ import {
   SegmentedControl,
   KeyboardModal,
 } from '../../../src/components/ui/Primitives';
+import { DatePickerField, TimePickerField } from '../../../src/components/ui/DateTimePickerField';
 import {
   TrackingMapWebView,
   MapMarkerItem,
@@ -573,8 +574,8 @@ export default function TrackingMapScreen() {
                   </Text>
                 </TouchableOpacity>
               ) : null}
-              <View style={{ width: 124 }}>
-                <FieldInput value={date} onChangeText={setDate} placeholder="YYYY-MM-DD" style={{ height: 38, fontSize: 12 }} />
+              <View style={{ width: 138 }}>
+                <DatePickerField value={date} onChange={setDate} />
               </View>
               <Button
                 title=""
@@ -1182,19 +1183,17 @@ export default function TrackingMapScreen() {
               <View style={{ gap: 8 }}>
                 <View style={{ flexDirection: 'row', gap: 10 }}>
                   <View style={{ flex: 1 }}>
-                    <FieldInput
-                      label="Shift Start (HH:MM)"
+                    <TimePickerField
+                      label="Shift Start"
                       value={draftStartHm}
-                      onChangeText={setDraftStartHm}
-                      placeholder="09:30"
+                      onChange={setDraftStartHm}
                     />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <FieldInput
-                      label="Shift End (HH:MM)"
+                    <TimePickerField
+                      label="Shift End"
                       value={draftEndHm}
-                      onChangeText={setDraftEndHm}
-                      placeholder="18:30"
+                      onChange={setDraftEndHm}
                     />
                   </View>
                 </View>

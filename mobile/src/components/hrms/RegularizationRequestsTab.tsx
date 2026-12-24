@@ -12,6 +12,7 @@ import {
 import { apiFetch } from '../../api/client';
 import { useTheme } from '../../context/ThemeContext';
 import { Card, Badge, Button, FieldInput, KeyboardModal } from '../ui/Primitives';
+import { DatePickerField, TimePickerField } from '../ui/DateTimePickerField';
 import { getLocalDateString } from '../../constants/hrms';
 import { notify } from '../../utils/feedback';
 import { useI18n } from '../../i18n/I18nContext';
@@ -413,20 +414,18 @@ export const RegularizationRequestsTab: React.FC<Props> = ({
 
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <View style={{ flex: 1 }}>
-                <FieldInput
-                  label={form.request_type === 'Regularization' ? _t("Date (YYYY-MM-DD)") : _t("From Date")}
+                <DatePickerField
+                  label={form.request_type === 'Regularization' ? _t("Date") : _t("From Date")}
                   value={form.from_date}
-                  onChangeText={(v) => setForm((p) => ({ ...p, from_date: v, to_date: p.request_type === 'Regularization' ? v : p.to_date }))}
-                  placeholder="2026-12-16"
+                  onChange={(v) => setForm((p) => ({ ...p, from_date: v, to_date: p.request_type === 'Regularization' ? v : p.to_date }))}
                 />
               </View>
               {form.request_type !== 'Regularization' ? (
                 <View style={{ flex: 1 }}>
-                  <FieldInput
+                  <DatePickerField
                     label={_t("To Date")}
                     value={form.to_date}
-                    onChangeText={(v) => setForm((p) => ({ ...p, to_date: v }))}
-                    placeholder="2026-12-16"
+                    onChange={(v) => setForm((p) => ({ ...p, to_date: v }))}
                   />
                 </View>
               ) : null}
@@ -436,19 +435,19 @@ export const RegularizationRequestsTab: React.FC<Props> = ({
               <>
                 <View style={{ flexDirection: 'row', gap: 8 }}>
                   <View style={{ flex: 1 }}>
-                    <FieldInput
-                      label={_t("Clock In (HH:MM)")}
+                    <TimePickerField
+                      label={_t("Clock In")}
                       value={form.requested_clock_in}
-                      onChangeText={(v) => setForm((p) => ({ ...p, requested_clock_in: v }))}
-                      placeholder="09:30"
+                      clearable
+                      onChange={(v) => setForm((p) => ({ ...p, requested_clock_in: v }))}
                     />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <FieldInput
-                      label={_t("Clock Out (HH:MM)")}
+                    <TimePickerField
+                      label={_t("Clock Out")}
                       value={form.requested_clock_out}
-                      onChangeText={(v) => setForm((p) => ({ ...p, requested_clock_out: v }))}
-                      placeholder="18:30"
+                      clearable
+                      onChange={(v) => setForm((p) => ({ ...p, requested_clock_out: v }))}
                     />
                   </View>
                 </View>

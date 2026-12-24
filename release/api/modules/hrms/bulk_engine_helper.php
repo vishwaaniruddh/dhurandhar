@@ -639,13 +639,13 @@ if (!function_exists('processHrmsBulkOperation')) {
                     if (empty($elig['eligible'])) {
                         $errs[] = $elig['reason'];
                     } else {
-                        $maxD = floatval($otPolicy['max_daily_ot_hours'] ?? 0);
+                        $maxD = floatval($elig['max_daily_ot_hours'] ?? ($otPolicy['max_daily_ot_hours'] ?? 0));
                         if ($maxD > 0 && $otHours > $maxD) {
                             $errs[] = "Exceeds max daily OT limit ({$maxD}h).";
                         }
                         $mk = $emp['id'] . '|' . date('Y-m', strtotime($otDate));
                         $prevBatch = floatval($batchOtHours[$mk] ?? 0);
-                        $maxM = floatval($otPolicy['max_monthly_ot_hours'] ?? 0);
+                        $maxM = floatval($elig['max_monthly_ot_hours'] ?? ($otPolicy['max_monthly_ot_hours'] ?? 0));
                         if ($maxM > 0 && (floatval($elig['monthly_used_hours']) + $prevBatch + $otHours) > $maxM) {
                             $errs[] = "Exceeds monthly OT cap ({$maxM}h).";
                         }
@@ -1101,9 +1101,14 @@ if (!function_exists('processHrmsBulkOperation')) {
                 foreach ($validatedRows as $vr) {
                     if (!$vr['valid']) continue;
                     $d = $vr['normalized'];
+                    $empOv = getEmployeeOvertimeSettings($pdo, $tid, intval($d['employee_id']), $otPolicy);
                     $isSpecial = isEmployeeWeekendOrHolidayForOT($pdo, $tid, $d['employee_id'], $d['date']);
-                    $mult = $isSpecial ? $wkdMult : $stdMult;
-                    $rate = getEmployeeHourlyRateForBulk($pdo, $tid, $d['employee_id'], $otBasis);
+                    $mult = $isSpecial
+                        ? floatval($empOv['effective_weekend_multiplier'] ?? $wkdMult)
+                        : floatval($empOv['effective_standard_multiplier'] ?? $stdMult);
+                    $rate = !empty($empOv['ot_hourly_rate_override'])
+                        ? floatval($empOv['ot_hourly_rate_override'])
+                        : getEmployeeHourlyRateForBulk($pdo, $tid, $d['employee_id'], $otBasis);
                     $payout = round($d['overtime_hours'] * $rate * $mult, 2);
                     $appBy = $d['status'] === 'Approved' ? $callerUid : null;
                     $appAt = $d['status'] === 'Approved' ? $nowStr : null;

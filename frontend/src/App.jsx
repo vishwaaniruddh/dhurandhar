@@ -41,6 +41,7 @@ import SATasks from './features/leads/pages/SATasks';
 import VisitsAndActivity from './features/leads/pages/VisitsAndActivity';
 import HRMSDashboard from './features/hrms/pages/HRMSDashboard';
 import HRMSEmployees from './features/hrms/pages/Employees';
+import HRMSEmployeeSettings from './features/hrms/pages/EmployeeSettingsPage';
 import HRMSDepartments from './features/hrms/pages/Departments';
 import HRMSOffices from './features/hrms/pages/Offices';
 import HRMSAttendance from './features/hrms/pages/Attendance';
@@ -433,6 +434,11 @@ function App() {
                   <HRMSEmployees />
                 </ProtectedRoute>
               } />
+              <Route path="employees/:id" element={
+                <ProtectedRoute allowedRoles={['Admin', 'Manager', 'Sales Associate', 'Employee']}>
+                  <HRMSEmployeeSettings />
+                </ProtectedRoute>
+              } />
               <Route path="departments" element={
                 <ProtectedRoute allowedRoles={['Admin', 'Manager', 'Sales Associate', 'Employee']}>
                   <HRMSDepartments />
@@ -663,6 +669,13 @@ function App() {
               <ProtectedRoute allowedRoles={['Admin', 'Manager', 'Sales Associate', 'Employee']}>
                 <HRMSProvider>
                   <HRMSEmployees />
+                </HRMSProvider>
+              </ProtectedRoute>
+            } />
+            <Route path="employees/:id" element={
+              <ProtectedRoute allowedRoles={['Admin', 'Manager', 'Sales Associate', 'Employee']}>
+                <HRMSProvider>
+                  <HRMSEmployeeSettings />
                 </HRMSProvider>
               </ProtectedRoute>
             } />

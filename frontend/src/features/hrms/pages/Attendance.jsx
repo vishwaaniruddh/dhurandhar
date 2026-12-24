@@ -3515,11 +3515,13 @@ const Attendance = () => {
 
               <div className="space-y-1">
                 <label className="text-xs font-medium text-neutral-700 dark:text-neutral-300">
-                  {_t("Simulated Punch Time (YYYY-MM-DD HH:MM:SS)")}
+                  {_t("Simulated Punch Date & Time")}
                 </label>
                 <Input
-                  value={simulateForm.punch_time}
-                  onChange={e => setSimulateForm({ ...simulateForm, punch_time: e.target.value })}
+                  type="datetime-local"
+                  step="1"
+                  value={simulateForm.punch_time ? String(simulateForm.punch_time).trim().replace(' ', 'T').slice(0, 19) : ''}
+                  onChange={e => setSimulateForm({ ...simulateForm, punch_time: e.target.value.replace('T', ' ') })}
                   className="font-mono text-xs"
                 />
               </div>

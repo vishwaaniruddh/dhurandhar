@@ -76,6 +76,11 @@ switch ($method) {
                         'eligible' => $ev['eligible'],
                         'reason_code' => $ev['reason_code'],
                         'reason' => $ev['reason'],
+                        'effective_standard_multiplier' => $ev['effective_standard_multiplier'],
+                        'effective_weekend_multiplier' => $ev['effective_weekend_multiplier'],
+                        'ot_hourly_rate_override' => $ev['ot_hourly_rate_override'],
+                        'max_daily_ot_hours' => $ev['max_daily_ot_hours'],
+                        'max_monthly_ot_hours' => $ev['max_monthly_ot_hours'],
                     ];
                 }
             }
@@ -393,12 +398,15 @@ switch ($method) {
                     continue;
                 }
 
+                $empMaxDaily = floatval($elig['max_daily_ot_hours'] ?? $maxDailyOt);
+                $empMaxMonthly = floatval($elig['max_monthly_ot_hours'] ?? $maxMonthlyOt);
+
                 $excessHours = round(max(0, $totalHours - $rowThreshold), 2);
-                if ($maxDailyOt > 0 && $excessHours > $maxDailyOt) {
-                    $excessHours = $maxDailyOt;
+                if ($empMaxDaily > 0 && $excessHours > $empMaxDaily) {
+                    $excessHours = $empMaxDaily;
                 }
-                if ($maxMonthlyOt > 0) {
-                    $availMonth = max(0, round($maxMonthlyOt - floatval($elig['monthly_used_hours']), 2));
+                if ($empMaxMonthly > 0) {
+                    $availMonth = max(0, round($empMaxMonthly - floatval($elig['monthly_used_hours']), 2));
                     if ($availMonth <= 0) {
                         $skippedCap++;
                         continue;
@@ -407,11 +415,15 @@ switch ($method) {
                 }
                 if ($excessHours <= 0) continue;
 
-                // Shift-aware weekend/holiday multiplier
+                // Shift-aware weekend/holiday multiplier (with subjective per-employee override)
                 $isSpecialDay = isEmployeeWeekendOrHolidayForOT($pdo, $tenant_id, $empId, $pDate);
-                $multiplier = $isSpecialDay ? $wkdMultiplier : $stdMultiplier;
+                $empStdMult = floatval($elig['effective_standard_multiplier'] ?? $stdMultiplier);
+                $empWkdMult = floatval($elig['effective_weekend_multiplier'] ?? $wkdMultiplier);
+                $multiplier = $isSpecialDay ? $empWkdMult : $empStdMult;
 
-                $hourlyRate = getEmployeeHourlyRate($pdo, $tenant_id, $empId, $otBasis);
+                $hourlyRate = !empty($elig['ot_hourly_rate_override'])
+                    ? floatval($elig['ot_hourly_rate_override'])
+                    : getEmployeeHourlyRate($pdo, $tenant_id, $empId, $otBasis);
                 $payout = round($excessHours * $hourlyRate * $multiplier, 2);
 
                 $insCheck->execute([$tenant_id, $empId, $pDate]);
@@ -512,7 +524,7 @@ switch ($method) {
             exit;
         }
 
-        $maxDailyOt = floatval($policy['max_daily_ot_hours'] ?? 0);
+        $maxDailyOt = floatval($elig['max_daily_ot_hours'] ?? ($policy['max_daily_ot_hours'] ?? 0));
         if ($maxDailyOt > 0 && $overtime_hours > $maxDailyOt) {
             http_response_code(400);
             echo json_encode([
@@ -522,7 +534,7 @@ switch ($method) {
             exit;
         }
 
-        $maxMonthlyOt = floatval($policy['max_monthly_ot_hours'] ?? 0);
+        $maxMonthlyOt = floatval($elig['max_monthly_ot_hours'] ?? ($policy['max_monthly_ot_hours'] ?? 0));
         if ($maxMonthlyOt > 0 && (floatval($elig['monthly_used_hours']) + $overtime_hours) > $maxMonthlyOt) {
             $rem = max(0, round($maxMonthlyOt - floatval($elig['monthly_used_hours']), 2));
             http_response_code(400);
@@ -534,13 +546,15 @@ switch ($method) {
         }
 
         $otBasis = $policy['ot_calculation_basis'] ?? 'basic';
-        $stdMultiplier = floatval($policy['ot_standard_multiplier'] ?? 1.50);
-        $wkdMultiplier = floatval($policy['ot_weekend_holiday_multiplier'] ?? 2.00);
+        $stdMultiplier = floatval($elig['effective_standard_multiplier'] ?? ($policy['ot_standard_multiplier'] ?? 1.50));
+        $wkdMultiplier = floatval($elig['effective_weekend_multiplier'] ?? ($policy['ot_weekend_holiday_multiplier'] ?? 2.00));
 
         $isSpecial = isEmployeeWeekendOrHolidayForOT($pdo, $tenant_id, $employee_id, $date);
         $multiplier = !empty($input['ot_multiplier']) ? floatval($input['ot_multiplier']) : ($isSpecial ? $wkdMultiplier : $stdMultiplier);
 
-        $hourlyRate = !empty($input['hourly_rate']) ? floatval($input['hourly_rate']) : getEmployeeHourlyRate($pdo, $tenant_id, $employee_id, $otBasis);
+        $hourlyRate = !empty($input['hourly_rate'])
+            ? floatval($input['hourly_rate'])
+            : (!empty($elig['ot_hourly_rate_override']) ? floatval($elig['ot_hourly_rate_override']) : getEmployeeHourlyRate($pdo, $tenant_id, $employee_id, $otBasis));
         $payout = round($overtime_hours * $hourlyRate * $multiplier, 2);
 
         $initialStatus = ($is_admin_or_manager && !empty($input['auto_approve'])) ? 'Approved' : 'Pending';

@@ -17,7 +17,7 @@ export default function MeetingsScreen() {
       createFields={[
         { key: 'title', label: 'Meeting Title', placeholder: 'Weekly Sync', required: true },
         { key: 'agenda', label: 'Agenda / Notes', placeholder: 'Discuss Q4 targets' },
-        { key: 'scheduled_at', label: 'Date & Time (YYYY-MM-DD HH:MM)', placeholder: '2026-12-10 11:00' },
+        { key: 'scheduled_at', label: 'Date & Time', type: 'datetime', required: true },
       ]}
     />
   );

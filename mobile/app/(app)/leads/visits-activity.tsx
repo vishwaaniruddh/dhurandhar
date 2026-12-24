@@ -35,6 +35,7 @@ import {
   KeyboardModal,
   SegmentedControl,
 } from '../../../src/components/ui/Primitives';
+import { DatePickerField } from '../../../src/components/ui/DateTimePickerField';
 import { notify } from '../../../src/utils/feedback';
 import { useI18n } from '../../../src/i18n/I18nContext';
 
@@ -705,11 +706,11 @@ export default function CRMVisitsAndActivityScreen() {
               }
             />
 
-            <FieldInput
-              label={_t('Next Follow-up Date (YYYY-MM-DD)')}
+            <DatePickerField
+              label={_t('Next Follow-up Date')}
               value={followupDate}
-              onChangeText={setFollowupDate}
-              placeholder="2026-12-28"
+              clearable
+              onChange={setFollowupDate}
             />
             <FieldInput
               label={_t('Visit Summary / Notes')}
@@ -747,11 +748,11 @@ export default function CRMVisitsAndActivityScreen() {
               />
             ))}
           </ScrollView>
-          <FieldInput
-            label={_t('Next Follow-up Date (YYYY-MM-DD)')}
+          <DatePickerField
+            label={_t('Next Follow-up Date')}
             value={outFollowup}
-            onChangeText={setOutFollowup}
-            placeholder="2026-12-28"
+            clearable
+            onChange={setOutFollowup}
           />
           <FieldInput
             label={_t('Visit Outcome Notes')}

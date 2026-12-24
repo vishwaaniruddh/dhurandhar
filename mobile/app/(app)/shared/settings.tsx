@@ -49,6 +49,7 @@ import {
   requestSingleAppPermission,
 } from '../../../src/utils/appPermissions';
 import { Card, Button, Badge, FieldInput } from '../../../src/components/ui/Primitives';
+import { TimePickerField } from '../../../src/components/ui/DateTimePickerField';
 import { LanguageSwitcher } from '../../../src/components/ui/LanguageSwitcher';
 import { confirmAction, notify } from '../../../src/utils/feedback';
 
@@ -975,19 +976,17 @@ export default function SettingsScreen() {
                 <View style={{ gap: 8 }}>
                   <View style={{ flexDirection: 'row', gap: 10 }}>
                     <View style={{ flex: 1 }}>
-                      <FieldInput
+                      <TimePickerField
                         label={tr('Shift Start')}
                         value={whStartDraft}
-                        onChangeText={setWhStartDraft}
-                        placeholder="09:30"
+                        onChange={setWhStartDraft}
                       />
                     </View>
                     <View style={{ flex: 1 }}>
-                      <FieldInput
+                      <TimePickerField
                         label={tr('Shift End')}
                         value={whEndDraft}
-                        onChangeText={setWhEndDraft}
-                        placeholder="18:30"
+                        onChange={setWhEndDraft}
                       />
                     </View>
                   </View>

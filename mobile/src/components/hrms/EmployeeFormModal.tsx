@@ -4,6 +4,7 @@ import { X, Save } from 'lucide-react-native';
 import { apiFetch } from '../../api/client';
 import { useTheme } from '../../context/ThemeContext';
 import { Card, Button, FieldInput, KeyboardModal } from '../ui/Primitives';
+import { DatePickerField } from '../ui/DateTimePickerField';
 import {
   BLOOD_GROUPS,
   EMPLOYEE_STATUSES,
@@ -349,11 +350,11 @@ export const EmployeeFormModal: React.FC<Props> = ({
                   </View>
                 </View>
 
-                <FieldInput
-                  label={_t("Date of Birth (YYYY-MM-DD)")}
+                <DatePickerField
+                  label={_t("Date of Birth")}
                   value={form.dob}
-                  onChangeText={(v) => setForm((p) => ({ ...p, dob: v }))}
-                  placeholder="1995-08-21"
+                  clearable
+                  onChange={(v) => setForm((p) => ({ ...p, dob: v }))}
                 />
 
                 <View style={{ gap: 6 }}>
@@ -479,11 +480,10 @@ export const EmployeeFormModal: React.FC<Props> = ({
                   </ScrollView>
                 </View>
 
-                <FieldInput
-                  label={_t("Date of Joining (YYYY-MM-DD)")}
+                <DatePickerField
+                  label={_t("Date of Joining")}
                   value={form.date_of_joining}
-                  onChangeText={(v) => setForm((p) => ({ ...p, date_of_joining: v }))}
-                  placeholder="2026-04-01"
+                  onChange={(v) => setForm((p) => ({ ...p, date_of_joining: v }))}
                 />
 
                 <View style={{ gap: 6 }}>

@@ -32,6 +32,7 @@ import { apiFetch, getDefaultApiBaseUrl } from '../../../src/api/client';
 import { useAuth } from '../../../src/context/AuthContext';
 import { useTheme } from '../../../src/context/ThemeContext';
 import { Card, Badge, Button, FieldInput, KeyboardModal, SearchBar, SegmentedControl } from '../../../src/components/ui/Primitives';
+import { DateTimePickerField } from '../../../src/components/ui/DateTimePickerField';
 import {
   CANDIDATE_SOURCES,
   CANDIDATE_STAGES,
@@ -1173,10 +1174,11 @@ export default function HRMSRecruitmentScreen() {
               value={intForm.round_name}
               onChangeText={(v) => setIntForm((p) => ({ ...p, round_name: v }))}
             />
-            <FieldInput
-              label={_t("Date & Time (YYYY-MM-DD HH:MM:SS)")}
+            <DateTimePickerField
+              label={_t("Date & Time *")}
               value={intForm.interview_date}
-              onChangeText={(v) => setIntForm((p) => ({ ...p, interview_date: v }))}
+              includeSeconds
+              onChange={(v) => setIntForm((p) => ({ ...p, interview_date: v }))}
             />
             <Button title={_t("Schedule Interview")} loading={saving} onPress={handleScheduleInterview} />
           </Card>

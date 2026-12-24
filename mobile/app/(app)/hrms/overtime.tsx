@@ -28,6 +28,7 @@ import { apiFetch } from '../../../src/api/client';
 import { useTheme } from '../../../src/context/ThemeContext';
 import { useAuth } from '../../../src/context/AuthContext';
 import { Card, Badge, Button, FieldInput, KeyboardModal, SearchBar } from '../../../src/components/ui/Primitives';
+import { DatePickerField, TimePickerField } from '../../../src/components/ui/DateTimePickerField';
 import {
   OT_STATUSES,
   MONTH_NAMES,
@@ -725,16 +726,29 @@ export default function HRMSOvertimeScreen() {
                 <>
                   <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textMuted }}>{_t("ELIGIBLE EMPLOYEE *")}</Text>
                   <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-                    {eligibleEmployees.map((e) => (
-                      <Button
-                        key={e.id}
-                        title={`${e.first_name} ${e.last_name}`}
-                        variant={applyForm.employee_id === String(e.id) ? 'primary' : 'outline'}
-                        style={{ height: 30, paddingHorizontal: 10 }}
-                        onPress={() => setApplyForm((p) => ({ ...p, employee_id: String(e.id) }))}
-                      />
-                    ))}
+                    {eligibleEmployees.map((e) => {
+                      const elig = employeeEligibility[e.id];
+                      const multLabel = elig?.effective_standard_multiplier ? ` (${Number(elig.effective_standard_multiplier)}x)` : '';
+                      return (
+                        <Button
+                          key={e.id}
+                          title={`${e.first_name} ${e.last_name}${multLabel}`}
+                          variant={applyForm.employee_id === String(e.id) ? 'primary' : 'outline'}
+                          style={{ height: 30, paddingHorizontal: 10 }}
+                          onPress={() => setApplyForm((p) => ({ ...p, employee_id: String(e.id) }))}
+                        />
+                      );
+                    })}
                   </ScrollView>
+                  {applyForm.employee_id && employeeEligibility[applyForm.employee_id]?.effective_standard_multiplier ? (
+                    <Text style={{ fontSize: 11.5, color: colors.warning, fontWeight: '600' }}>
+                      {_t("Active rate:")} {Number(employeeEligibility[applyForm.employee_id].effective_standard_multiplier)}x {_t("weekday")} /{' '}
+                      {Number(employeeEligibility[applyForm.employee_id].effective_weekend_multiplier || 2)}x {_t("weekend")}
+                      {employeeEligibility[applyForm.employee_id].ot_hourly_rate_override
+                        ? ` · ${currency}${employeeEligibility[applyForm.employee_id].ot_hourly_rate_override}/hr`
+                        : ''}
+                    </Text>
+                  ) : null}
                 </>
               ) : isAdmin && employees.length > 0 ? (
                 <Text style={{ fontSize: 12, color: colors.danger }}>
@@ -742,10 +756,10 @@ export default function HRMSOvertimeScreen() {
                 </Text>
               ) : null}
 
-              <FieldInput
-                label={_t("Date (YYYY-MM-DD) *")}
+              <DatePickerField
+                label={_t("Date *")}
                 value={applyForm.date}
-                onChangeText={(v) => setApplyForm((p) => ({ ...p, date: v }))}
+                onChange={(v) => setApplyForm((p) => ({ ...p, date: v }))}
               />
               <FieldInput
                 label={_t("Overtime Hours *")}
@@ -755,19 +769,21 @@ export default function HRMSOvertimeScreen() {
               />
               <View style={{ flexDirection: 'row', gap: 8 }}>
                 <View style={{ flex: 1 }}>
-                  <FieldInput
+                  <TimePickerField
                     label={_t("Clock In (optional)")}
                     value={applyForm.clock_in}
-                    onChangeText={(v) => setApplyForm((p) => ({ ...p, clock_in: v }))}
-                    placeholder="18:30:00"
+                    includeSeconds
+                    clearable
+                    onChange={(v) => setApplyForm((p) => ({ ...p, clock_in: v }))}
                   />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <FieldInput
+                  <TimePickerField
                     label={_t("Clock Out (optional)")}
                     value={applyForm.clock_out}
-                    onChangeText={(v) => setApplyForm((p) => ({ ...p, clock_out: v }))}
-                    placeholder="21:00:00"
+                    includeSeconds
+                    clearable
+                    onChange={(v) => setApplyForm((p) => ({ ...p, clock_out: v }))}
                   />
                 </View>
               </View>

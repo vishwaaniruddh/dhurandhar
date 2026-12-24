@@ -34,6 +34,7 @@ import { apiFetch, getDefaultApiBaseUrl } from '../../../src/api/client';
 import { useTheme } from '../../../src/context/ThemeContext';
 import { useAuth } from '../../../src/context/AuthContext';
 import { Card, Badge, Button, FieldInput, KpiCard, SearchBar } from '../../../src/components/ui/Primitives';
+import { TimePickerField } from '../../../src/components/ui/DateTimePickerField';
 import {
   ATTENDANCE_STATUSES,
   MONTH_NAMES,
@@ -853,19 +854,25 @@ export default function HRMSAttendanceScreen() {
                           ))}
                         </ScrollView>
 
-                        <View style={{ flexDirection: 'row', gap: 6 }}>
+                        <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
                           <View style={{ flex: 1 }}>
-                            <FieldInput
+                            <TimePickerField
                               placeholder={_t("In 09:30")}
                               value={entry.clock_in}
-                              onChangeText={(v) => updateRowField(emp.id, { clock_in: v })}
+                              includeSeconds
+                              clearable
+                              compact
+                              onChange={(v) => updateRowField(emp.id, { clock_in: v })}
                             />
                           </View>
                           <View style={{ flex: 1 }}>
-                            <FieldInput
+                            <TimePickerField
                               placeholder={_t("Out 18:30")}
                               value={entry.clock_out}
-                              onChangeText={(v) => updateRowField(emp.id, { clock_out: v })}
+                              includeSeconds
+                              clearable
+                              compact
+                              onChange={(v) => updateRowField(emp.id, { clock_out: v })}
                             />
                           </View>
                           <View style={{ flex: 1.3 }}>

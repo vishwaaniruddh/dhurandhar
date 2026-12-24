@@ -425,14 +425,16 @@ const Overtime = () => {
             <Button
               size="sm"
               onClick={() => {
+                const defaultEmpId = eligibleEmployees[0]?.id || employees[0]?.id || '';
+                const empElig = employeeEligibility[defaultEmpId];
                 setClaimForm({
-                  employee_id: (eligibleEmployees[0]?.id || employees[0]?.id || ''),
+                  employee_id: defaultEmpId,
                   date: new Date().toISOString().split('T')[0],
                   clock_in: '18:30',
                   clock_out: '21:00',
                   overtime_hours: 2.5,
-                  ot_multiplier: settingsForm.ot_standard_multiplier || 1.5,
-                  hourly_rate: 0,
+                  ot_multiplier: empElig?.effective_standard_multiplier || settingsForm.ot_standard_multiplier || 1.5,
+                  hourly_rate: empElig?.ot_hourly_rate_override || 0,
                   reason: '',
                   auto_approve: isHRMSAdmin
                 });
@@ -902,21 +904,41 @@ const Overtime = () => {
               <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">{_t("Employee *")}</label>
               <Select
                 value={claimForm.employee_id}
-                onChange={e => setClaimForm({ ...claimForm, employee_id: e.target.value })}
+                onChange={e => {
+                  const eid = e.target.value;
+                  const elig = employeeEligibility[eid];
+                  setClaimForm(prev => ({
+                    ...prev,
+                    employee_id: eid,
+                    ot_multiplier: elig?.effective_standard_multiplier || settingsForm.ot_standard_multiplier || 1.5,
+                    hourly_rate: elig?.ot_hourly_rate_override || 0,
+                  }));
+                }}
                 required
               >
                 <option value="">{_t("Select Employee")}</option>
                 {employees.map(emp => {
                   const elig = employeeEligibility[emp.id];
                   const isInelig = elig && elig.eligible === false;
+                  const multTag = elig?.effective_standard_multiplier ? ` · ${Number(elig.effective_standard_multiplier)}x OT` : '';
                   return (
                     <option key={emp.id} value={emp.id} disabled={isInelig}>
-                      {emp.first_name} {emp.last_name} ({emp.emp_code} - {emp.department_name || 'Staff'})
+                      {emp.first_name} {emp.last_name} ({emp.emp_code} - {emp.department_name || 'Staff'}){multTag}
                       {isInelig ? ` — [Ineligible: ${elig.reason_code}]` : ''}
                     </option>
                   );
                 })}
               </Select>
+              {claimForm.employee_id && employeeEligibility[claimForm.employee_id]?.effective_standard_multiplier && (
+                <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-1 font-medium">
+                  {_t('Active rate:')}{' '}
+                  {Number(employeeEligibility[claimForm.employee_id].effective_standard_multiplier)}x weekday /{' '}
+                  {Number(employeeEligibility[claimForm.employee_id].effective_weekend_multiplier || 2.0)}x weekend
+                  {employeeEligibility[claimForm.employee_id].ot_hourly_rate_override
+                    ? ` · ₹${employeeEligibility[claimForm.employee_id].ot_hourly_rate_override}/hr fixed`
+                    : ''}
+                </p>
+              )}
             </div>
           )}
 

@@ -812,7 +812,7 @@ export default function TicketDetail() {
                   <div style={{ background: 'rgba(255,255,255,0.01)', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', padding: '16px' }}>
                     <h4 style={{ margin: '0 0 12px', fontSize: '13px', color: 'var(--text-secondary)' }}>{_t("Suggest / Update Visit Date & Time")}</h4>
                     <div className="form-group" style={{ marginBottom: '12px' }}>
-                      <input type="datetime-local" className="form-control" value={scheduledVisitAt} onChange={e => setScheduledVisitAt(e.target.value)} />
+                      <input type="datetime-local" className="form-control" style={{ cursor: 'pointer' }} onClick={e => { try { e.currentTarget.showPicker?.(); } catch {} }} onKeyDown={e => { if (!['Tab', 'Escape', 'Enter'].includes(e.key)) e.preventDefault(); }} value={scheduledVisitAt} onChange={e => setScheduledVisitAt(e.target.value)} />
                     </div>
                     <button onClick={() => handleUpdateSchedule(null)} disabled={submittingSchedule} className="modal-btn secondary" style={{ height: '34px', minHeight: 0, fontSize: '12.5px', width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                       {submittingSchedule ? _t("Updating...") : _t("Save Visit Schedule")}

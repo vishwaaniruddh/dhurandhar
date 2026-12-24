@@ -11,7 +11,7 @@ import {
   Download, Trash2, CheckSquare, Square, ArrowRightLeft,
   UserMinus, Printer, CheckCircle2, AlertCircle, RefreshCw,
   ExternalLink, ShieldCheck, Users, UserCheck, Clock, Check,
-  IndianRupee, Calculator, GitMerge
+  IndianRupee, Calculator, GitMerge, SlidersHorizontal
 } from 'lucide-react';
 import { Card, CardContent } from '../../../components/ui/card';
 import { Badge } from '../../../components/ui/badge';
@@ -1511,15 +1511,26 @@ const Employees = () => {
                           <Eye className="h-3.5 w-3.5" />
                         </Button>
                         {isManagementRole(activeRole) && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => openEditModal(emp)}
-                            className="h-7 w-7 text-neutral-500 hover:text-neutral-900 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:text-neutral-100 dark:hover:bg-neutral-800"
-                            title={_t("Edit Profile")}
-                          >
-                            <Edit3 className="h-3.5 w-3.5" />
-                          </Button>
+                          <>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => openEditModal(emp)}
+                              className="h-7 w-7 text-neutral-500 hover:text-neutral-900 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:text-neutral-100 dark:hover:bg-neutral-800"
+                              title={_t("Quick Edit Profile")}
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => navigate(`/feature/hrms/employees/${emp.id}`)}
+                              className="h-7 w-7 text-neutral-500 hover:text-indigo-600 hover:bg-indigo-50 dark:text-neutral-400 dark:hover:text-indigo-400 dark:hover:bg-indigo-950/40"
+                              title={_t("Employee Settings & Controls")}
+                            >
+                              <SlidersHorizontal className="h-3.5 w-3.5" />
+                            </Button>
+                          </>
                         )}
                       </div>
                     </td>
@@ -2611,7 +2622,15 @@ const Employees = () => {
 
               {/* Drawer Footer Actions */}
               {isManagementRole(activeRole) && (
-                <div className="p-3.5 border-t border-neutral-200 dark:border-neutral-800 bg-neutral-50/90 dark:bg-neutral-900 flex justify-end">
+                <div className="p-3.5 border-t border-neutral-200 dark:border-neutral-800 bg-neutral-50/90 dark:bg-neutral-900 flex justify-between gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => { setShowDrawer(false); navigate(`/feature/hrms/employees/${selectedEmployee.id}`); }}
+                    className="gap-1.5 text-xs font-semibold"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" /> {_t("Employee Settings")}
+                  </Button>
                   <Button
                     size="sm"
                     onClick={() => { setShowDrawer(false); openEditModal(selectedEmployee); }}

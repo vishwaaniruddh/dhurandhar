@@ -23,12 +23,14 @@ import {
   Award,
   Plus,
   UserCheck,
+  SlidersHorizontal,
 } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { apiFetch, getDefaultApiBaseUrl } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { Card, Badge, Button, FieldInput, KeyboardModal } from '../ui/Primitives';
+import { DatePickerField } from '../ui/DateTimePickerField';
 import {
   DOC_CATEGORIES,
   formatMoney,
@@ -508,6 +510,16 @@ export const EmployeeDetailModal: React.FC<Props> = ({
                 ) : null}
                 {isAdmin ? (
                   <View style={{ flexDirection: 'row', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
+                    <Button
+                      title={_t("Settings")}
+                      variant="outline"
+                      icon={<SlidersHorizontal size={14} color={colors.accent} />}
+                      onPress={() => {
+                        onClose();
+                        router.push({ pathname: '/(app)/hrms/employee-settings', params: { id: String(activeEmp.id) } } as any);
+                      }}
+                      style={{ flex: 1, minWidth: 110, borderColor: colors.accent }}
+                    />
                     <Button
                       title={_t("Edit Profile")}
                       variant="outline"
@@ -1041,10 +1053,10 @@ export const EmployeeDetailModal: React.FC<Props> = ({
                   ))}
               </ScrollView>
 
-              <FieldInput
-                label={_t("Effective Date (YYYY-MM-DD)")}
+              <DatePickerField
+                label={_t("Effective Date")}
                 value={transferForm.transfer_date}
-                onChangeText={(v) => setTransferForm((p) => ({ ...p, transfer_date: v }))}
+                onChange={(v) => setTransferForm((p) => ({ ...p, transfer_date: v }))}
               />
               <FieldInput
                 label={_t("Reason / Remarks")}
@@ -1067,10 +1079,10 @@ export const EmployeeDetailModal: React.FC<Props> = ({
               </TouchableOpacity>
             </View>
             <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12 }}>
-              <FieldInput
-                label={_t("Resignation Date (YYYY-MM-DD)")}
+              <DatePickerField
+                label={_t("Resignation Date")}
                 value={resignForm.resignation_date}
-                onChangeText={(v) => setResignForm((p) => ({ ...p, resignation_date: v }))}
+                onChange={(v) => setResignForm((p) => ({ ...p, resignation_date: v }))}
               />
               <FieldInput
                 label={_t("Notice Period (Days)")}
@@ -1078,10 +1090,11 @@ export const EmployeeDetailModal: React.FC<Props> = ({
                 onChangeText={(v) => setResignForm((p) => ({ ...p, notice_period_days: v }))}
                 keyboardType="numeric"
               />
-              <FieldInput
-                label={_t("Requested Last Day (optional YYYY-MM-DD)")}
+              <DatePickerField
+                label={_t("Requested Last Day (optional)")}
                 value={resignForm.requested_last_date}
-                onChangeText={(v) => setResignForm((p) => ({ ...p, requested_last_date: v }))}
+                clearable
+                onChange={(v) => setResignForm((p) => ({ ...p, requested_last_date: v }))}
               />
               <FieldInput
                 label={_t("Reason")}

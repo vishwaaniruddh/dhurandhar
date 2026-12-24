@@ -28,6 +28,7 @@ import {
   KeyboardModal,
   SearchBar,
 } from '../../../src/components/ui/Primitives';
+import { DatePickerField } from '../../../src/components/ui/DateTimePickerField';
 import {
   normalizeStage,
   getLeadPhone,
@@ -741,7 +742,7 @@ export default function ClosedDealsScreen() {
 
                 <View style={{ flexDirection: 'row', gap: 8 }}>
                   <View style={{ flex: 1 }}>
-                    <FieldInput label={_t("Date (YYYY-MM-DD) *")} value={payDate} onChangeText={setPayDate} />
+                    <DatePickerField label={_t("Payment Date *")} value={payDate} onChange={setPayDate} />
                   </View>
                   <View style={{ flex: 1 }}>
                     <FieldInput

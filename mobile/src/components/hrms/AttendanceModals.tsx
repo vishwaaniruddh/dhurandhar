@@ -13,6 +13,7 @@ import { apiFetch, getDefaultApiBaseUrl } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { Card, Badge, Button, FieldInput, KeyboardModal } from '../ui/Primitives';
+import { TimePickerField } from '../ui/DateTimePickerField';
 import { getLocalDateString, parseCsvText } from '../../constants/hrms';
 import { exportCsvContent, notify, shareTextOrCopy } from '../../utils/feedback';
 import { useI18n } from '../../i18n/I18nContext';
@@ -167,17 +168,19 @@ export const AttendanceSettingsModal: React.FC<{
               <>
                 <View style={{ flexDirection: 'row', gap: 8 }}>
                   <View style={{ flex: 1 }}>
-                    <FieldInput
-                      label={_t("Shift Start (HH:MM:SS)")}
+                    <TimePickerField
+                      label={_t("Shift Start")}
                       value={form.shift_start}
-                      onChangeText={(v) => setForm((p) => ({ ...p, shift_start: v }))}
+                      includeSeconds
+                      onChange={(v) => setForm((p) => ({ ...p, shift_start: v }))}
                     />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <FieldInput
-                      label={_t("Shift End (HH:MM:SS)")}
+                    <TimePickerField
+                      label={_t("Shift End")}
                       value={form.shift_end}
-                      onChangeText={(v) => setForm((p) => ({ ...p, shift_end: v }))}
+                      includeSeconds
+                      onChange={(v) => setForm((p) => ({ ...p, shift_end: v }))}
                     />
                   </View>
                 </View>

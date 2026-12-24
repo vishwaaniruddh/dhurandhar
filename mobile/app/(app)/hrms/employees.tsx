@@ -22,6 +22,7 @@ import {
   GitMerge,
   ShieldCheck,
   X,
+  SlidersHorizontal,
 } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { apiFetch } from '../../../src/api/client';
@@ -979,26 +980,45 @@ export default function HRMSEmployeesScreen() {
                   </TouchableOpacity>
                 ) : null}
                 {isAdmin ? (
-                  <TouchableOpacity
-                    activeOpacity={0.78}
-                    onPress={() => {
-                      setEditingEmp(item);
-                      setFormOpen(true);
-                    }}
-                    accessibilityLabel={_t("Edit")}
-                    style={{
-                      width: 36,
-                      height: 36,
-                      borderRadius: 10,
-                      backgroundColor: colors.cardMuted,
-                      borderWidth: 1,
-                      borderColor: colors.border,
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    <Edit3 size={15} color={colors.text} />
-                  </TouchableOpacity>
+                  <>
+                    <TouchableOpacity
+                      activeOpacity={0.78}
+                      onPress={() => {
+                        setEditingEmp(item);
+                        setFormOpen(true);
+                      }}
+                      accessibilityLabel={_t("Edit")}
+                      style={{
+                        width: 36,
+                        height: 36,
+                        borderRadius: 10,
+                        backgroundColor: colors.cardMuted,
+                        borderWidth: 1,
+                        borderColor: colors.border,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <Edit3 size={15} color={colors.text} />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      activeOpacity={0.78}
+                      onPress={() => router.push({ pathname: '/(app)/hrms/employee-settings', params: { id: String(item.id) } } as any)}
+                      accessibilityLabel={_t("Settings")}
+                      style={{
+                        width: 36,
+                        height: 36,
+                        borderRadius: 10,
+                        backgroundColor: colors.cardMuted,
+                        borderWidth: 1,
+                        borderColor: colors.border,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <SlidersHorizontal size={15} color={colors.accent} />
+                    </TouchableOpacity>
+                  </>
                 ) : null}
                 <TouchableOpacity
                   activeOpacity={0.78}
