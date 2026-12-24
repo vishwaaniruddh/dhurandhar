@@ -81,6 +81,8 @@ export default function HRMSOvertimeScreen() {
   });
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [myEligibility, setMyEligibility] = useState<any>(null);
+  const [employeeEligibility, setEmployeeEligibility] = useState<Record<string, any>>({});
   const [otSettings, setOtSettings] = useState({
     overtime_threshold: '9.0',
     ot_min_minutes: '30',
@@ -88,24 +90,36 @@ export default function HRMSOvertimeScreen() {
     ot_weekend_holiday_multiplier: '2.0',
     ot_calculation_basis: 'basic',
     ot_auto_detect: true,
+    ot_enabled: true,
+    allow_self_claim: true,
+    exclude_probation: true,
+    exclude_vendor_contractors: true,
+    allowed_employment_types: 'Full-time',
+    max_daily_ot_hours: '6.0',
+    max_monthly_ot_hours: '40.0',
+    min_tenure_days: '0',
   });
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
       const qs = `month=${month}&year=${year}${statusFilter !== 'All' ? `&status=${statusFilter}` : ''}`;
-      const [recRes, sumRes, empRes, setRes] = await Promise.all([
+      const [recRes, sumRes, empRes, polRes] = await Promise.all([
         apiFetch(`/hrms/overtime?${qs}`).catch(() => ({ success: false })),
         apiFetch(`/hrms/overtime?action=summary&month=${month}&year=${year}`).catch(() => ({ success: false })),
-        isAdmin ? apiFetch('/hrms/employees?status=Active').catch(() => ({ success: false })) : Promise.resolve({ success: false }),
-        isAdmin ? apiFetch('/hrms/attendance/settings').catch(() => ({ success: false })) : Promise.resolve({ success: false }),
+        isAdmin ? apiFetch('/hrms/employees').catch(() => ({ success: false })) : Promise.resolve({ success: false }),
+        apiFetch('/hrms/overtime?action=policy').catch(() => ({ success: false })),
       ]);
 
       if (recRes?.success && Array.isArray(recRes.data)) setRecords(recRes.data);
       if (sumRes?.success && sumRes.data) setSummary(sumRes.data);
-      if ((empRes as any)?.success && Array.isArray((empRes as any).data)) setEmployees((empRes as any).data);
-      if ((setRes as any)?.success && (setRes as any).data) {
-        const s = (setRes as any).data;
+      if ((empRes as any)?.success && Array.isArray((empRes as any).data)) {
+        setEmployees((empRes as any).data.filter((e: any) => !['Resigned', 'Terminated'].includes(e.status)));
+      }
+      if ((polRes as any)?.success && (polRes as any).data) {
+        const s = (polRes as any).data;
+        setMyEligibility((polRes as any).my_eligibility || null);
+        setEmployeeEligibility((polRes as any).employee_eligibility || {});
         setOtSettings({
           overtime_threshold: String(s.overtime_threshold ?? '9.0'),
           ot_min_minutes: String(s.ot_min_minutes ?? '30'),
@@ -113,6 +127,14 @@ export default function HRMSOvertimeScreen() {
           ot_weekend_holiday_multiplier: String(s.ot_weekend_holiday_multiplier ?? '2.0'),
           ot_calculation_basis: s.ot_calculation_basis || 'basic',
           ot_auto_detect: Boolean(s.ot_auto_detect ?? true),
+          ot_enabled: s.ot_enabled !== false,
+          allow_self_claim: s.allow_self_claim !== false,
+          exclude_probation: s.exclude_probation !== false,
+          exclude_vendor_contractors: s.exclude_vendor_contractors !== false,
+          allowed_employment_types: String(s.allowed_employment_types ?? 'Full-time'),
+          max_daily_ot_hours: String(s.max_daily_ot_hours ?? '6.0'),
+          max_monthly_ot_hours: String(s.max_monthly_ot_hours ?? '40.0'),
+          min_tenure_days: String(s.min_tenure_days ?? '0'),
         });
       }
     } finally {
@@ -256,7 +278,7 @@ export default function HRMSOvertimeScreen() {
   const handleSaveRules = async () => {
     setSaving(true);
     try {
-      const res = await apiFetch('/hrms/attendance/settings', {
+      const res = await apiFetch('/hrms/overtime?action=policy', {
         method: 'POST',
         body: JSON.stringify({
           overtime_threshold: parseFloat(otSettings.overtime_threshold) || 9.0,
@@ -265,11 +287,20 @@ export default function HRMSOvertimeScreen() {
           ot_weekend_holiday_multiplier: parseFloat(otSettings.ot_weekend_holiday_multiplier) || 2.0,
           ot_calculation_basis: otSettings.ot_calculation_basis,
           ot_auto_detect: otSettings.ot_auto_detect ? 1 : 0,
+          ot_enabled: otSettings.ot_enabled ? 1 : 0,
+          allow_self_claim: otSettings.allow_self_claim ? 1 : 0,
+          exclude_probation: otSettings.exclude_probation ? 1 : 0,
+          exclude_vendor_contractors: otSettings.exclude_vendor_contractors ? 1 : 0,
+          allowed_employment_types: otSettings.allowed_employment_types,
+          max_daily_ot_hours: parseFloat(otSettings.max_daily_ot_hours) || 0,
+          max_monthly_ot_hours: parseFloat(otSettings.max_monthly_ot_hours) || 0,
+          min_tenure_days: parseInt(otSettings.min_tenure_days, 10) || 0,
         }),
       });
       if (res.success) {
-        notify(_t("Saved"), _t("OT rules updated."));
+        notify(_t("Saved"), _t("Overtime policy and rules updated."));
         setSettingsOpen(false);
+        loadData();
       } else {
         notify(_t("Error"), res.error || 'Failed saving rules.');
       }
@@ -277,6 +308,16 @@ export default function HRMSOvertimeScreen() {
       setSaving(false);
     }
   };
+
+  const canClaimOt =
+    isAdmin ||
+    (otSettings.ot_enabled &&
+      otSettings.allow_self_claim &&
+      (!myEligibility || Boolean(myEligibility.eligible)));
+
+  const eligibleEmployees = useMemo(() => {
+    return employees.filter((e) => employeeEligibility[String(e.id)]?.eligible !== false);
+  }, [employees, employeeEligibility]);
 
   const totalHours = Number(summary.total_hours ?? records.reduce((a, r) => a + (parseFloat(r.overtime_hours) || 0), 0));
   const pendingCount = Number(summary.pending_count ?? records.filter((r) => r.status === 'Pending').length);
@@ -341,25 +382,43 @@ export default function HRMSOvertimeScreen() {
           ) : null}
         </View>
 
+        {!isAdmin && !canClaimOt ? (
+          <Card accentColor={colors.warning} style={{ backgroundColor: colors.warningBg, borderColor: colors.warningBorder, gap: 4 }}>
+            <Text style={{ fontSize: 12.5, fontWeight: '800', color: colors.text }}>
+              {_t('Overtime Claims Restricted')}
+            </Text>
+            <Text style={{ fontSize: 11.5, color: colors.textMuted, lineHeight: 16 }}>
+              {myEligibility && !myEligibility.eligible
+                ? myEligibility.reason
+                : !otSettings.ot_enabled
+                  ? _t('Overtime module is disabled under company policy.')
+                  : _t('Self-claims are disabled. Overtime is tracked via HR/attendance.')}
+            </Text>
+          </Card>
+        ) : null}
+
         {/* Top Action Strip */}
         <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-          <Button
-            title={_t("Claim / Log OT")}
-            style={{ flex: 1, height: 38, paddingHorizontal: 12, backgroundColor: colors.accent }}
-            icon={<Plus size={14} color="#ffffff" />}
-            onPress={() => {
-              setApplyForm({
-                employee_id: employees[0]?.id ? String(employees[0].id) : '',
-                date: getLocalDateString(),
-                overtime_hours: '2.0',
-                clock_in: '',
-                clock_out: '',
-                reason: '',
-                auto_approve: false,
-              });
-              setApplyOpen(true);
-            }}
-          />
+          {canClaimOt ? (
+            <Button
+              title={_t("Claim / Log OT")}
+              style={{ flex: 1, height: 38, paddingHorizontal: 12, backgroundColor: colors.accent }}
+              icon={<Plus size={14} color="#ffffff" />}
+              onPress={() => {
+                const defaultEmp = eligibleEmployees[0] || employees[0];
+                setApplyForm({
+                  employee_id: defaultEmp?.id ? String(defaultEmp.id) : '',
+                  date: getLocalDateString(),
+                  overtime_hours: '2.0',
+                  clock_in: '',
+                  clock_out: '',
+                  reason: '',
+                  auto_approve: false,
+                });
+                setApplyOpen(true);
+              }}
+            />
+          ) : null}
           {isAdmin ? (
             <Button
               title={_t("Auto-Detect")}
@@ -662,11 +721,11 @@ export default function HRMSOvertimeScreen() {
               </TouchableOpacity>
             </View>
             <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 10, paddingBottom: 16 }}>
-              {isAdmin && employees.length > 0 ? (
+              {isAdmin && eligibleEmployees.length > 0 ? (
                 <>
-                  <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textMuted }}>{_t("EMPLOYEE *")}</Text>
+                  <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textMuted }}>{_t("ELIGIBLE EMPLOYEE *")}</Text>
                   <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-                    {employees.map((e) => (
+                    {eligibleEmployees.map((e) => (
                       <Button
                         key={e.id}
                         title={`${e.first_name} ${e.last_name}`}
@@ -677,6 +736,10 @@ export default function HRMSOvertimeScreen() {
                     ))}
                   </ScrollView>
                 </>
+              ) : isAdmin && employees.length > 0 ? (
+                <Text style={{ fontSize: 12, color: colors.danger }}>
+                  {_t("No employees currently match Overtime Policy eligibility rules.")}
+                </Text>
               ) : null}
 
               <FieldInput
@@ -827,7 +890,67 @@ export default function HRMSOvertimeScreen() {
                   />
                 </View>
               </View>
-              <Button title={_t("Save OT Rules")} loading={saving} onPress={handleSaveRules} />
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <View style={{ flex: 1 }}>
+                  <FieldInput
+                    label={_t("Max Daily OT (hrs)")}
+                    value={otSettings.max_daily_ot_hours}
+                    onChangeText={(v) => setOtSettings((p) => ({ ...p, max_daily_ot_hours: v }))}
+                    keyboardType="decimal-pad"
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <FieldInput
+                    label={_t("Monthly Cap (hrs)")}
+                    value={otSettings.max_monthly_ot_hours}
+                    onChangeText={(v) => setOtSettings((p) => ({ ...p, max_monthly_ot_hours: v }))}
+                    keyboardType="decimal-pad"
+                  />
+                </View>
+              </View>
+              {[
+                { key: 'ot_enabled', label: 'Enable Overtime Module' },
+                { key: 'allow_self_claim', label: 'Allow Employee Self-Claim' },
+                { key: 'exclude_probation', label: 'Block Probation Employees' },
+                { key: 'exclude_vendor_contractors', label: 'Block Vendor / Contractor Staff' },
+              ].map((sw) => (
+                <View key={sw.key} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text style={{ fontSize: 12.5, fontWeight: '600', color: colors.text, flex: 1 }}>{_t(sw.label)}</Text>
+                  <Switch
+                    value={Boolean((otSettings as any)[sw.key])}
+                    onValueChange={(v) => setOtSettings((p) => ({ ...p, [sw.key]: v }))}
+                  />
+                </View>
+              ))}
+              <View style={{ gap: 6 }}>
+                <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.textMuted }}>{_t('Eligible Employment Types')}</Text>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                  {['Full-time', 'Part-time', 'Contract', 'Intern'].map((tName) => {
+                    const list = (otSettings.allowed_employment_types || '').split(',').map((x) => x.trim()).filter(Boolean);
+                    const active = list.some((x) => x.toLowerCase() === tName.toLowerCase());
+                    return (
+                      <TouchableOpacity
+                        key={tName}
+                        onPress={() => {
+                          const next = active ? list.filter((x) => x.toLowerCase() !== tName.toLowerCase()) : [...list, tName];
+                          setOtSettings((p) => ({ ...p, allowed_employment_types: next.join(',') }));
+                        }}
+                        style={{
+                          paddingHorizontal: 10,
+                          paddingVertical: 5,
+                          borderRadius: 999,
+                          borderWidth: 1,
+                          borderColor: active ? colors.accent : colors.border,
+                          backgroundColor: active ? colors.accent : 'transparent',
+                        }}
+                      >
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: active ? '#ffffff' : colors.text }}>{tName}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
+              <Button title={_t("Save OT Policy & Rules")} loading={saving} onPress={handleSaveRules} />
             </ScrollView>
           </Card>
       </KeyboardModal>

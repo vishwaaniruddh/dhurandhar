@@ -86,14 +86,27 @@ const Overtime = () => {
     reviewer_notes: ''
   });
 
-  // Settings Form State
+  // Settings & Eligibility Policy Form State
+  const [myEligibility, setMyEligibility] = useState(null);
+  const [employeeEligibility, setEmployeeEligibility] = useState({});
+  const [deptObjects, setDeptObjects] = useState([]);
   const [settingsForm, setSettingsForm] = useState({
     overtime_threshold: 9.0,
     ot_calculation_basis: 'basic',
     ot_standard_multiplier: 1.5,
     ot_weekend_holiday_multiplier: 2.0,
     ot_min_minutes: 30,
-    ot_auto_detect: 1
+    ot_auto_detect: 1,
+    ot_enabled: true,
+    allow_self_claim: true,
+    exclude_probation: true,
+    exclude_vendor_contractors: true,
+    allowed_employment_types: 'Full-time',
+    excluded_roles: '',
+    eligible_department_ids: '',
+    min_tenure_days: 0,
+    max_daily_ot_hours: 6.0,
+    max_monthly_ot_hours: 40.0,
   });
 
   // Fetch summary and records
@@ -122,33 +135,58 @@ const Overtime = () => {
       .finally(() => setLoading(false));
   }, [tenantId, selectedMonth, selectedYear, statusFilter, toast]);
 
-  // Fetch active employees & settings
-  useEffect(() => {
-    fetch(`${apiBaseUrl}/hrms/employees?tenant_id=${tenantId}&status=Active`)
+  // Fetch active employees & policy/settings
+  const fetchEmployeesAndPolicy = useCallback(() => {
+    fetch(`${apiBaseUrl}/hrms/employees?tenant_id=${tenantId}`)
       .then(r => r.json())
       .then(data => {
         if (data.success) {
-          setEmployees(data.data || []);
-          const depts = Array.from(new Set(data.data.map(e => e.department_name).filter(Boolean)));
+          const list = (data.data || []).filter(e => !['Resigned', 'Terminated'].includes(e.status));
+          setEmployees(list);
+          const depts = Array.from(new Set(list.map(e => e.department_name).filter(Boolean)));
           setDepartments(depts);
+          const deptMap = {};
+          list.forEach(e => {
+            if (e.department_id && e.department_name) {
+              deptMap[e.department_id] = e.department_name;
+            }
+          });
+          setDeptObjects(Object.entries(deptMap).map(([id, name]) => ({ id: String(id), name })));
         }
       });
 
-    fetch(`${apiBaseUrl}/hrms/attendance/settings?tenant_id=${tenantId}`)
+    fetch(`${apiBaseUrl}/hrms/overtime?action=policy&tenant_id=${tenantId}`)
       .then(r => r.json())
       .then(data => {
         if (data.success && data.data) {
+          const p = data.data;
           setSettingsForm({
-            overtime_threshold: parseFloat(data.data.overtime_threshold || 9.0),
-            ot_calculation_basis: data.data.ot_calculation_basis || 'basic',
-            ot_standard_multiplier: parseFloat(data.data.ot_standard_multiplier || 1.5),
-            ot_weekend_holiday_multiplier: parseFloat(data.data.ot_weekend_holiday_multiplier || 2.0),
-            ot_min_minutes: parseInt(data.data.ot_min_minutes || 30),
-            ot_auto_detect: parseInt(data.data.ot_auto_detect || 1)
+            overtime_threshold: parseFloat(p.overtime_threshold ?? 9.0),
+            ot_calculation_basis: p.ot_calculation_basis || 'basic',
+            ot_standard_multiplier: parseFloat(p.ot_standard_multiplier ?? 1.5),
+            ot_weekend_holiday_multiplier: parseFloat(p.ot_weekend_holiday_multiplier ?? 2.0),
+            ot_min_minutes: parseInt(p.ot_min_minutes ?? 30, 10),
+            ot_auto_detect: p.ot_auto_detect ? 1 : 0,
+            ot_enabled: p.ot_enabled !== false,
+            allow_self_claim: p.allow_self_claim !== false,
+            exclude_probation: p.exclude_probation !== false,
+            exclude_vendor_contractors: p.exclude_vendor_contractors !== false,
+            allowed_employment_types: p.allowed_employment_types ?? 'Full-time',
+            excluded_roles: p.excluded_roles ?? '',
+            eligible_department_ids: p.eligible_department_ids ?? '',
+            min_tenure_days: parseInt(p.min_tenure_days ?? 0, 10),
+            max_daily_ot_hours: parseFloat(p.max_daily_ot_hours ?? 6.0),
+            max_monthly_ot_hours: parseFloat(p.max_monthly_ot_hours ?? 40.0),
           });
+          setMyEligibility(data.my_eligibility || null);
+          setEmployeeEligibility(data.employee_eligibility || {});
         }
       });
   }, [tenantId]);
+
+  useEffect(() => {
+    fetchEmployeesAndPolicy();
+  }, [fetchEmployeesAndPolicy]);
 
   useEffect(() => {
     fetchOvertimeData();
@@ -277,22 +315,23 @@ const Overtime = () => {
     }
   };
 
-  // Save Settings
+  // Save Overtime Policy & Rates
   const handleSaveSettings = async (e) => {
     e.preventDefault();
     setSubmitting(true);
     try {
-      const res = await fetch(`${apiBaseUrl}/hrms/attendance/settings`, {
+      const res = await fetch(`${apiBaseUrl}/hrms/overtime?action=policy&tenant_id=${tenantId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...settingsForm, tenant_id: tenantId })
       });
       const data = await res.json();
       if (data.success) {
-        toast.success(_t("Overtime calculation rules updated."));
+        toast.success(data.message || _t("Overtime policy and calculation rules saved."));
         setShowSettingsModal(false);
+        fetchEmployeesAndPolicy();
       } else {
-        toast.error(data.error || 'Failed to save settings.');
+        toast.error(data.error || 'Failed to save policy.');
       }
     } catch {
       toast.error(_t("Connection error saving settings."));
@@ -300,6 +339,16 @@ const Overtime = () => {
       setSubmitting(false);
     }
   };
+
+  const canCurrentUserClaimOt =
+    isHRMSAdmin ||
+    (Boolean(settingsForm.ot_enabled) &&
+      Boolean(settingsForm.allow_self_claim) &&
+      (!myEligibility || Boolean(myEligibility.eligible)));
+
+  const eligibleEmployees = useMemo(() => {
+    return employees.filter(e => employeeEligibility[e.id]?.eligible !== false);
+  }, [employees, employeeEligibility]);
 
   // Filtered rows
   const filteredRecords = useMemo(() => {
@@ -367,34 +416,67 @@ const Overtime = () => {
                 className="h-8 text-xs gap-1.5 px-3 border-neutral-200/80 dark:border-neutral-800"
               >
                 <Settings className="h-3.5 w-3.5 text-neutral-500" />
-                {_t("OT Rates & Rules")}
+                {_t("OT Policy & Rules")}
               </Button>
             </>
           )}
 
-          <Button
-            size="sm"
-            onClick={() => {
-              setClaimForm({
-                employee_id: employees[0]?.id || '',
-                date: new Date().toISOString().split('T')[0],
-                clock_in: '18:30',
-                clock_out: '21:00',
-                overtime_hours: 2.5,
-                ot_multiplier: 1.5,
-                hourly_rate: 0,
-                reason: '',
-                auto_approve: isHRMSAdmin
-              });
-              setShowApplyModal(true);
-            }}
-            className="h-8 text-xs gap-1.5 px-3 bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 font-semibold shadow-xs"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            {_t("Claim / Log Overtime")}
-          </Button>
+          {canCurrentUserClaimOt && (
+            <Button
+              size="sm"
+              onClick={() => {
+                setClaimForm({
+                  employee_id: (eligibleEmployees[0]?.id || employees[0]?.id || ''),
+                  date: new Date().toISOString().split('T')[0],
+                  clock_in: '18:30',
+                  clock_out: '21:00',
+                  overtime_hours: 2.5,
+                  ot_multiplier: settingsForm.ot_standard_multiplier || 1.5,
+                  hourly_rate: 0,
+                  reason: '',
+                  auto_approve: isHRMSAdmin
+                });
+                setShowApplyModal(true);
+              }}
+              className="h-8 text-xs gap-1.5 px-3 bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 font-semibold shadow-xs"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {_t("Claim / Log Overtime")}
+            </Button>
+          )}
         </div>
       </div>
+
+      {/* Policy Eligibility Notice Banner */}
+      {!isHRMSAdmin && !canCurrentUserClaimOt && (
+        <div className="p-3.5 rounded-xl border border-amber-200 bg-amber-50/70 dark:border-amber-800/60 dark:bg-amber-950/30 flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200">
+          <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+          <div>
+            <span className="font-semibold">{_t("Overtime Claims Restricted")}: </span>
+            <span>
+              {myEligibility && !myEligibility.eligible
+                ? myEligibility.reason
+                : !settingsForm.ot_enabled
+                  ? _t("Overtime module is disabled under organization policy.")
+                  : _t("Self-claims are disabled. Approved overtime is logged automatically via attendance punches or HR.")}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {isHRMSAdmin && (
+        <div className="p-3 rounded-xl border border-neutral-200/80 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-900/60 flex flex-wrap items-center gap-2 text-[11px] text-neutral-600 dark:text-neutral-300">
+          <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0" />
+          <span className="font-semibold">{_t("Active OT Policy")}:</span>
+          <span>{settingsForm.exclude_probation ? _t("Probation Blocked") : _t("Probation Allowed")}</span>
+          <span>·</span>
+          <span>{settingsForm.exclude_vendor_contractors ? _t("Vendor/Contractors Blocked") : _t("Vendor/Contractors Allowed")}</span>
+          <span>·</span>
+          <span>{_t("Allowed Types")}: {settingsForm.allowed_employment_types || _t("All")}</span>
+          <span>·</span>
+          <span>{_t("Caps")}: {settingsForm.max_daily_ot_hours || '∞'}h/day, {settingsForm.max_monthly_ot_hours || '∞'}h/mo</span>
+        </div>
+      )}
 
       {/* KPI Cards Row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -824,11 +906,16 @@ const Overtime = () => {
                 required
               >
                 <option value="">{_t("Select Employee")}</option>
-                {employees.map(emp => (
-                  <option key={emp.id} value={emp.id}>
-                    {emp.first_name} {emp.last_name} ({emp.emp_code} - {emp.department_name || 'Staff'})
-                  </option>
-                ))}
+                {employees.map(emp => {
+                  const elig = employeeEligibility[emp.id];
+                  const isInelig = elig && elig.eligible === false;
+                  return (
+                    <option key={emp.id} value={emp.id} disabled={isInelig}>
+                      {emp.first_name} {emp.last_name} ({emp.emp_code} - {emp.department_name || 'Staff'})
+                      {isInelig ? ` — [Ineligible: ${elig.reason_code}]` : ''}
+                    </option>
+                  );
+                })}
               </Select>
             </div>
           )}
@@ -992,19 +1079,214 @@ const Overtime = () => {
         </form>
       </Dialog>
 
-      {/* OVERTIME RULES & SHIFT SETTINGS MODAL */}
-      <Dialog open={showSettingsModal} onClose={() => setShowSettingsModal(false)} maxWidth="max-w-lg">
+      {/* OVERTIME ELIGIBILITY POLICY & CALCULATION RULES MODAL */}
+      <Dialog open={showSettingsModal} onClose={() => setShowSettingsModal(false)} maxWidth="max-w-2xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base font-semibold text-neutral-900 dark:text-neutral-100">
             <Settings className="h-5 w-5 text-neutral-600" />
-            {_t("Overtime Rules & Multipliers")}
+            {_t("Overtime Eligibility Policy & Rate Rules")}
           </DialogTitle>
           <DialogDescription className="text-xs text-neutral-500">
-            {_t("Configure default threshold hours, rate multipliers, and payroll calculation logic.")}
+            {_t("Control who is eligible to log or earn overtime (excluding probation, vendor/contractor staff, etc.) and configure calculation rates.")}
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSaveSettings} className="space-y-4 mt-2">
+        <form onSubmit={handleSaveSettings} className="space-y-4 mt-2 max-h-[72vh] overflow-y-auto pr-1">
+          {/* Section 1: Eligibility Policy */}
+          <div className="p-3.5 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50/60 dark:bg-neutral-900/50 space-y-3">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-neutral-700 dark:text-neutral-200">
+              <ShieldCheck className="h-4 w-4 text-emerald-600" />
+              {_t("Eligibility & Access Controls")}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <label className="flex items-center justify-between p-2.5 rounded-lg bg-white dark:bg-neutral-950 border border-neutral-200/80 dark:border-neutral-800 cursor-pointer">
+                <span className="font-medium">{_t("Enable Overtime Module")}</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(settingsForm.ot_enabled)}
+                  onChange={e => setSettingsForm({ ...settingsForm, ot_enabled: e.target.checked })}
+                  className="h-4 w-4 accent-blue-600"
+                />
+              </label>
+
+              <label className="flex items-center justify-between p-2.5 rounded-lg bg-white dark:bg-neutral-950 border border-neutral-200/80 dark:border-neutral-800 cursor-pointer">
+                <span className="font-medium">{_t("Allow Employee Self-Claim")}</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(settingsForm.allow_self_claim)}
+                  onChange={e => setSettingsForm({ ...settingsForm, allow_self_claim: e.target.checked })}
+                  className="h-4 w-4 accent-blue-600"
+                />
+              </label>
+
+              <label className="flex items-center justify-between p-2.5 rounded-lg bg-white dark:bg-neutral-950 border border-amber-200 dark:border-amber-800/60 cursor-pointer">
+                <div>
+                  <span className="font-semibold block">{_t("Block Probation Employees")}</span>
+                  <span className="text-[10px] text-neutral-500">{_t("Staff marked 'On Probation' cannot claim/earn OT")}</span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={Boolean(settingsForm.exclude_probation)}
+                  onChange={e => setSettingsForm({ ...settingsForm, exclude_probation: e.target.checked })}
+                  className="h-4 w-4 accent-amber-600"
+                />
+              </label>
+
+              <label className="flex items-center justify-between p-2.5 rounded-lg bg-white dark:bg-neutral-950 border border-amber-200 dark:border-amber-800/60 cursor-pointer">
+                <div>
+                  <span className="font-semibold block">{_t("Block Vendor / Contractor Staff")}</span>
+                  <span className="text-[10px] text-neutral-500">{_t("Excludes agency deployments & Contractor/Vendor types")}</span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={Boolean(settingsForm.exclude_vendor_contractors)}
+                  onChange={e => setSettingsForm({ ...settingsForm, exclude_vendor_contractors: e.target.checked })}
+                  className="h-4 w-4 accent-amber-600"
+                />
+              </label>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300 mb-1.5">
+                {_t("Eligible Employment Types")}
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {['Full-time', 'Part-time', 'Contract', 'Intern'].map((empType) => {
+                  const list = String(settingsForm.allowed_employment_types || '')
+                    .split(',').map(x => x.trim()).filter(Boolean);
+                  const active = list.some(x => x.toLowerCase() === empType.toLowerCase());
+                  return (
+                    <button
+                      key={empType}
+                      type="button"
+                      onClick={() => {
+                        const next = active
+                          ? list.filter(x => x.toLowerCase() !== empType.toLowerCase())
+                          : [...list, empType];
+                        setSettingsForm({ ...settingsForm, allowed_employment_types: next.join(',') });
+                      }}
+                      className={`px-2.5 py-1 rounded-md text-xs font-semibold border cursor-pointer ${
+                        active
+                          ? 'bg-neutral-900 text-white border-neutral-900 dark:bg-white dark:text-neutral-900'
+                          : 'bg-white text-neutral-600 border-neutral-200 dark:bg-neutral-950 dark:text-neutral-400 dark:border-neutral-800'
+                      }`}
+                    >
+                      {empType}
+                    </button>
+                  );
+                })}
+              </div>
+              <span className="text-[10px] text-neutral-400 block mt-1">{_t("Only selected employment types may log OT (recommended: Full-time only).")}</span>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300 mb-1.5">
+                {_t("Exempt Roles (Cannot Claim OT)")}
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {['Admin', 'Manager', 'Sales Associate', 'Employee'].map((rName) => {
+                  const list = String(settingsForm.excluded_roles || '')
+                    .split(',').map(x => x.trim()).filter(Boolean);
+                  const active = list.some(x => x.toLowerCase() === rName.toLowerCase());
+                  return (
+                    <button
+                      key={rName}
+                      type="button"
+                      onClick={() => {
+                        const next = active
+                          ? list.filter(x => x.toLowerCase() !== rName.toLowerCase())
+                          : [...list, rName];
+                        setSettingsForm({ ...settingsForm, excluded_roles: next.join(',') });
+                      }}
+                      className={`px-2.5 py-1 rounded-md text-xs font-semibold border cursor-pointer ${
+                        active
+                          ? 'bg-rose-600 text-white border-rose-600'
+                          : 'bg-white text-neutral-600 border-neutral-200 dark:bg-neutral-950 dark:text-neutral-400 dark:border-neutral-800'
+                      }`}
+                    >
+                      {rName}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {deptObjects.length > 0 && (
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300 mb-1">
+                  {_t("Restrict to Specific Departments (Leave unselected for All)")}
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {deptObjects.map((d) => {
+                    const list = String(settingsForm.eligible_department_ids || '')
+                      .split(',').map(x => x.trim()).filter(Boolean);
+                    const active = list.includes(String(d.id));
+                    return (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => {
+                          const next = active ? list.filter(x => x !== String(d.id)) : [...list, String(d.id)];
+                          setSettingsForm({ ...settingsForm, eligible_department_ids: next.join(',') });
+                        }}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border cursor-pointer ${
+                          active
+                            ? 'bg-blue-600 text-white border-blue-600'
+                            : 'bg-white text-neutral-600 border-neutral-200 dark:bg-neutral-950 dark:text-neutral-400 dark:border-neutral-800'
+                        }`}
+                      >
+                        {d.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] font-medium text-neutral-700 dark:text-neutral-300 mb-1">
+                  {_t("Min Tenure (Days)")}
+                </label>
+                <Input
+                  type="number"
+                  min="0"
+                  max="3650"
+                  value={settingsForm.min_tenure_days}
+                  onChange={e => setSettingsForm({ ...settingsForm, min_tenure_days: parseInt(e.target.value, 10) || 0 })}
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-neutral-700 dark:text-neutral-300 mb-1">
+                  {_t("Max Daily OT (Hrs)")}
+                </label>
+                <Input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  max="24"
+                  value={settingsForm.max_daily_ot_hours}
+                  onChange={e => setSettingsForm({ ...settingsForm, max_daily_ot_hours: parseFloat(e.target.value) || 0 })}
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-neutral-700 dark:text-neutral-300 mb-1">
+                  {_t("Monthly Cap (Hrs)")}
+                </label>
+                <Input
+                  type="number"
+                  step="1"
+                  min="0"
+                  max="500"
+                  value={settingsForm.max_monthly_ot_hours}
+                  onChange={e => setSettingsForm({ ...settingsForm, max_monthly_ot_hours: parseFloat(e.target.value) || 0 })}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Section 2: Rates & Multipliers */}
           <div className="grid grid-cols-2 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">
@@ -1032,7 +1314,7 @@ const Overtime = () => {
                 min="0"
                 max="120"
                 value={settingsForm.ot_min_minutes}
-                onChange={e => setSettingsForm({ ...settingsForm, ot_min_minutes: parseInt(e.target.value) || 30 })}
+                onChange={e => setSettingsForm({ ...settingsForm, ot_min_minutes: parseInt(e.target.value, 10) || 30 })}
                 required
               />
               <span className="text-[10px] text-neutral-400">{_t("Grace minutes before OT is counted (default: 30m)")}</span>
@@ -1069,7 +1351,7 @@ const Overtime = () => {
                 onChange={e => setSettingsForm({ ...settingsForm, ot_weekend_holiday_multiplier: parseFloat(e.target.value) || 2.0 })}
                 required
               />
-              <span className="text-[10px] text-neutral-400">{_t("Sunday & company holiday rate (default: 2.0x)")}</span>
+              <span className="text-[10px] text-neutral-400">{_t("Shift off-day & company holiday rate (default: 2.0x)")}</span>
             </div>
           </div>
 
@@ -1092,7 +1374,7 @@ const Overtime = () => {
               {_t("Cancel")}
             </Button>
             <Button type="submit" size="sm" disabled={submitting} className="bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 font-medium">
-              {submitting ? _t("Saving...") : _t("Save Configuration")}
+              {submitting ? _t("Saving...") : _t("Save Policy & Rules")}
             </Button>
           </DialogFooter>
         </form>
