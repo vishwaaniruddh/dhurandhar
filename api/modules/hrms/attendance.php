@@ -4,6 +4,7 @@ require_once __DIR__ . '/../../core/db.php';
 require_once __DIR__ . '/offices_helper.php';
 require_once __DIR__ . '/shifts_helper.php';
 require_once __DIR__ . '/attendance_alerts_helper.php';
+require_once __DIR__ . '/employee_settings_helper.php';
 require_once __DIR__ . '/work_updates_helper.php';
 
 if (!function_exists('formatAttendanceReportTime')) {
@@ -563,10 +564,16 @@ switch ($method) {
 
             if ($isSelfPunch) {
                 $settings = getTenantAttendanceSettingsRow($pdo, $tenant_id);
-                $geofenceEnabled = !empty($settings['geofence_enabled']);
+                $empModSettings = function_exists('getEmployeeModuleSettings')
+                    ? getEmployeeModuleSettings($pdo, $tenant_id, intval($employee_id))
+                    : ['geofence_exempt' => false, 'wfh_allowed_override' => 'inherit'];
+                $geofenceEnabled = !empty($settings['geofence_enabled']) && empty($empModSettings['geofence_exempt']);
                 $defaultRadiusM = max(10, intval($settings['geofence_radius_meters'] ?? 100));
-                $allowWfh = !array_key_exists('allow_wfh', $settings) || !empty($settings['allow_wfh']);
-                $wfhRequiresApproval = !empty($settings['wfh_requires_approval']);
+                $wfhOverride = $empModSettings['wfh_allowed_override'] ?? 'inherit';
+                $allowWfh = $wfhOverride === 'allow'
+                    ? true
+                    : ($wfhOverride === 'block' ? false : (!array_key_exists('allow_wfh', $settings) || !empty($settings['allow_wfh'])));
+                $wfhRequiresApproval = ($wfhOverride === 'allow') ? false : !empty($settings['wfh_requires_approval']);
 
                 $punchType = strtolower(trim((string)($input['punch_type'] ?? '')));
                 if (!in_array($punchType, ['in', 'out'], true)) {
@@ -626,8 +633,8 @@ switch ($method) {
                     }
                 }
 
-                // Strictly enforce office radius whenever From Office is selected and an office with GPS coordinates exists OR geofence is enabled
-                if ($workMode === 'office' && ($geofenceEnabled || $hasOfficeCoords)) {
+                // Strictly enforce office radius whenever From Office is selected and an office with GPS coordinates exists OR geofence is enabled (unless employee is geofence-exempt)
+                if ($workMode === 'office' && empty($empModSettings['geofence_exempt']) && ($geofenceEnabled || $hasOfficeCoords)) {
                     if (!$office || !$hasOfficeCoords) {
                         http_response_code(400);
                         echo json_encode([

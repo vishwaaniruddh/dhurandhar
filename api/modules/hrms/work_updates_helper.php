@@ -3,6 +3,9 @@
 if (file_exists(__DIR__ . '/shifts_helper.php')) {
     require_once __DIR__ . '/shifts_helper.php';
 }
+if (file_exists(__DIR__ . '/employee_settings_helper.php')) {
+    require_once __DIR__ . '/employee_settings_helper.php';
+}
 
 if (!function_exists('ensureWorkUpdatesSchema')) {
     /**
@@ -460,6 +463,13 @@ if (!function_exists('computeUserWorkUpdateStatus')) {
         }
 
         $dayCtx = getUserWorkDayAttendanceContext($pdo, $tid, $uid, $todayDate);
+        $empModSettings = (!empty($dayCtx['employee_id']) && function_exists('getEmployeeModuleSettings'))
+            ? getEmployeeModuleSettings($pdo, $tid, intval($dayCtx['employee_id']))
+            : ['work_updates_exempt' => false, 'work_update_interval_override' => null];
+        if (!empty($empModSettings['work_update_interval_override'])) {
+            $settings['interval_minutes'] = intval($empModSettings['work_update_interval_override']);
+            $settings['interval_label'] = formatWorkUpdateIntervalLabel($settings['interval_minutes']);
+        }
         $empShift = null;
         $effectiveWindowSettings = $settings;
         if (!empty($dayCtx['employee_id']) && function_exists('getEmployeeEffectiveShiftForDate')) {
@@ -492,6 +502,9 @@ if (!function_exists('computeUserWorkUpdateStatus')) {
 
         if (!$settings['enabled']) {
             $statusCode = 'disabled';
+        } elseif (!empty($empModSettings['work_updates_exempt'])) {
+            $statusCode = 'not_applicable';
+            $isApplicable = false;
         } elseif (!$isApplicable) {
             $statusCode = 'not_applicable';
         } elseif ($skipOnLeaveHoliday && $dayCtx['on_leave'] && !$dayCtx['clocked_in']) {

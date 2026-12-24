@@ -275,6 +275,9 @@ switch ($route) {
     case 'hrms/employees':
         require_once __DIR__ . '/modules/hrms/employees.php';
         break;
+    case 'hrms/employee-settings':
+        require_once __DIR__ . '/modules/hrms/employee_settings.php';
+        break;
     case 'hrms/attendance':
         require_once __DIR__ . '/modules/hrms/attendance.php';
         break;
