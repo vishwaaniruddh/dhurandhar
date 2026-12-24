@@ -598,18 +598,19 @@ input, select, textarea { font-family: inherit; }
 .header-search input {
   width: 100%;
   padding: 8px 12px 8px 36px;
-  background: #ffffff;
-  border: 1px solid #e4e4e7;
-  border-radius: 8px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid #d4d4d8;
+  border-radius: 0;
   color: #09090b;
   font-size: 13px;
   outline: none;
-  transition: border-color 0.2s, box-shadow 0.2s;
+  transition: border-color 0.2s;
 }
 
 .header-search input:focus {
-  border-color: #09090b;
-  box-shadow: 0 0 0 1px #09090b;
+  border-bottom: 2px solid #09090b;
+  box-shadow: none;
 }
 
 .header-search svg {
@@ -964,19 +965,20 @@ input, select, textarea { font-family: inherit; }
 .leads-search input {
   width: 100%;
   padding: 8px 12px 8px 36px;
-  background: #ffffff;
-  border: 1px solid #e4e4e7;
-  border-radius: var(--radius-md);
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid #d4d4d8;
+  border-radius: 0;
   color: #09090b;
   font-size: 13px;
   outline: none;
-  transition: border-color 0.2s, box-shadow 0.2s;
-  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.03);
+  transition: border-color 0.2s;
+  box-shadow: none;
 }
 
 .leads-search input:focus {
-  border-color: #09090b;
-  box-shadow: 0 0 0 1px #09090b;
+  border-bottom: 2px solid #09090b;
+  box-shadow: none;
 }
 
 .leads-search svg {
@@ -1145,10 +1147,11 @@ input, select, textarea { font-family: inherit; }
 
 .reports-date-input,
 .reports-filter-select {
-  padding: 8px 14px;
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  padding: 8px 10px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
   color: var(--text-primary);
   font-size: 13px;
   outline: none;
@@ -1562,10 +1565,11 @@ input, select, textarea { font-family: inherit; }
 .help-ticket-form textarea,
 .help-ticket-form select {
   width: 100%;
-  padding: 10px 14px;
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  padding: 10px 6px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
   color: var(--text-primary);
   font-size: 13px;
   outline: none;
@@ -1579,7 +1583,7 @@ input, select, textarea { font-family: inherit; }
 .help-ticket-form input:focus,
 .help-ticket-form textarea:focus,
 .help-ticket-form select:focus {
-  border-color: var(--accent-blue);
+  border-bottom: 2px solid var(--accent-blue);
 }
 
 .submit-ticket-btn {
@@ -1967,24 +1971,25 @@ input, select, textarea { font-family: inherit; }
 
 .form-control {
   width: 100%;
-  padding: 9px 13px;
-  background: #ffffff;
-  border: 1px solid #e4e4e7;
-  border-radius: var(--radius-md);
+  padding: 8px 6px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid #d4d4d8;
+  border-radius: 0;
   color: #09090b;
   font-size: 13px;
   outline: none;
-  transition: border-color 0.2s, box-shadow 0.2s;
+  transition: border-color 0.2s;
 }
 
 .form-control:focus {
-  border-color: #09090b;
-  box-shadow: 0 0 0 1px #09090b;
+  border-bottom: 2px solid #09090b;
+  box-shadow: none;
 }
 
 .form-control.is-invalid {
-  border-color: var(--accent-red) !important;
-  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.15) !important;
+  border-bottom-color: var(--accent-red) !important;
+  box-shadow: none !important;
 }
 
 .invalid-feedback {
@@ -3315,4 +3320,46 @@ th, td {
     text-align: left;
     flex-shrink: 0;
   }
+}
+
+/* Global underline-only Input, Select, Textarea styling across all modules */
+:where(.app-layout, [role="dialog"], .modal-overlay) input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]):not([type="range"]):not([type="color"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not(.no-underline-input),
+:where(.app-layout, [role="dialog"], .modal-overlay) select:not(.no-underline-input),
+:where(.app-layout, [role="dialog"], .modal-overlay) textarea:not(.no-underline-input) {
+  border-top-width: 0 !important;
+  border-left-width: 0 !important;
+  border-right-width: 0 !important;
+  border-bottom-width: 1px !important;
+  border-bottom-style: solid !important;
+  border-bottom-color: #d4d4d8;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background-color: transparent !important;
+}
+
+.dark :where(.app-layout, [role="dialog"], .modal-overlay) input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]):not([type="range"]):not([type="color"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not(.no-underline-input),
+.dark :where(.app-layout, [role="dialog"], .modal-overlay) select:not(.no-underline-input),
+.dark :where(.app-layout, [role="dialog"], .modal-overlay) textarea:not(.no-underline-input) {
+  border-bottom-color: #3f3f46;
+}
+
+:where(.app-layout, [role="dialog"], .modal-overlay) input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]):not([type="range"]):not([type="color"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not(.no-underline-input):focus,
+:where(.app-layout, [role="dialog"], .modal-overlay) select:not(.no-underline-input):focus,
+:where(.app-layout, [role="dialog"], .modal-overlay) textarea:not(.no-underline-input):focus {
+  outline: none !important;
+  box-shadow: none !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  border-bottom-width: 2px !important;
+  border-bottom-color: #09090b !important;
+}
+
+.dark :where(.app-layout, [role="dialog"], .modal-overlay) input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]):not([type="range"]):not([type="color"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not(.no-underline-input):focus,
+.dark :where(.app-layout, [role="dialog"], .modal-overlay) select:not(.no-underline-input):focus,
+.dark :where(.app-layout, [role="dialog"], .modal-overlay) textarea:not(.no-underline-input):focus {
+  border-bottom-color: #f4f4f5 !important;
+}
+
+.dark select option {
+  background-color: #18181b;
+  color: #f4f4f5;
 }
