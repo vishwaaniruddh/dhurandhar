@@ -164,9 +164,15 @@ if (!function_exists('loadEmployeeSettingsBundle')) {
         } catch (\Throwable $e) {}
 
         $curYear = intval(date('Y'));
+        try {
+            $colPaid = $pdo->query("SHOW COLUMNS FROM hrms_leave_types LIKE 'is_paid'")->fetch();
+            if (!$colPaid) {
+                $pdo->exec("ALTER TABLE hrms_leave_types ADD COLUMN is_paid TINYINT(1) NOT NULL DEFAULT 1 AFTER default_days");
+            }
+        } catch (\Throwable $e) {}
         $leaveStmt = $pdo->prepare("
             SELECT lt.id AS leave_type_id, lt.name AS leave_type_name, lt.default_days,
-                   COALESCE(lt.is_paid, 1) AS is_paid,
+                   1 AS is_paid,
                    lb.id AS balance_id,
                    COALESCE(lb.allocated, lt.default_days) AS allocated,
                    COALESCE(lb.used, 0) AS used,
@@ -195,7 +201,7 @@ if (!function_exists('loadEmployeeSettingsBundle')) {
         try {
             $assetStmt = $pdo->prepare("
                 SELECT aa.id AS assignment_id, aa.asset_id, aa.assigned_date, aa.expected_return_date, aa.actual_return_date, aa.ack_status,
-                       a.asset_code, a.name AS asset_name, a.category, a.serial_number, a.status AS asset_status
+                       a.asset_code, a.brand_model AS asset_name, a.category, a.serial_number, a.status AS asset_status
                 FROM hrms_asset_assignments aa
                 JOIN hrms_assets a ON aa.asset_id = a.id
                 WHERE aa.employee_id = ? AND aa.tenant_id = ? AND aa.actual_return_date IS NULL

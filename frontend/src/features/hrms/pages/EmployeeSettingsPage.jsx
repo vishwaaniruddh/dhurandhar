@@ -207,7 +207,7 @@ export default function EmployeeSettingsPage() {
     if (!id) return;
     setLoading(true);
     try {
-      const res = await crmFetch(`${apiBaseUrl()}/hrms/employee-settings?employee_id=${encodeURIComponent(id)}`);
+      const res = await crmFetch(`${apiBaseUrl}/hrms/employee-settings?employee_id=${encodeURIComponent(id)}`);
       const json = await res.json();
       if (json.success && json.data) {
         hydrateFromBundle(json.data);
@@ -259,7 +259,7 @@ export default function EmployeeSettingsPage() {
         }));
       }
 
-      const res = await crmFetch(`${apiBaseUrl()}/hrms/employee-settings`, {
+      const res = await crmFetch(`${apiBaseUrl}/hrms/employee-settings`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -285,7 +285,7 @@ export default function EmployeeSettingsPage() {
     }
     setSaving(true);
     try {
-      const res = await crmFetch(`${apiBaseUrl()}/hrms/employee-settings`, {
+      const res = await crmFetch(`${apiBaseUrl}/hrms/employee-settings`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -311,7 +311,7 @@ export default function EmployeeSettingsPage() {
   const handleDeleteRoster = async (rosterId) => {
     setSaving(true);
     try {
-      const res = await crmFetch(`${apiBaseUrl()}/hrms/employee-settings?action=delete_roster`, {
+      const res = await crmFetch(`${apiBaseUrl}/hrms/employee-settings?action=delete_roster`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ employee_id: Number(id), delete_roster_id: rosterId }),
@@ -337,7 +337,7 @@ export default function EmployeeSettingsPage() {
     }
     setDeleting(true);
     try {
-      const url = `${apiBaseUrl()}/hrms/employee-settings?employee_id=${encodeURIComponent(id)}&mode=${deleteMode}&delete_user=${deleteUserToo ? '1' : '0'}`;
+      const url = `${apiBaseUrl}/hrms/employee-settings?employee_id=${encodeURIComponent(id)}&mode=${deleteMode}&delete_user=${deleteUserToo ? '1' : '0'}`;
       const res = await crmFetch(url, { method: 'DELETE' });
       const json = await res.json();
       if (json.success) {

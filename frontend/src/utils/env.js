@@ -14,6 +14,8 @@ export function getAppBasePath() {
     'login2',
     'reset-password',
     'select-app',
+    'employees',
+    'offices',
     'contacts',
     'users',
     'settings',
