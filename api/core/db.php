@@ -37,26 +37,55 @@ if ($server_name === 'workforce.sarsspl.com') {
 }
 
 
-try {
-    $pdo = new PDO("mysql:host=$host;dbname=$dbname;charset=utf8mb4", $username, $password);
-    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-    $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
-    $pdo->exec("SET time_zone = '+05:30'");
-} catch (PDOException $e) {
-    // If database doesn't exist, try connecting without dbname to create it
-    if ($e->getCode() == 1049) {
+$connectHosts = ($host === 'localhost') ? ['localhost', '127.0.0.1'] : [$host];
+$pdo = null;
+$lastConnectException = null;
+
+foreach ($connectHosts as $tryIndex => $targetHost) {
+    $attempts = ($tryIndex === 0) ? 2 : 1;
+    for ($i = 0; $i < $attempts; $i++) {
         try {
-            $pdo = new PDO("mysql:host=$host;charset=utf8mb4", $username, $password);
+            $pdo = new PDO(
+                "mysql:host=$targetHost;dbname=$dbname;charset=utf8mb4",
+                $username,
+                $password,
+                [PDO::ATTR_TIMEOUT => 5]
+            );
             $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-            $pdo->exec("CREATE DATABASE IF NOT EXISTS `$dbname`");
-            $pdo->exec("USE `$dbname`");
+            $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
             $pdo->exec("SET time_zone = '+05:30'");
-        } catch (PDOException $e2) {
-            die(json_encode(["error" => "Database connection failed: " . $e2->getMessage()]));
+            break 2;
+        } catch (PDOException $e) {
+            if ($e->getCode() == 1049) {
+                try {
+                    $pdo = new PDO(
+                        "mysql:host=$targetHost;charset=utf8mb4",
+                        $username,
+                        $password,
+                        [PDO::ATTR_TIMEOUT => 5]
+                    );
+                    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+                    $pdo->exec("CREATE DATABASE IF NOT EXISTS `$dbname`");
+                    $pdo->exec("USE `$dbname`");
+                    $pdo->exec("SET time_zone = '+05:30'");
+                    break 2;
+                } catch (PDOException $e2) {
+                    $lastConnectException = $e2;
+                }
+            } else {
+                $lastConnectException = $e;
+            }
+            if ($i === 0) {
+                usleep(120000); // 120ms backoff on transient Hostinger Unix-socket/LVE 2002 spike
+            }
         }
-    } else {
-        die(json_encode(["error" => "Database connection failed: " . $e->getMessage()]));
     }
+}
+
+if (!$pdo) {
+    http_response_code(503);
+    $errMsg = $lastConnectException ? $lastConnectException->getMessage() : 'Unable to connect to database.';
+    die(json_encode(["success" => false, "error" => "Database connection failed: " . $errMsg]));
 }
 
 // Global helper to get tenant ID dynamically
@@ -133,6 +162,15 @@ function ensureUserEmployeeSyncSchema($pdo) {
             $pdo->exec("ALTER TABLE users ADD COLUMN is_active TINYINT(1) NOT NULL DEFAULT 1 AFTER role");
         }
 
+        $colReportsTo = $pdo->query("SHOW COLUMNS FROM users LIKE 'reports_to_user_id'")->fetch();
+        if (!$colReportsTo) {
+            $pdo->exec("ALTER TABLE users ADD COLUMN reports_to_user_id INT(11) DEFAULT NULL AFTER tenant_id");
+        }
+        $idxReportsTo = $pdo->query("SHOW INDEX FROM users WHERE Key_name = 'idx_users_reports_to'")->fetch();
+        if (!$idxReportsTo) {
+            $pdo->exec("ALTER TABLE users ADD INDEX idx_users_reports_to (tenant_id, reports_to_user_id)");
+        }
+
         $colEmpUser = $pdo->query("SHOW COLUMNS FROM hrms_employees LIKE 'user_id'")->fetch();
         if (!$colEmpUser) {
             $pdo->exec("ALTER TABLE hrms_employees ADD COLUMN user_id INT(11) DEFAULT NULL AFTER id");
@@ -142,6 +180,15 @@ function ensureUserEmployeeSyncSchema($pdo) {
         if (!$idxEmpUser) {
             $pdo->exec("ALTER TABLE hrms_employees ADD INDEX idx_hrms_employees_user_id (user_id)");
         }
+
+        // Backfill users.reports_to_user_id from HRMS reporting_manager_id where empty
+        $pdo->exec("
+            UPDATE users u
+            JOIN hrms_employees e ON e.user_id = u.id AND e.tenant_id = u.tenant_id
+            JOIN hrms_employees mgr ON e.reporting_manager_id = mgr.id AND mgr.tenant_id = e.tenant_id
+            SET u.reports_to_user_id = mgr.user_id
+            WHERE u.reports_to_user_id IS NULL AND mgr.user_id IS NOT NULL AND mgr.user_id != u.id
+        ");
     } catch (\Throwable $e) {
         // Non-fatal on restricted DB permissions
     }

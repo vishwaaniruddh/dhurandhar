@@ -177,14 +177,15 @@ switch ($method) {
                     $tenant_id
                 ]);
 
-                // In-App Notification: Notify assigned agent of payment received
+                // In-App & Push Notification: Notify assigned agent + Admin/Manager on payment received
+                $agentUid = 0;
                 if (!empty($lead['agent']) && $lead['agent'] !== 'Unassigned') {
-                    $targetUid = findUserIdByAgentName($pdo, $tenant_id, $lead['agent']);
-                    if ($targetUid) {
+                    $agentUid = intval(findUserIdByAgentName($pdo, $tenant_id, $lead['agent']) ?: 0);
+                    if ($agentUid > 0) {
                         emitInAppNotification(
                             $pdo,
                             $tenant_id,
-                            $targetUid,
+                            $agentUid,
                             'payment_received',
                             'Payment Recorded: ' . $lead['name'],
                             "Installment of {$currency_symbol}" . number_format($amount, 2) . " received for '{$lead['name']}' ({$payment_status}).",
@@ -194,6 +195,18 @@ switch ($method) {
                         );
                     }
                 }
+                emitNotificationToRoles(
+                    $pdo,
+                    $tenant_id,
+                    ['Admin', 'Manager'],
+                    'payment_received',
+                    'Payment Collected: ' . $lead['name'],
+                    "{$userFullName} recorded {$currency_symbol}" . number_format($amount, 2) . " for '{$lead['name']}' ({$payment_status}).",
+                    "/feature/leads/sales",
+                    'payment',
+                    $payment_id,
+                    $agentUid > 0 ? $agentUid : intval($user['id'] ?? 0)
+                );
 
                 http_response_code(201);
                 echo json_encode([

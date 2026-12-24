@@ -29,6 +29,8 @@ if (!function_exists('ensureWorkUpdatesSchema')) {
                     applies_to VARCHAR(32) NOT NULL DEFAULT 'everyone',
                     notify_on_overdue TINYINT(1) NOT NULL DEFAULT 1,
                     grace_minutes INT NOT NULL DEFAULT 0,
+                    require_clockin TINYINT(1) NOT NULL DEFAULT 1,
+                    skip_on_leave_holiday TINYINT(1) NOT NULL DEFAULT 1,
                     updated_by INT DEFAULT NULL,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -63,6 +65,14 @@ if (!function_exists('ensureWorkUpdatesSchema')) {
                     KEY idx_wu_user_date (tenant_id, user_id, submitted_at)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
             ");
+            $reqInCol = $pdo->query("SHOW COLUMNS FROM hrms_work_update_settings LIKE 'require_clockin'");
+            if ($reqInCol && !$reqInCol->fetch()) {
+                $pdo->exec("ALTER TABLE hrms_work_update_settings ADD COLUMN require_clockin TINYINT(1) NOT NULL DEFAULT 1 AFTER grace_minutes");
+            }
+            $skipLeaveCol = $pdo->query("SHOW COLUMNS FROM hrms_work_update_settings LIKE 'skip_on_leave_holiday'");
+            if ($skipLeaveCol && !$skipLeaveCol->fetch()) {
+                $pdo->exec("ALTER TABLE hrms_work_update_settings ADD COLUMN skip_on_leave_holiday TINYINT(1) NOT NULL DEFAULT 1 AFTER require_clockin");
+            }
         } catch (\Throwable $e) {
             error_log('ensureWorkUpdatesSchema error: ' . $e->getMessage());
         }
@@ -97,8 +107,8 @@ if (!function_exists('getWorkUpdateSettings')) {
             try {
                 $ins = $pdo->prepare("
                     INSERT INTO hrms_work_update_settings
-                    (tenant_id, enabled, interval_minutes, is_mandatory, require_text, allow_media, require_media, allowed_media_types, require_location, work_start_time, work_end_time, working_days, applies_to, notify_on_overdue, grace_minutes)
-                    VALUES (?, 0, 120, 1, 1, 1, 0, 'image,video', 1, '09:30:00', '18:30:00', 'Mon,Tue,Wed,Thu,Fri,Sat', 'everyone', 1, 0)
+                    (tenant_id, enabled, interval_minutes, is_mandatory, require_text, allow_media, require_media, allowed_media_types, require_location, work_start_time, work_end_time, working_days, applies_to, notify_on_overdue, grace_minutes, require_clockin, skip_on_leave_holiday)
+                    VALUES (?, 0, 120, 1, 1, 1, 0, 'image,video', 1, '09:30:00', '18:30:00', 'Mon,Tue,Wed,Thu,Fri,Sat', 'everyone', 1, 0, 1, 1)
                 ");
                 $ins->execute([$tid]);
                 $stmt->execute([$tid]);
@@ -126,6 +136,8 @@ if (!function_exists('getWorkUpdateSettings')) {
                 'applies_to' => 'everyone',
                 'notify_on_overdue' => 1,
                 'grace_minutes' => 0,
+                'require_clockin' => 1,
+                'skip_on_leave_holiday' => 1,
             ];
         }
 
@@ -147,7 +159,127 @@ if (!function_exists('getWorkUpdateSettings')) {
             'applies_to' => $row['applies_to'] ?: 'everyone',
             'notify_on_overdue' => (bool)intval($row['notify_on_overdue']),
             'grace_minutes' => max(0, intval($row['grace_minutes'] ?? 0)),
+            'require_clockin' => array_key_exists('require_clockin', $row) ? (bool)intval($row['require_clockin']) : true,
+            'skip_on_leave_holiday' => array_key_exists('skip_on_leave_holiday', $row) ? (bool)intval($row['skip_on_leave_holiday']) : true,
         ];
+    }
+}
+
+if (!function_exists('getUserWorkDayAttendanceContext')) {
+    /**
+     * Checks today's (or target date's) clock-in, clock-out, approved leave, and holiday status for a user.
+     */
+    function getUserWorkDayAttendanceContext($pdo, $tenant_id, $userId, $dateStr = null) {
+        $tid = intval($tenant_id ?: 1);
+        $uid = intval($userId);
+        $date = $dateStr ?: date('Y-m-d');
+
+        $ctx = [
+            'employee_id' => null,
+            'date' => $date,
+            'on_leave' => false,
+            'leave_reason' => null,
+            'is_holiday' => false,
+            'holiday_name' => null,
+            'is_absent' => false,
+            'is_week_off' => false,
+            'clocked_in' => false,
+            'clocked_out' => false,
+            'clock_in_time' => null,
+            'clock_out_time' => null,
+            'clock_in_ts' => null,
+            'clock_out_ts' => null,
+            'attendance_status' => null,
+            'is_marked_present' => false,
+        ];
+
+        try {
+            // Check company holiday first (applies across the tenant)
+            $holStmt = $pdo->prepare("SELECT name FROM hrms_holidays WHERE tenant_id = ? AND date = ? LIMIT 1");
+            $holStmt->execute([$tid, $date]);
+            $holName = $holStmt->fetchColumn();
+            if ($holName !== false) {
+                $ctx['is_holiday'] = true;
+                $ctx['holiday_name'] = (string)$holName;
+            }
+
+            // Lookup linked employee profile
+            $empStmt = $pdo->prepare("SELECT id FROM hrms_employees WHERE tenant_id = ? AND user_id = ? LIMIT 1");
+            $empStmt->execute([$tid, $uid]);
+            $empId = intval($empStmt->fetchColumn());
+            if ($empId <= 0) {
+                return $ctx;
+            }
+            $ctx['employee_id'] = $empId;
+
+            // Check attendance record for this date
+            $attStmt = $pdo->prepare("
+                SELECT status, clock_in, clock_out
+                FROM hrms_attendance
+                WHERE tenant_id = ? AND employee_id = ? AND date = ?
+                LIMIT 1
+            ");
+            $attStmt->execute([$tid, $empId, $date]);
+            $attRow = $attStmt->fetch(PDO::FETCH_ASSOC);
+
+            if ($attRow) {
+                $st = trim((string)($attRow['status'] ?? ''));
+                $ctx['attendance_status'] = $st !== '' ? $st : null;
+                $ciRaw = trim((string)($attRow['clock_in'] ?? ''));
+                $coRaw = trim((string)($attRow['clock_out'] ?? ''));
+
+                $hasCi = ($ciRaw !== '' && $ciRaw !== '00:00:00' && $ciRaw !== '00:00');
+                $hasCo = ($hasCi && $coRaw !== '' && $coRaw !== '00:00:00' && $coRaw !== '00:00');
+
+                if ($hasCi) {
+                    $ctx['clocked_in'] = true;
+                    $ctx['clock_in_time'] = substr($ciRaw, 0, 8);
+                    $ciTs = strtotime(strlen($ciRaw) > 8 ? $ciRaw : ($date . ' ' . $ciRaw));
+                    if ($ciTs !== false) $ctx['clock_in_ts'] = $ciTs;
+                }
+                if ($hasCo) {
+                    $ctx['clocked_out'] = true;
+                    $ctx['clock_out_time'] = substr($coRaw, 0, 8);
+                    $coTs = strtotime(strlen($coRaw) > 8 ? $coRaw : ($date . ' ' . $coRaw));
+                    if ($coTs !== false) $ctx['clock_out_ts'] = $coTs;
+                }
+
+                $stLower = strtolower($st);
+                if (in_array($stLower, ['on leave', 'leave'], true)) {
+                    $ctx['on_leave'] = true;
+                } elseif ($stLower === 'holiday') {
+                    $ctx['is_holiday'] = true;
+                } elseif ($stLower === 'absent') {
+                    $ctx['is_absent'] = true;
+                } elseif (in_array($stLower, ['week off', 'week_off', 'weekly off'], true)) {
+                    $ctx['is_week_off'] = true;
+                } elseif (in_array($stLower, ['present', 'late', 'half day', 'half-day', 'wfh'], true)) {
+                    $ctx['is_marked_present'] = true;
+                }
+            }
+
+            // Check approved leave request covering this date
+            $lvStmt = $pdo->prepare("
+                SELECT lt.name AS leave_type_name
+                FROM hrms_leave_requests lr
+                LEFT JOIN hrms_leave_types lt ON lr.leave_type_id = lt.id
+                WHERE lr.tenant_id = ?
+                  AND lr.employee_id = ?
+                  AND lr.status = 'Approved'
+                  AND ? BETWEEN lr.from_date AND lr.to_date
+                LIMIT 1
+            ");
+            $lvStmt->execute([$tid, $empId, $date]);
+            $lvRow = $lvStmt->fetch(PDO::FETCH_ASSOC);
+            if ($lvRow) {
+                $ctx['on_leave'] = true;
+                $ctx['leave_reason'] = $lvRow['leave_type_name'] ?: 'Approved Leave';
+            }
+        } catch (\Throwable $e) {
+            error_log('getUserWorkDayAttendanceContext error: ' . $e->getMessage());
+        }
+
+        return $ctx;
     }
 }
 
@@ -325,6 +457,10 @@ if (!function_exists('computeUserWorkUpdateStatus')) {
         }
 
         $window = isWithinWorkUpdateWindow($settings, $nowTs);
+        $dayCtx = getUserWorkDayAttendanceContext($pdo, $tid, $uid, $todayDate);
+        $requireClockin = !array_key_exists('require_clockin', $settings) || !empty($settings['require_clockin']);
+        $skipOnLeaveHoliday = !array_key_exists('skip_on_leave_holiday', $settings) || !empty($settings['skip_on_leave_holiday']);
+
         $intervalSec = max(60, intval($settings['interval_minutes']) * 60);
         $graceSec = max(0, intval($settings['grace_minutes']) * 60);
 
@@ -339,14 +475,30 @@ if (!function_exists('computeUserWorkUpdateStatus')) {
             $statusCode = 'disabled';
         } elseif (!$isApplicable) {
             $statusCode = 'not_applicable';
+        } elseif ($skipOnLeaveHoliday && $dayCtx['on_leave'] && !$dayCtx['clocked_in']) {
+            $statusCode = 'on_leave';
+        } elseif ($skipOnLeaveHoliday && $dayCtx['is_holiday'] && !$dayCtx['clocked_in']) {
+            $statusCode = 'holiday';
+        } elseif ($skipOnLeaveHoliday && ($dayCtx['is_absent'] || $dayCtx['is_week_off']) && !$dayCtx['clocked_in']) {
+            $statusCode = $dayCtx['is_week_off'] ? 'non_working_day' : 'absent';
+        } elseif ($dayCtx['clocked_out']) {
+            $statusCode = 'clocked_out';
+        } elseif ($requireClockin && !$dayCtx['clocked_in'] && !$dayCtx['is_marked_present']) {
+            $statusCode = 'not_clocked_in';
         } elseif (!$window['within']) {
             $statusCode = $window['reason'] ?: 'outside_hours';
         } else {
+            // Start timer from clock-in time (or shift start if clocked in earlier) so newly clocked-in users aren't immediately overdue
             $shiftStartTs = $window['shift_start_ts'];
+            if (!empty($dayCtx['clock_in_ts']) && $dayCtx['clock_in_ts'] > $shiftStartTs) {
+                $shiftStartTs = $dayCtx['clock_in_ts'];
+            }
+            $dayMinTs = min($window['shift_start_ts'], $dayCtx['clock_in_ts'] ?: $window['shift_start_ts']);
+
             $lastSubmittedTodayTs = null;
             if ($lastRow && !empty($lastRow['submitted_at'])) {
                 $tsVal = strtotime($lastRow['submitted_at']);
-                if ($tsVal && $tsVal >= $shiftStartTs) {
+                if ($tsVal && $tsVal >= $dayMinTs && date('Y-m-d', $tsVal) === $todayDate) {
                     $lastSubmittedTodayTs = $tsVal;
                 }
             }
@@ -377,6 +529,14 @@ if (!function_exists('computeUserWorkUpdateStatus')) {
             'enabled' => (bool)$settings['enabled'],
             'is_applicable' => $isApplicable,
             'within_work_window' => (bool)$window['within'],
+            'clocked_in' => (bool)($dayCtx['clocked_in'] || $dayCtx['is_marked_present']),
+            'clocked_out' => (bool)$dayCtx['clocked_out'],
+            'on_leave' => (bool)$dayCtx['on_leave'],
+            'leave_reason' => $dayCtx['leave_reason'],
+            'is_holiday' => (bool)$dayCtx['is_holiday'],
+            'holiday_name' => $dayCtx['holiday_name'],
+            'clock_in_time' => $dayCtx['clock_in_time'],
+            'clock_out_time' => $dayCtx['clock_out_time'],
             'status_code' => $statusCode,
             'is_due' => $isDue,
             'is_mandatory' => (bool)$settings['is_mandatory'],

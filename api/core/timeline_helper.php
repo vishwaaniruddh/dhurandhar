@@ -23,6 +23,8 @@ if (!function_exists('fetchUnifiedLeadTimeline')) {
 
                 if ($tLower === 'stage change' || strpos(strtolower($details), 'moved stage from') !== false) {
                     $cat = 'stage_change';
+                } elseif ($tLower === 'visit' || $tLower === 'field visit') {
+                    $cat = 'visit';
                 } elseif ($tLower === 'call') {
                     $cat = 'call';
                 } elseif ($tLower === 'meeting') {
@@ -45,7 +47,13 @@ if (!function_exists('fetchUnifiedLeadTimeline')) {
                     'details' => $details,
                     'actor' => $act['agent_name'] ?: 'System',
                     'timestamp' => $act['logged_at'],
-                    'metadata' => []
+                    'metadata' => [
+                        'latitude' => isset($act['latitude']) && $act['latitude'] !== null ? floatval($act['latitude']) : null,
+                        'longitude' => isset($act['longitude']) && $act['longitude'] !== null ? floatval($act['longitude']) : null,
+                        'location_address' => $act['location_address'] ?? null,
+                        'outcome' => $act['outcome'] ?? null,
+                        'next_followup_date' => $act['next_followup_date'] ?? null,
+                    ]
                 ];
             }
         } catch (Exception $e) {

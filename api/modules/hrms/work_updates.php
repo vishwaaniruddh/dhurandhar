@@ -110,6 +110,10 @@ try {
                     $totalUpdates += $countForUser;
                     if ($countForUser > 0) $submittedStaffCount++;
 
+                    $dayCtx = getUserWorkDayAttendanceContext($pdo, $tenant_id, $uidVal, $targetDate);
+                    $skipLeave = !array_key_exists('skip_on_leave_holiday', $settings) || !empty($settings['skip_on_leave_holiday']);
+                    $reqClockIn = !array_key_exists('require_clockin', $settings) || !empty($settings['require_clockin']);
+
                     if ($isToday) {
                         // Evaluate without spamming notifications during passive compliance view
                         $eval = computeUserWorkUpdateStatus($pdo, $tenant_id, $uidVal, $u['role'], $settings, false);
@@ -118,7 +122,19 @@ try {
                         $minsRem = $eval['minutes_remaining'];
                         $nextDue = $eval['next_due_at'];
                     } else {
-                        $stCode = $countForUser > 0 ? 'submitted' : 'missed';
+                        if ($countForUser > 0) {
+                            $stCode = 'submitted';
+                        } elseif ($skipLeave && $dayCtx['on_leave'] && !$dayCtx['clocked_in']) {
+                            $stCode = 'on_leave';
+                        } elseif ($skipLeave && $dayCtx['is_holiday'] && !$dayCtx['clocked_in']) {
+                            $stCode = 'holiday';
+                        } elseif ($skipLeave && ($dayCtx['is_absent'] || $dayCtx['is_week_off']) && !$dayCtx['clocked_in']) {
+                            $stCode = $dayCtx['is_week_off'] ? 'non_working_day' : 'absent';
+                        } elseif ($reqClockIn && !$dayCtx['clocked_in'] && !$dayCtx['is_marked_present']) {
+                            $stCode = 'not_clocked_in';
+                        } else {
+                            $stCode = 'missed';
+                        }
                         $minsOverdue = 0;
                         $minsRem = null;
                         $nextDue = null;
@@ -126,7 +142,7 @@ try {
 
                     if ($stCode === 'overdue' || $stCode === 'missed') {
                         $overdueCount++;
-                    } elseif ($countForUser > 0 || $stCode === 'up_to_date') {
+                    } elseif ($countForUser > 0 || $stCode === 'up_to_date' || $stCode === 'clocked_out') {
                         $compliantCount++;
                     }
 
@@ -142,6 +158,13 @@ try {
                         'profile_photo' => $u['profile_photo'],
                         'updates_count' => $countForUser,
                         'status_code' => $stCode,
+                        'on_leave' => (bool)$dayCtx['on_leave'],
+                        'leave_reason' => $dayCtx['leave_reason'],
+                        'is_holiday' => (bool)$dayCtx['is_holiday'],
+                        'clocked_in' => (bool)($dayCtx['clocked_in'] || $dayCtx['is_marked_present']),
+                        'clocked_out' => (bool)$dayCtx['clocked_out'],
+                        'clock_in_time' => $dayCtx['clock_in_time'],
+                        'clock_out_time' => $dayCtx['clock_out_time'],
                         'minutes_overdue' => $minsOverdue,
                         'minutes_remaining' => $minsRem,
                         'next_due_at' => $nextDue,
@@ -310,6 +333,8 @@ try {
                     : 'everyone';
                 $notifyOnOverdue = isset($input['notify_on_overdue']) ? (!empty($input['notify_on_overdue']) ? 1 : 0) : 1;
                 $graceMinutes = max(0, min(180, intval($input['grace_minutes'] ?? 0)));
+                $requireClockin = isset($input['require_clockin']) ? (!empty($input['require_clockin']) ? 1 : 0) : 1;
+                $skipOnLeaveHoliday = isset($input['skip_on_leave_holiday']) ? (!empty($input['skip_on_leave_holiday']) ? 1 : 0) : 1;
 
                 $upd = $pdo->prepare("
                     UPDATE hrms_work_update_settings
@@ -327,6 +352,8 @@ try {
                         applies_to = ?,
                         notify_on_overdue = ?,
                         grace_minutes = ?,
+                        require_clockin = ?,
+                        skip_on_leave_holiday = ?,
                         updated_by = ?
                     WHERE tenant_id = ?
                 ");
@@ -345,6 +372,8 @@ try {
                     $appliesTo,
                     $notifyOnOverdue,
                     $graceMinutes,
+                    $requireClockin,
+                    $skipOnLeaveHoliday,
                     $userId,
                     $tenant_id,
                 ]);
@@ -381,6 +410,9 @@ try {
                     foreach ($uStmt->fetchAll(PDO::FETCH_ASSOC) as $u) {
                         if (!isWorkUpdateApplicableToRole($u['role'], $settings['applies_to'])) continue;
                         $st = computeUserWorkUpdateStatus($pdo, $tenant_id, $u['id'], $u['role'], $settings, false);
+                        if (in_array($st['status_code'], ['on_leave', 'holiday', 'absent', 'non_working_day', 'not_clocked_in', 'clocked_out', 'outside_hours', 'disabled', 'not_applicable'], true)) {
+                            continue;
+                        }
                         if (!empty($st['is_due']) || intval($st['today_count']) === 0) {
                             $targets[] = intval($u['id']);
                         }

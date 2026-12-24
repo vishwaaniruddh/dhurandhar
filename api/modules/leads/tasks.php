@@ -3,6 +3,7 @@
 require_once __DIR__ . '/../../core/db.php';
 require_once __DIR__ . '/../../core/auth_middleware.php';
 require_once __DIR__ . '/../../core/notification_helper.php';
+require_once __DIR__ . '/../../core/crm_team_helper.php';
 
 header('Content-Type: application/json');
 
@@ -22,12 +23,31 @@ switch ($method) {
         // Retrieve tasks for this tenant.
         // If Sales Associate, restrict to their tasks. If Admin/Manager, allow optional ?agent_name filter.
         $agent_name = isset($_GET['agent_name']) ? trim($_GET['agent_name']) : null;
-        if ($isSA) {
-            $agent_name = $userFullName;
-        }
-
+        $teamScope = getCrmTeamAccessScope($pdo, $tenant_id, $user);
         try {
-            if (!empty($agent_name)) {
+            if ($isSA) {
+                $visNames = $teamScope['visible_names'];
+                if ($agent_name && in_array(strtolower($agent_name), array_map('strtolower', $visNames), true)) {
+                    $stmt = $pdo->prepare("
+                        SELECT t.*, l.name as lead_name, l.status as lead_status, l.value as deal_value
+                        FROM tasks t
+                        LEFT JOIN leads l ON t.lead_id = l.id
+                        WHERE t.tenant_id = ? AND t.agent_name = ?
+                        ORDER BY t.due_date ASC, t.created_at DESC
+                    ");
+                    $stmt->execute([$tenant_id, $agent_name]);
+                } else {
+                    $ph = implode(',', array_fill(0, count($visNames), '?'));
+                    $stmt = $pdo->prepare("
+                        SELECT t.*, l.name as lead_name, l.status as lead_status, l.value as deal_value
+                        FROM tasks t
+                        LEFT JOIN leads l ON t.lead_id = l.id
+                        WHERE t.tenant_id = ? AND (t.agent_name IN ($ph) OR t.agent_name = ?)
+                        ORDER BY t.due_date ASC, t.created_at DESC
+                    ");
+                    $stmt->execute(array_merge([$tenant_id], $visNames, [$user['first_name']]));
+                }
+            } elseif (!empty($agent_name)) {
                 $stmt = $pdo->prepare("
                     SELECT t.*, l.name as lead_name, l.status as lead_status, l.value as deal_value
                     FROM tasks t 

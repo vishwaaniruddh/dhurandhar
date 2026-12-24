@@ -2,6 +2,7 @@
 // proposals.php - Proposal & Quote Builder API with Itemized Pricing & Status Flow
 require_once __DIR__ . '/../../core/db.php';
 require_once __DIR__ . '/../../core/auth_middleware.php';
+require_once __DIR__ . '/../../core/notification_helper.php';
 
 header('Content-Type: application/json');
 
@@ -65,7 +66,7 @@ switch ($method) {
 
         try {
             // Verify lead belongs to tenant
-            $chkLead = $pdo->prepare("SELECT name FROM leads WHERE id = ? AND tenant_id = ? AND is_deleted = 0");
+            $chkLead = $pdo->prepare("SELECT name, agent FROM leads WHERE id = ? AND tenant_id = ? AND is_deleted = 0");
             $chkLead->execute([$leadId, $tenant_id]);
             $lead = $chkLead->fetch(PDO::FETCH_ASSOC);
 
@@ -113,6 +114,35 @@ switch ($method) {
                 $tenant_id
             ]);
 
+            $leadOwnerUid = !empty($lead['agent']) && $lead['agent'] !== 'Unassigned'
+                ? intval(findUserIdByAgentName($pdo, $tenant_id, $lead['agent']) ?: 0)
+                : 0;
+            if ($leadOwnerUid > 0 && $leadOwnerUid !== intval($user['id'] ?? 0)) {
+                emitInAppNotification(
+                    $pdo,
+                    $tenant_id,
+                    $leadOwnerUid,
+                    'stage_change',
+                    "Proposal Created: {$proposalNumber}",
+                    "{$userFullName} created proposal '{$title}' ({$currency}{$totalAmount}) for '{$lead['name']}'.",
+                    "/feature/leads/leads?lead_id={$leadId}",
+                    'proposal',
+                    $newId
+                );
+            }
+            emitNotificationToRoles(
+                $pdo,
+                $tenant_id,
+                ['Admin', 'Manager'],
+                'stage_change',
+                "New Proposal: {$proposalNumber}",
+                "{$userFullName} generated {$proposalNumber} ({$currency}{$totalAmount}) for '{$lead['name']}'.",
+                "/feature/leads/leads?lead_id={$leadId}",
+                'proposal',
+                $newId,
+                intval($user['id'] ?? 0)
+            );
+
             echo json_encode([
                 "success" => true,
                 "message" => "Proposal created successfully",
@@ -159,6 +189,39 @@ switch ($method) {
                     "Proposal #{$existing['proposal_number']} marked as {$status} by {$userFullName}.",
                     $tenant_id
                 ]);
+
+                $leadMetaStmt = $pdo->prepare("SELECT name, agent FROM leads WHERE id = ? AND tenant_id = ?");
+                $leadMetaStmt->execute([$existing['lead_id'], $tenant_id]);
+                $leadMeta = $leadMetaStmt->fetch(PDO::FETCH_ASSOC);
+                $leadTitle = $leadMeta['name'] ?? ("Lead #" . $existing['lead_id']);
+                $ownerUid = (!empty($leadMeta['agent']) && $leadMeta['agent'] !== 'Unassigned')
+                    ? intval(findUserIdByAgentName($pdo, $tenant_id, $leadMeta['agent']) ?: 0)
+                    : 0;
+                if ($ownerUid > 0 && $ownerUid !== intval($user['id'] ?? 0)) {
+                    emitInAppNotification(
+                        $pdo,
+                        $tenant_id,
+                        $ownerUid,
+                        'stage_change',
+                        "Proposal {$status}: {$existing['proposal_number']}",
+                        "Proposal for '{$leadTitle}' marked as {$status} by {$userFullName}.",
+                        "/feature/leads/leads?lead_id={$existing['lead_id']}",
+                        'proposal',
+                        $id
+                    );
+                }
+                emitNotificationToRoles(
+                    $pdo,
+                    $tenant_id,
+                    ['Admin', 'Manager'],
+                    'stage_change',
+                    "Proposal {$status}: {$existing['proposal_number']}",
+                    "Proposal #{$existing['proposal_number']} ('{$leadTitle}') marked {$status} by {$userFullName}.",
+                    "/feature/leads/leads?lead_id={$existing['lead_id']}",
+                    'proposal',
+                    $id,
+                    intval($user['id'] ?? 0)
+                );
             }
 
             echo json_encode(["success" => true, "message" => "Proposal updated successfully."]);

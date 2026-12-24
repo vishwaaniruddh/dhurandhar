@@ -3,6 +3,7 @@
 require_once __DIR__ . '/../../core/db.php';
 require_once __DIR__ . '/../../core/auth_middleware.php';
 require_once __DIR__ . '/../../core/app_notices.php';
+require_once __DIR__ . '/../../core/device_security.php';
 
 function ensureAppReleasesTable(PDO $pdo): void {
     static $ready = false;
@@ -386,6 +387,131 @@ function parseApkManifestMetadata(string $apkFullPath): ?array {
     return null;
 }
 
+function fetchUserAppVersionsReport(PDO $pdo, array $releases, int $scopeTenantId = 0): array {
+    ensureDeviceSecurityTables($pdo);
+
+    $latestActiveRelease = null;
+    $versionCodeByName = [];
+    foreach ($releases as $rel) {
+        $vName = trim((string)($rel['version_name'] ?? ''));
+        $vCode = intval($rel['version_code'] ?? 0);
+        if ($vName !== '' && $vCode > 0 && !isset($versionCodeByName[$vName])) {
+            $versionCodeByName[$vName] = $vCode;
+        }
+        if ($latestActiveRelease === null && !empty($rel['is_active']) && ($rel['platform'] ?? 'android') === 'android') {
+            $latestActiveRelease = $rel;
+        }
+    }
+    $latestVerName = $latestActiveRelease ? trim((string)($latestActiveRelease['version_name'] ?? '')) : '';
+
+    $sql = "
+        SELECT ud.id, ud.user_id, ud.tenant_id, ud.device_id, ud.device_name, ud.device_brand, ud.device_model,
+               ud.os_name, ud.os_version, ud.app_version, ud.status, ud.is_primary, ud.last_ip,
+               ud.first_seen_at, ud.last_seen_at,
+               u.first_name, u.last_name, u.email, u.role, COALESCE(u.is_active, 1) AS user_active,
+               COALESCE(NULLIF(t.name, ''), CASE WHEN u.tenant_id = 0 OR u.role = 'Superadmin' THEN 'System / Platform' ELSE CONCAT('Tenant #', ud.tenant_id) END) AS tenant_name
+        FROM user_devices ud
+        INNER JOIN users u ON u.id = ud.user_id
+        LEFT JOIN tenants t ON t.id = COALESCE(NULLIF(u.tenant_id, 0), ud.tenant_id)
+        WHERE COALESCE(ud.status, 'approved') <> 'unbound'
+    ";
+    $params = [];
+    if ($scopeTenantId > 0) {
+        $sql .= " AND (u.tenant_id = ? OR ud.tenant_id = ?) ";
+        $params[] = $scopeTenantId;
+        $params[] = $scopeTenantId;
+    }
+    $sql .= " ORDER BY (ud.status = 'approved') DESC, ud.last_seen_at DESC, ud.id DESC ";
+
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+    $rawRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    $summaryBuckets = [];
+    $outdatedUsersCount = 0;
+    $latestUsersCount = 0;
+    $unknownUsersCount = 0;
+    $seenUsersForSummary = [];
+
+    $items = [];
+    foreach ($rawRows as $r) {
+        $uid = intval($r['user_id']);
+        $appVer = trim((string)($r['app_version'] ?? ''));
+        $matchedCode = ($appVer !== '' && isset($versionCodeByName[$appVer])) ? $versionCodeByName[$appVer] : null;
+
+        $versionStatus = 'unknown';
+        if ($appVer !== '' && $latestVerName !== '') {
+            $cleanUserVer = ltrim($appVer, 'vV ');
+            $cleanLatestVer = ltrim($latestVerName, 'vV ');
+            $versionStatus = version_compare($cleanUserVer, $cleanLatestVer, '>=') ? 'latest' : 'outdated';
+        } elseif ($appVer !== '') {
+            $versionStatus = 'recorded';
+        }
+
+        if (!isset($seenUsersForSummary[$uid]) && ($r['status'] ?? '') === 'approved') {
+            $seenUsersForSummary[$uid] = true;
+            $bucketKey = $appVer !== '' ? $appVer : 'Unknown';
+            if (!isset($summaryBuckets[$bucketKey])) {
+                $summaryBuckets[$bucketKey] = [
+                    'app_version' => $bucketKey,
+                    'version_code' => $matchedCode,
+                    'user_count' => 0,
+                    'is_latest' => $versionStatus === 'latest',
+                ];
+            }
+            $summaryBuckets[$bucketKey]['user_count']++;
+            if ($versionStatus === 'latest') $latestUsersCount++;
+            elseif ($versionStatus === 'outdated') $outdatedUsersCount++;
+            else $unknownUsersCount++;
+        }
+
+        $items[] = [
+            'id' => intval($r['id']),
+            'user_id' => $uid,
+            'full_name' => trim(($r['first_name'] ?? '') . ' ' . ($r['last_name'] ?? '')) ?: ($r['email'] ?? "User #{$uid}"),
+            'email' => (string)($r['email'] ?? ''),
+            'role' => (string)($r['role'] ?? ''),
+            'user_active' => intval($r['user_active']) === 1,
+            'tenant_id' => intval($r['tenant_id'] ?? 0),
+            'tenant_name' => (string)($r['tenant_name'] ?? ''),
+            'device_id' => (string)($r['device_id'] ?? ''),
+            'short_device_id' => getShortDeviceId((string)($r['device_id'] ?? '')),
+            'device_name' => (string)($r['device_name'] ?? ''),
+            'device_label' => formatDeviceLabel($r['device_name'], $r['device_id']),
+            'os_name' => (string)($r['os_name'] ?? ''),
+            'os_version' => (string)($r['os_version'] ?? ''),
+            'app_version' => $appVer !== '' ? $appVer : null,
+            'version_code' => $matchedCode,
+            'version_status' => $versionStatus,
+            'device_status' => (string)($r['status'] ?? 'approved'),
+            'device_status_label' => getDeviceStatusLabel($r['status'] ?? 'approved'),
+            'is_primary' => intval($r['is_primary'] ?? 0) === 1,
+            'last_ip' => (string)($r['last_ip'] ?? ''),
+            'first_seen_at' => $r['first_seen_at'] ?? null,
+            'last_seen_at' => $r['last_seen_at'] ?? null,
+        ];
+    }
+
+    $summaryList = array_values($summaryBuckets);
+    usort($summaryList, function ($a, $b) {
+        if ($a['app_version'] === 'Unknown') return 1;
+        if ($b['app_version'] === 'Unknown') return -1;
+        return version_compare(ltrim($b['app_version'], 'vV '), ltrim($a['app_version'], 'vV '));
+    });
+
+    return [
+        'latest_version_name' => $latestVerName ?: null,
+        'latest_version_code' => $latestActiveRelease ? intval($latestActiveRelease['version_code']) : null,
+        'total_devices' => count($items),
+        'total_users' => count($seenUsersForSummary),
+        'latest_users' => $latestUsersCount,
+        'outdated_users' => $outdatedUsersCount,
+        'unknown_users' => $unknownUsersCount,
+        'version_summary' => $summaryList,
+        'devices' => $items,
+    ];
+}
+
 function archiveLegacyAppReleaseApks(PDO $pdo, string $uploadDir): void {
     // Also convert older legacy timestamped uploads (e.g. app-release_20261211_182959.apk) to dhurandhar_{version}.apk
     $stmt = $pdo->query("
@@ -473,7 +599,22 @@ try {
         }
 
         $formatted = formatReleaseRow($row);
-        $updateAvailable = $currentCode > 0 ? ($formatted['version_code'] > $currentCode) : false;
+        // Never report an update if the APK file on disk does not actually have a newer compiled versionCode
+        $effectiveReleaseCode = intval($formatted['version_code']);
+        if (!empty($formatted['file_path']) && strpos($formatted['file_path'], 'uploads/releases/') === 0) {
+            $diskFull = __DIR__ . '/../../' . ltrim($formatted['file_path'], '/');
+            if (is_file($diskFull)) {
+                $diskMeta = parseApkManifestMetadata($diskFull);
+                if ($diskMeta && !empty($diskMeta['version_code'])) {
+                    $effectiveReleaseCode = intval($diskMeta['version_code']);
+                    $formatted['version_code'] = $effectiveReleaseCode;
+                    if (!empty($diskMeta['version_name'])) {
+                        $formatted['version_name'] = (string)$diskMeta['version_name'];
+                    }
+                }
+            }
+        }
+        $updateAvailable = $currentCode > 0 ? ($effectiveReleaseCode > $currentCode) : false;
         $mustUpdate = $updateAvailable && (
             $formatted['force_update'] ||
             ($currentCode > 0 && $currentCode < $formatted['min_supported_version_code'])
@@ -492,6 +633,22 @@ try {
         exit();
     }
 
+    if ($method === 'GET' && $action === 'user_versions') {
+        $viewer = requireRole(['Superadmin', 'Admin']);
+        $isViewerSuper = (($viewer['role'] ?? '') === 'Superadmin');
+        $scopeTid = $isViewerSuper ? intval($_GET['tenant_id'] ?? 0) : intval($viewer['tenant_id'] ?? 0);
+
+        $relStmt = $pdo->query("SELECT * FROM mobile_app_releases ORDER BY version_code DESC, id DESC");
+        $relRows = $relStmt->fetchAll(PDO::FETCH_ASSOC);
+        $formattedRels = array_map('formatReleaseRow', $relRows);
+
+        echo json_encode([
+            "success" => true,
+            "data" => fetchUserAppVersionsReport($pdo, $formattedRels, $scopeTid),
+        ]);
+        exit();
+    }
+
     // All remaining endpoints require Superadmin authentication
     $user = requireRole(['Superadmin']);
 
@@ -499,6 +656,7 @@ try {
         $stmt = $pdo->query("SELECT * FROM mobile_app_releases ORDER BY version_code DESC, id DESC");
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
         $releases = array_map('formatReleaseRow', $rows);
+        $userVersionsReport = fetchUserAppVersionsReport($pdo, $releases, 0);
 
         $uploadDir = getReleaseUploadDir();
         $diskFiles = [];
@@ -542,6 +700,7 @@ try {
             "data" => [
                 "releases" => $releases,
                 "disk_apks" => $diskFiles,
+                "user_versions" => $userVersionsReport,
                 "permanent_apk_url" => resolveReleaseApkUrl('uploads/releases/dhurandhar.apk'),
                 "suggested_next_version_code" => $maxVersionCode + 1,
                 "server_limits" => [
@@ -710,16 +869,15 @@ try {
                 $curRowStmt = $pdo->prepare("SELECT file_path FROM mobile_app_releases WHERE id = ? LIMIT 1");
                 $curRowStmt->execute([$id]);
                 $curFilePath = $curRowStmt->fetchColumn();
-                if ($curFilePath && strpos((string)$curFilePath, 'uploads/releases/') === 0 && $editCode > 0) {
+                if ($curFilePath && strpos((string)$curFilePath, 'uploads/releases/') === 0) {
                     $diskPath = __DIR__ . '/../../' . ltrim((string)$curFilePath, '/');
                     $apkMeta = parseApkManifestMetadata($diskPath);
-                    if ($apkMeta && !empty($apkMeta['version_code']) && intval($apkMeta['version_code']) !== $editCode) {
-                        http_response_code(400);
-                        echo json_encode([
-                            "success" => false,
-                            "error" => "Version Code mismatch: this APK binary was compiled with versionCode {$apkMeta['version_code']} (v{$apkMeta['version_name']}), not Build #{$editCode}. Matching Version Code prevents endless update loops.",
-                        ]);
-                        exit();
+                    if ($apkMeta && !empty($apkMeta['version_code'])) {
+                        // Always keep DB version_code synced to the real APK manifest so phones never loop
+                        $editCode = intval($apkMeta['version_code']);
+                        if (!empty($apkMeta['version_name']) && $editName === '') {
+                            $editName = (string)$apkMeta['version_name'];
+                        }
                     }
                 }
 
@@ -805,18 +963,16 @@ try {
             $fileName = $parsedPath ? basename($parsedPath) : null;
         }
 
-        // If URL points to a relative file inside uploads/releases/, normalize stored relative apk_url and verify versionCode
+        // If URL points to a relative file inside uploads/releases/, normalize stored relative apk_url and auto-sync versionCode from APK
         if ($filePath && strpos($filePath, 'uploads/releases/') === 0) {
             $full = __DIR__ . '/../../' . $filePath;
             if (is_file($full)) {
                 $apkMeta = parseApkManifestMetadata($full);
-                if ($apkMeta && !empty($apkMeta['version_code']) && intval($apkMeta['version_code']) !== $versionCode) {
-                    http_response_code(400);
-                    echo json_encode([
-                        "success" => false,
-                        "error" => "Version Code mismatch: the uploaded APK binary has versionCode {$apkMeta['version_code']} (v{$apkMeta['version_name']}), not Build #{$versionCode}. Using a different Version Code causes repeated update loops.",
-                    ]);
-                    exit();
+                if ($apkMeta && !empty($apkMeta['version_code'])) {
+                    $versionCode = intval($apkMeta['version_code']);
+                    if (!empty($apkMeta['version_name'])) {
+                        $versionName = (string)$apkMeta['version_name'];
+                    }
                 }
                 if (!$fileSizeBytes) $fileSizeBytes = filesize($full);
                 if (!$sha256) $sha256 = hash_file('sha256', $full);

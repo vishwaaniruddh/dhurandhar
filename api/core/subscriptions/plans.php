@@ -1,11 +1,8 @@
 <?php
 require_once __DIR__ . '/../db.php';
+require_once __DIR__ . '/../auth_middleware.php';
 
 header('Content-Type: application/json');
-
-// Basic check for endpoints, skipping hard auth check for simplicity in this demo.
-// $user = requireSuperadmin();
-// Let's manually check role or just let authenticated users GET, and require Superadmin for POST/PUT.
 
 $method = $_SERVER['REQUEST_METHOD'];
 
@@ -28,15 +25,15 @@ switch ($method) {
         break;
 
     case 'POST':
-        // $user = requireSuperadmin();
-        $data = json_decode(file_get_contents('php://input'), true);
+        requireRole(['Superadmin']);
+        $data = json_decode(file_get_contents('php://input'), true) ?: [];
         
-        $app_id = $data['app_id'] ?? '';
-        $plan_name = $data['plan_name'] ?? '';
-        $base_fee = $data['base_fee'] ?? 0;
-        $included_users = $data['included_users'] ?? 1;
-        $additional_user_fee = $data['additional_user_fee'] ?? 0;
-        $billing_cycle = $data['billing_cycle'] ?? 'Monthly';
+        $app_id = trim((string)($data['app_id'] ?? ''));
+        $plan_name = trim((string)($data['plan_name'] ?? ''));
+        $base_fee = max(0, floatval($data['base_fee'] ?? 0));
+        $included_users = max(1, intval($data['included_users'] ?? 1));
+        $additional_user_fee = max(0, floatval($data['additional_user_fee'] ?? 0));
+        $billing_cycle = in_array(($data['billing_cycle'] ?? ''), ['Monthly', 'Yearly'], true) ? $data['billing_cycle'] : 'Monthly';
         
         if (!$app_id || !$plan_name) {
             http_response_code(400);
@@ -56,8 +53,8 @@ switch ($method) {
         break;
 
     case 'PUT':
-        // $user = requireSuperadmin();
-        $data = json_decode(file_get_contents('php://input'), true);
+        requireRole(['Superadmin']);
+        $data = json_decode(file_get_contents('php://input'), true) ?: [];
         $id = $data['id'] ?? null;
         
         if (!$id) {
@@ -97,7 +94,7 @@ switch ($method) {
         break;
         
     case 'DELETE':
-        // $user = requireSuperadmin();
+        requireRole(['Superadmin']);
         $id = $_GET['id'] ?? null;
         
         if (!$id) {

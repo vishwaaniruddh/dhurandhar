@@ -2,6 +2,10 @@
 // HRMS Dashboard API
 require_once __DIR__ . '/../../core/db.php';
 require_once __DIR__ . '/offices_helper.php';
+require_once __DIR__ . '/expenses_helper.php';
+require_once __DIR__ . '/pms_helper.php';
+require_once __DIR__ . '/attendance_alerts_helper.php';
+require_once __DIR__ . '/work_updates_helper.php';
 
 $method = $_SERVER['REQUEST_METHOD'];
 $tenant_id = getTenantId();
@@ -25,6 +29,7 @@ $attendance_policy = [
     "geofence_enabled" => !empty($attSettingsRow['geofence_enabled']) ? 1 : 0,
     "geofence_radius_meters" => max(10, intval($attSettingsRow['geofence_radius_meters'] ?? 100)),
     "allow_wfh" => !array_key_exists('allow_wfh', $attSettingsRow) || !empty($attSettingsRow['allow_wfh']) ? 1 : 0,
+    "wfh_requires_approval" => !empty($attSettingsRow['wfh_requires_approval']) ? 1 : 0,
 ];
 
 if ($is_ess) {
@@ -33,47 +38,232 @@ if ($is_ess) {
         echo json_encode(["success" => true, "data" => ["is_ess" => true, "attendance_policy" => $attendance_policy, "error" => "No employee record linked to your user account."]]);
         exit;
     }
-    
-    // ESS Dashboard Data
-    // My Attendance today
-    $att = $pdo->prepare("SELECT a.status, a.work_mode, a.office_id, a.clock_in, a.clock_out, a.clock_in_distance_m, a.clock_out_distance_m, o.name as office_name
+
+    // Employee profile & department/designation
+    $profStmt = $pdo->prepare("SELECT e.id, e.emp_code, e.first_name, e.last_name, e.email, e.phone, e.date_of_joining, e.employment_type, e.status,
+            d.name as department_name, des.name as designation_name
+        FROM hrms_employees e
+        LEFT JOIN hrms_departments d ON e.department_id = d.id
+        LEFT JOIN hrms_designations des ON e.designation_id = des.id
+        WHERE e.id = ? AND e.tenant_id = ? LIMIT 1");
+    $profStmt->execute([$current_emp_id, $tenant_id]);
+    $my_profile = $profStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+
+    // Effective shift today
+    $my_shift = null;
+    try {
+        $my_shift = getEmployeeEffectiveShiftForDate($pdo, $tenant_id, $current_emp_id, $today, $attSettingsRow);
+    } catch (\Throwable $e) {}
+
+    // ESS Dashboard Data: My Attendance today
+    $att = $pdo->prepare("SELECT a.status, a.work_mode, a.office_id, a.clock_in, a.clock_out, a.clock_in_distance_m, a.clock_out_distance_m, a.working_hours, o.name as office_name
         FROM hrms_attendance a
         LEFT JOIN hrms_offices o ON a.office_id = o.id
-        WHERE a.employee_id = ? AND a.date = ? AND a.tenant_id = ?");
+        WHERE a.employee_id = ? AND a.date = ? AND a.tenant_id = ? LIMIT 1");
     $att->execute([$current_emp_id, $today, $tenant_id]);
-    $my_attendance = $att->fetch();
+    $my_attendance = $att->fetch(PDO::FETCH_ASSOC) ?: null;
     $my_office = getEmployeeAssignedOffice($pdo, $tenant_id, $current_emp_id);
-    
-    // My Leave Balances
-    $lb = $pdo->prepare("SELECT lb.*, lt.name as leave_type_name FROM hrms_leave_balances lb JOIN hrms_leave_types lt ON lb.leave_type_id = lt.id WHERE lb.employee_id = ? AND lb.year = ? AND lb.tenant_id = ?");
+    $my_wfh_approved_today = hasApprovedWfhForDate($pdo, $tenant_id, $current_emp_id, $today);
+
+    // Monthly attendance breakdown + recent 7 attendance punches
+    $my_month_attendance = [
+        'present' => 0,
+        'late' => 0,
+        'half_day' => 0,
+        'absent' => 0,
+        'on_leave' => 0,
+        'wfh_days' => 0,
+        'total_hours' => 0.0,
+        'marked_days' => 0,
+    ];
+    try {
+        $mStmt = $pdo->prepare("SELECT status, COUNT(*) as cnt, COALESCE(SUM(working_hours), 0) as hrs,
+                SUM(CASE WHEN work_mode = 'wfh' THEN 1 ELSE 0 END) as wfh_cnt
+            FROM hrms_attendance
+            WHERE employee_id = ? AND tenant_id = ? AND MONTH(date) = ? AND YEAR(date) = ?
+            GROUP BY status");
+        $mStmt->execute([$current_emp_id, $tenant_id, $current_month, $current_year]);
+        foreach ($mStmt->fetchAll(PDO::FETCH_ASSOC) as $mr) {
+            $st = (string)$mr['status'];
+            $cnt = intval($mr['cnt']);
+            $my_month_attendance['marked_days'] += $cnt;
+            $my_month_attendance['total_hours'] += floatval($mr['hrs']);
+            $my_month_attendance['wfh_days'] += intval($mr['wfh_cnt']);
+            if ($st === 'Present') $my_month_attendance['present'] += $cnt;
+            elseif ($st === 'Late') $my_month_attendance['late'] += $cnt;
+            elseif ($st === 'Half-Day' || $st === 'Half Day') $my_month_attendance['half_day'] += $cnt;
+            elseif ($st === 'Absent') $my_month_attendance['absent'] += $cnt;
+            elseif ($st === 'On Leave' || $st === 'Leave') $my_month_attendance['on_leave'] += $cnt;
+        }
+        $my_month_attendance['total_hours'] = round($my_month_attendance['total_hours'], 1);
+    } catch (\Throwable $e) {}
+
+    $my_recent_attendance = [];
+    try {
+        $recAtt = $pdo->prepare("SELECT date, status, work_mode, clock_in, clock_out, working_hours
+            FROM hrms_attendance
+            WHERE employee_id = ? AND tenant_id = ?
+            ORDER BY date DESC LIMIT 7");
+        $recAtt->execute([$current_emp_id, $tenant_id]);
+        $my_recent_attendance = $recAtt->fetchAll(PDO::FETCH_ASSOC);
+    } catch (\Throwable $e) {}
+
+    // My Leave Balances (deduplicated by leave type name + fallback to leave types if not yet allocated)
+    $lb = $pdo->prepare("SELECT lb.id, lb.leave_type_id,
+            COALESCE(lb.allocated, 0) as allocated,
+            COALESCE(lb.used, 0) as used,
+            COALESCE(lb.remaining, GREATEST(0, COALESCE(lb.allocated, 0) - COALESCE(lb.used, 0))) as remaining,
+            lt.name as leave_type_name,
+            COALESCE(lt.is_paid, 1) as is_paid
+        FROM hrms_leave_balances lb
+        JOIN hrms_leave_types lt ON lb.leave_type_id = lt.id
+        WHERE lb.employee_id = ? AND lb.year = ? AND lb.tenant_id = ?
+        ORDER BY lb.id ASC");
     $lb->execute([$current_emp_id, $current_year, $tenant_id]);
-    $my_leaves = $lb->fetchAll();
-    
+    $rawLeaves = $lb->fetchAll(PDO::FETCH_ASSOC);
+
+    $dedupLeaves = [];
+    foreach ($rawLeaves as $row) {
+        $key = strtolower(trim((string)($row['leave_type_name'] ?? '')));
+        if ($key === '') continue;
+        $row['allocated'] = floatval($row['allocated']);
+        $row['used'] = floatval($row['used']);
+        $row['remaining'] = floatval($row['remaining']);
+        $row['remaining_days'] = $row['remaining'];
+        $row['is_paid'] = intval($row['is_paid']);
+        if (!isset($dedupLeaves[$key])) {
+            $dedupLeaves[$key] = $row;
+        }
+    }
+    if (empty($dedupLeaves)) {
+        try {
+            $ltStmt = $pdo->prepare("SELECT id as leave_type_id, name as leave_type_name, COALESCE(default_days, 0) as default_days, COALESCE(is_paid, 1) as is_paid
+                FROM hrms_leave_types WHERE tenant_id = ? ORDER BY id ASC");
+            $ltStmt->execute([$tenant_id]);
+            foreach ($ltStmt->fetchAll(PDO::FETCH_ASSOC) as $lt) {
+                $key = strtolower(trim((string)$lt['leave_type_name']));
+                if ($key === '' || isset($dedupLeaves[$key])) continue;
+                $def = floatval($lt['default_days']);
+                $dedupLeaves[$key] = [
+                    'id' => intval($lt['leave_type_id']),
+                    'leave_type_id' => intval($lt['leave_type_id']),
+                    'leave_type_name' => $lt['leave_type_name'],
+                    'allocated' => $def,
+                    'used' => 0,
+                    'remaining' => $def,
+                    'remaining_days' => $def,
+                    'is_paid' => intval($lt['is_paid']),
+                ];
+            }
+        } catch (\Throwable $e) {}
+    }
+    $my_leaves = array_values($dedupLeaves);
+
+    // My recent leave requests
+    $my_leave_requests = [];
+    try {
+        $lrStmt = $pdo->prepare("SELECT lr.id, lr.from_date, lr.to_date, lr.days, lr.status, lr.reason, lr.created_at, lt.name as leave_type_name
+            FROM hrms_leave_requests lr
+            JOIN hrms_leave_types lt ON lr.leave_type_id = lt.id
+            WHERE lr.employee_id = ? AND lr.tenant_id = ?
+            ORDER BY lr.created_at DESC LIMIT 5");
+        $lrStmt->execute([$current_emp_id, $tenant_id]);
+        $my_leave_requests = $lrStmt->fetchAll(PDO::FETCH_ASSOC);
+    } catch (\Throwable $e) {}
+
+    // My Work Update status today
+    $my_work_update = null;
+    try {
+        if (!empty($user_context['user_id'])) {
+            $my_work_update = computeUserWorkUpdateStatus(
+                $pdo,
+                $tenant_id,
+                intval($user_context['user_id']),
+                $user_context['role'] ?? 'Employee',
+                null,
+                false
+            );
+        }
+    } catch (\Throwable $e) {}
+
+    // My recent expense claims
+    $my_expenses = [];
+    $my_expense_summary = ['pending_count' => 0, 'pending_amount' => 0.0, 'approved_amount' => 0.0];
+    try {
+        ensureHrmsExpensesSchema($pdo);
+        $expList = $pdo->prepare("SELECT id, claim_number, title, category, expense_date, amount, status
+            FROM hrms_expense_claims
+            WHERE employee_id = ? AND tenant_id = ?
+            ORDER BY expense_date DESC, id DESC LIMIT 4");
+        $expList->execute([$current_emp_id, $tenant_id]);
+        $my_expenses = $expList->fetchAll(PDO::FETCH_ASSOC);
+
+        $expSum = $pdo->prepare("SELECT
+                SUM(CASE WHEN status = 'Pending' THEN 1 ELSE 0 END) as pending_cnt,
+                COALESCE(SUM(CASE WHEN status = 'Pending' THEN amount ELSE 0 END), 0) as pending_amt,
+                COALESCE(SUM(CASE WHEN status IN ('Approved', 'Paid') THEN COALESCE(approved_amount, amount) ELSE 0 END), 0) as approved_amt
+            FROM hrms_expense_claims
+            WHERE employee_id = ? AND tenant_id = ?");
+        $expSum->execute([$current_emp_id, $tenant_id]);
+        $es = $expSum->fetch(PDO::FETCH_ASSOC);
+        if ($es) {
+            $my_expense_summary = [
+                'pending_count' => intval($es['pending_cnt'] ?? 0),
+                'pending_amount' => floatval($es['pending_amt'] ?? 0),
+                'approved_amount' => floatval($es['approved_amt'] ?? 0),
+            ];
+        }
+    } catch (\Throwable $e) {}
+
     // My Recent Payslips
-    $ps = $pdo->prepare("SELECT month, year, net_salary, status FROM hrms_payroll_runs WHERE employee_id = ? AND tenant_id = ? ORDER BY year DESC, month DESC LIMIT 3");
+    $ps = $pdo->prepare("SELECT id, month, year, net_salary, status FROM hrms_payroll_runs WHERE employee_id = ? AND tenant_id = ? ORDER BY year DESC, month DESC LIMIT 4");
     $ps->execute([$current_emp_id, $tenant_id]);
-    $my_payslips = $ps->fetchAll();
-    
+    $my_payslips = $ps->fetchAll(PDO::FETCH_ASSOC);
+
     // Upcoming Holidays
-    $hol = $pdo->prepare("SELECT name as title, date as from_date, date as to_date FROM hrms_holidays WHERE date >= ? AND tenant_id = ? ORDER BY date ASC LIMIT 3");
+    $hol = $pdo->prepare("SELECT name as title, date as from_date, date as to_date FROM hrms_holidays WHERE date >= ? AND tenant_id = ? ORDER BY date ASC LIMIT 5");
     $hol->execute([$today, $tenant_id]);
-    $upcoming_holidays = $hol->fetchAll();
+    $upcoming_holidays = $hol->fetchAll(PDO::FETCH_ASSOC);
+
+    // Assigned IT Assets
+    $my_assets = [];
+    try {
+        $asStmt = $pdo->prepare("SELECT aa.id, aa.assigned_date, aa.ack_status, a.asset_code, a.category, a.brand_model
+            FROM hrms_asset_assignments aa
+            JOIN hrms_assets a ON aa.asset_id = a.id
+            WHERE aa.employee_id = ? AND aa.tenant_id = ? AND aa.actual_return_date IS NULL
+            ORDER BY aa.assigned_date DESC LIMIT 5");
+        $asStmt->execute([$current_emp_id, $tenant_id]);
+        $my_assets = $asStmt->fetchAll(PDO::FETCH_ASSOC);
+    } catch (\Throwable $e) {}
 
     echo json_encode([
         "success" => true,
         "data" => [
             "is_ess" => true,
             "my_employee_id" => intval($current_emp_id),
+            "my_profile" => $my_profile,
+            "my_shift" => $my_shift,
             "my_attendance" => $my_attendance,
+            "my_month_attendance" => $my_month_attendance,
+            "my_recent_attendance" => $my_recent_attendance,
             "my_office" => $my_office,
+            "my_wfh_approved_today" => $my_wfh_approved_today,
             "attendance_policy" => $attendance_policy,
             "my_leaves" => $my_leaves,
+            "my_leave_requests" => $my_leave_requests,
+            "my_work_update" => $my_work_update,
+            "my_expenses" => $my_expenses,
+            "my_expense_summary" => $my_expense_summary,
             "my_payslips" => $my_payslips,
-            "upcoming_holidays" => $upcoming_holidays
+            "upcoming_holidays" => $upcoming_holidays,
+            "my_assets" => $my_assets
         ]
     ]);
     exit;
 }
+
+evaluateMissedAttendanceAlertsForTenant($pdo, $tenant_id, $user_context['user_id'] ?? null, $user_context['role'] ?? null, $today);
 
 // Total employees
 $total_emp = $pdo->prepare("SELECT COUNT(*) as count FROM hrms_employees WHERE tenant_id = ? AND status = 'Active'");
@@ -271,6 +461,23 @@ if ($current_emp_id) {
     $my_attendance = $myAttStmt->fetch(PDO::FETCH_ASSOC) ?: null;
     $my_office = getEmployeeAssignedOffice($pdo, $tenant_id, $current_emp_id);
 }
+$my_wfh_approved_today = $current_emp_id ? hasApprovedWfhForDate($pdo, $tenant_id, $current_emp_id, $today) : false;
+
+$pending_expense_count = 0;
+try {
+    ensureHrmsExpensesSchema($pdo);
+    $expStmt = $pdo->prepare("SELECT COUNT(*) FROM hrms_expense_claims WHERE tenant_id = ? AND status = 'Pending'");
+    $expStmt->execute([$tenant_id]);
+    $pending_expense_count = intval($expStmt->fetchColumn());
+} catch (\Throwable $e) {}
+
+$pending_appraisals_count = 0;
+try {
+    ensureHrmsPmsSchema($pdo);
+    $pmsStmt = $pdo->prepare("SELECT COUNT(*) FROM hrms_appraisal_reviews WHERE tenant_id = ? AND status IN ('Pending Self-Review', 'Pending Manager Review')");
+    $pmsStmt->execute([$tenant_id]);
+    $pending_appraisals_count = intval($pmsStmt->fetchColumn());
+} catch (\Throwable $e) {}
 
 echo json_encode([
     "success" => true,
@@ -278,7 +485,10 @@ echo json_encode([
         "my_employee_id" => $current_emp_id ? (int)$current_emp_id : null,
         "my_attendance" => $my_attendance,
         "my_office" => $my_office,
+        "my_wfh_approved_today" => $my_wfh_approved_today,
         "attendance_policy" => $attendance_policy,
+        "pending_expense_count" => $pending_expense_count,
+        "pending_appraisals_count" => $pending_appraisals_count,
         "total_employees" => (int)$total_employees,
         "departments" => $departments,
         "attendance_today" => $attendance_today,

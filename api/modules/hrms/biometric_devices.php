@@ -1,6 +1,8 @@
 <?php
 // HRMS Biometric Machine & Hardware Registry API
 require_once __DIR__ . '/../../core/db.php';
+require_once __DIR__ . '/offices_helper.php';
+ensureHrmsOfficesAndGeofenceSchema($pdo);
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $tenant_id = getTenantId();
@@ -316,6 +318,9 @@ switch ($method) {
 
             // If matched, apply to hrms_attendance
             if ($empId) {
+                $actor = resolveAttendanceActorMeta($pdo, $user_context, $input ?? [], 'biometric_sim');
+                $bioDeviceLabel = !empty($deviceSerial) ? "Biometric Sim ({$deviceSerial})" : "Biometric Simulator";
+
                 // Fetch attendance settings for shifts
                 $setStmt = $pdo->prepare("SELECT shift_start, grace_minutes FROM hrms_attendance_settings WHERE tenant_id = ?");
                 $setStmt->execute([$tenant_id]);
@@ -334,8 +339,8 @@ switch ($method) {
                         $shiftTime->modify("+{$graceMinutes} minutes");
                         if (new DateTime($time) > $shiftTime) $status = 'Late';
 
-                        $upd = $pdo->prepare("UPDATE hrms_attendance SET clock_in = ?, status = ?, remarks = ? WHERE id = ?");
-                        $upd->execute([$time, $status, "Biometric punch clock-in ({$verifyType})", $att['id']]);
+                        $upd = $pdo->prepare("UPDATE hrms_attendance SET clock_in = ?, status = ?, remarks = ?, source = 'biometric_sim', marked_by_user_id = ?, marked_by_name = ?, marked_at = NOW(), punch_device = ? WHERE id = ?");
+                        $upd->execute([$time, $status, "Biometric punch clock-in ({$verifyType})", $actor['user_id'], $actor['user_name'], $bioDeviceLabel, $att['id']]);
                     } else {
                         // Clock-out
                         $in = new DateTime($att['clock_in']);
@@ -343,8 +348,8 @@ switch ($method) {
                         $diff = $in->diff($out);
                         $workingHours = round($diff->h + ($diff->i / 60), 2);
 
-                        $upd = $pdo->prepare("UPDATE hrms_attendance SET clock_out = ?, working_hours = ?, remarks = ? WHERE id = ?");
-                        $upd->execute([$time, $workingHours, "Biometric punch clock-out ({$verifyType})", $att['id']]);
+                        $upd = $pdo->prepare("UPDATE hrms_attendance SET clock_out = ?, working_hours = ?, remarks = ?, source = COALESCE(NULLIF(source, ''), 'biometric_sim'), marked_at = NOW(), punch_device = COALESCE(NULLIF(punch_device, ''), ?) WHERE id = ?");
+                        $upd->execute([$time, $workingHours, "Biometric punch clock-out ({$verifyType})", $bioDeviceLabel, $att['id']]);
                     }
                 } else {
                     $status = 'Present';
@@ -352,8 +357,8 @@ switch ($method) {
                     $shiftTime->modify("+{$graceMinutes} minutes");
                     if (new DateTime($time) > $shiftTime) $status = 'Late';
 
-                    $ins = $pdo->prepare("INSERT INTO hrms_attendance (employee_id, date, status, clock_in, working_hours, remarks, tenant_id) VALUES (?, ?, ?, ?, 0.0, ?, ?)");
-                    $ins->execute([$empId, $date, $status, $time, "Biometric clock-in recorded ({$verifyType})", $tenant_id]);
+                    $ins = $pdo->prepare("INSERT INTO hrms_attendance (employee_id, date, status, clock_in, working_hours, remarks, source, marked_by_user_id, marked_by_name, marked_at, punch_device, tenant_id) VALUES (?, ?, ?, ?, 0.0, ?, 'biometric_sim', ?, ?, NOW(), ?, ?)");
+                    $ins->execute([$empId, $date, $status, $time, "Biometric clock-in recorded ({$verifyType})", $actor['user_id'], $actor['user_name'], $bioDeviceLabel, $tenant_id]);
                 }
 
                 // Increment device punch count

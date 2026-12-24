@@ -3,6 +3,7 @@
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/jwt.php';
 require_once __DIR__ . '/device_security.php';
+require_once __DIR__ . '/socket_helper.php';
 
 function ensureLocationTrackingTables(PDO $pdo): void {
     static $ready = false;
@@ -140,10 +141,31 @@ function ensureLocationTrackingTables(PDO $pdo): void {
                 `tracking_interval_seconds` INT NOT NULL DEFAULT 300,
                 `min_distance_meters` INT NOT NULL DEFAULT 25,
                 `require_background` TINYINT(1) NOT NULL DEFAULT 1,
+                `gps_mandatory` TINYINT(1) NOT NULL DEFAULT 1,
+                `working_hours_only` TINYINT(1) NOT NULL DEFAULT 1,
+                `working_hours_start` TIME NULL DEFAULT '09:30:00',
+                `working_hours_end` TIME NULL DEFAULT '18:30:00',
+                `working_days` VARCHAR(64) NOT NULL DEFAULT 'Mon,Tue,Wed,Thu,Fri,Sat',
                 `updated_by` INT NULL,
                 `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
         ");
+
+        $tlsExtraCols = [
+            'gps_mandatory' => "ALTER TABLE `tenant_location_settings` ADD COLUMN `gps_mandatory` TINYINT(1) NOT NULL DEFAULT 1 AFTER `require_background`",
+            'working_hours_only' => "ALTER TABLE `tenant_location_settings` ADD COLUMN `working_hours_only` TINYINT(1) NOT NULL DEFAULT 1 AFTER `gps_mandatory`",
+            'working_hours_start' => "ALTER TABLE `tenant_location_settings` ADD COLUMN `working_hours_start` TIME NULL DEFAULT '09:30:00' AFTER `working_hours_only`",
+            'working_hours_end' => "ALTER TABLE `tenant_location_settings` ADD COLUMN `working_hours_end` TIME NULL DEFAULT '18:30:00' AFTER `working_hours_start`",
+            'working_days' => "ALTER TABLE `tenant_location_settings` ADD COLUMN `working_days` VARCHAR(64) NOT NULL DEFAULT 'Mon,Tue,Wed,Thu,Fri,Sat' AFTER `working_hours_end`",
+        ];
+        foreach ($tlsExtraCols as $tCol => $tAlterSql) {
+            try {
+                $chk = $pdo->query("SHOW COLUMNS FROM `tenant_location_settings` LIKE '{$tCol}'");
+                if (!$chk || !$chk->fetch()) {
+                    $pdo->exec($tAlterSql);
+                }
+            } catch (\Throwable $e) {}
+        }
 
         $pdo->exec("
             CREATE TABLE IF NOT EXISTS `user_location_events` (
@@ -358,15 +380,44 @@ function rebuildDailySummaryFromLogs(PDO $pdo, array $userIds, string $dateStr):
 function getTenantLocationConfig(PDO $pdo, int $tenantId): array {
     ensureLocationTrackingTables($pdo);
     $tid = max(1, $tenantId);
-    $stmt = $pdo->prepare("SELECT tenant_id, tracking_interval_seconds, min_distance_meters, require_background, updated_at FROM tenant_location_settings WHERE tenant_id = ? LIMIT 1");
+    $stmt = $pdo->prepare("
+        SELECT tenant_id, tracking_interval_seconds, min_distance_meters, require_background,
+               COALESCE(gps_mandatory, 1) AS gps_mandatory,
+               COALESCE(working_hours_only, 1) AS working_hours_only,
+               working_hours_start,
+               working_hours_end,
+               COALESCE(NULLIF(working_days, ''), 'Mon,Tue,Wed,Thu,Fri,Sat') AS working_days,
+               updated_at
+        FROM tenant_location_settings
+        WHERE tenant_id = ?
+        LIMIT 1
+    ");
     $stmt->execute([$tid]);
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    $fallbackStart = '09:30:00';
+    $fallbackEnd = '18:30:00';
+    try {
+        $as = $pdo->prepare("SELECT shift_start, shift_end FROM hrms_attendance_settings WHERE tenant_id = ? LIMIT 1");
+        $as->execute([$tid]);
+        $asRow = $as->fetch(PDO::FETCH_ASSOC);
+        if ($asRow) {
+            if (!empty($asRow['shift_start'])) $fallbackStart = substr((string)$asRow['shift_start'], 0, 8);
+            if (!empty($asRow['shift_end'])) $fallbackEnd = substr((string)$asRow['shift_end'], 0, 8);
+        }
+    } catch (\Throwable $e) {}
+
     if (!$row) {
         return [
             'tenant_id' => $tid,
             'tracking_interval_seconds' => 300,
             'min_distance_meters' => 25,
             'require_background' => 1,
+            'gps_mandatory' => 1,
+            'working_hours_only' => 1,
+            'working_hours_start' => substr($fallbackStart, 0, 5),
+            'working_hours_end' => substr($fallbackEnd, 0, 5),
+            'working_days' => 'Mon,Tue,Wed,Thu,Fri,Sat',
             'updated_at' => null,
         ];
     }
@@ -375,7 +426,185 @@ function getTenantLocationConfig(PDO $pdo, int $tenantId): array {
         'tracking_interval_seconds' => max(15, intval($row['tracking_interval_seconds'])),
         'min_distance_meters' => max(0, intval($row['min_distance_meters'])),
         'require_background' => intval($row['require_background']) ? 1 : 0,
+        'gps_mandatory' => intval($row['gps_mandatory']) ? 1 : 0,
+        'working_hours_only' => intval($row['working_hours_only']) ? 1 : 0,
+        'working_hours_start' => substr($row['working_hours_start'] ?: $fallbackStart, 0, 5),
+        'working_hours_end' => substr($row['working_hours_end'] ?: $fallbackEnd, 0, 5),
+        'working_days' => $row['working_days'] ?: 'Mon,Tue,Wed,Thu,Fri,Sat',
         'updated_at' => $row['updated_at'],
+    ];
+}
+
+function evaluateUserLocationTrackingWindow(
+    PDO $pdo,
+    int $userId,
+    int $tenantId,
+    array $tenantCfg,
+    ?int $atTimestamp = null,
+    array &$dayCache = []
+): array {
+    $ts = $atTimestamp ?: time();
+    $dateStr = date('Y-m-d', $ts);
+    $dow = date('D', $ts);
+    $startHm = substr((string)($tenantCfg['working_hours_start'] ?? '09:30'), 0, 5);
+    $endHm = substr((string)($tenantCfg['working_hours_end'] ?? '18:30'), 0, 5);
+    $daysStr = (string)($tenantCfg['working_days'] ?? 'Mon,Tue,Wed,Thu,Fri,Sat');
+    $onlyWh = !array_key_exists('working_hours_only', $tenantCfg) || !empty($tenantCfg['working_hours_only']);
+
+    if (!$onlyWh) {
+        return [
+            'allowed' => true,
+            'reason' => 'ok',
+            'working_hours_only' => false,
+            'window_start' => $startHm,
+            'window_end' => $endHm,
+            'working_days' => $daysStr,
+            'server_time' => date('Y-m-d H:i:s'),
+        ];
+    }
+
+    $cacheKey = "{$tenantId}:{$userId}:{$dateStr}";
+    if (!isset($dayCache[$cacheKey])) {
+        $info = [
+            'is_holiday' => false,
+            'on_leave' => false,
+            'is_absent' => false,
+            'clock_in_ts' => null,
+            'clock_out_ts' => null,
+        ];
+        try {
+            $holStmt = $pdo->prepare("SELECT id FROM hrms_holidays WHERE tenant_id = ? AND date = ? LIMIT 1");
+            $holStmt->execute([$tenantId, $dateStr]);
+            if ($holStmt->fetchColumn()) {
+                $info['is_holiday'] = true;
+            }
+
+            $empStmt = $pdo->prepare("SELECT id FROM hrms_employees WHERE tenant_id = ? AND user_id = ? LIMIT 1");
+            $empStmt->execute([$tenantId, $userId]);
+            $empId = intval($empStmt->fetchColumn());
+
+            if ($empId > 0) {
+                $lvStmt = $pdo->prepare("
+                    SELECT id FROM hrms_leave_requests
+                    WHERE tenant_id = ? AND employee_id = ? AND status = 'Approved'
+                      AND ? BETWEEN from_date AND to_date
+                    LIMIT 1
+                ");
+                $lvStmt->execute([$tenantId, $empId, $dateStr]);
+                if ($lvStmt->fetchColumn()) {
+                    $info['on_leave'] = true;
+                }
+
+                $attStmt = $pdo->prepare("
+                    SELECT status, clock_in, clock_out
+                    FROM hrms_attendance
+                    WHERE tenant_id = ? AND employee_id = ? AND date = ?
+                    LIMIT 1
+                ");
+                $attStmt->execute([$tenantId, $empId, $dateStr]);
+                $att = $attStmt->fetch(PDO::FETCH_ASSOC);
+                if ($att) {
+                    $stLower = strtolower(trim((string)($att['status'] ?? '')));
+                    $ciRaw = trim((string)($att['clock_in'] ?? ''));
+                    $coRaw = trim((string)($att['clock_out'] ?? ''));
+                    $hasCi = ($ciRaw !== '' && $ciRaw !== '00:00:00' && $ciRaw !== '00:00');
+                    $hasCo = ($hasCi && $coRaw !== '' && $coRaw !== '00:00:00' && $coRaw !== '00:00');
+
+                    if ($hasCi) {
+                        $ciTs = strtotime(strlen($ciRaw) > 8 ? $ciRaw : "{$dateStr} {$ciRaw}");
+                        if ($ciTs !== false) $info['clock_in_ts'] = $ciTs;
+                    }
+                    if ($hasCo) {
+                        $coTs = strtotime(strlen($coRaw) > 8 ? $coRaw : "{$dateStr} {$coRaw}");
+                        if ($coTs !== false) $info['clock_out_ts'] = $coTs;
+                    }
+                    if (!$hasCi) {
+                        if (in_array($stLower, ['on leave', 'leave'], true)) $info['on_leave'] = true;
+                        elseif ($stLower === 'holiday') $info['is_holiday'] = true;
+                        elseif ($stLower === 'absent') $info['is_absent'] = true;
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            // fail open if HRMS tables aren't present
+        }
+        $dayCache[$cacheKey] = $info;
+    }
+    $day = $dayCache[$cacheKey];
+
+    // Check leave / holiday first (unless employee actively clocked in without clocking out)
+    $activelyPunchedAtTs = ($day['clock_in_ts'] !== null && $ts >= $day['clock_in_ts'] && ($day['clock_out_ts'] === null || $ts < $day['clock_out_ts']));
+    if ($day['on_leave'] && !$activelyPunchedAtTs) {
+        return [
+            'allowed' => false,
+            'reason' => 'on_leave',
+            'working_hours_only' => true,
+            'window_start' => $startHm,
+            'window_end' => $endHm,
+            'working_days' => $daysStr,
+            'server_time' => date('Y-m-d H:i:s'),
+        ];
+    }
+    if ($day['is_holiday'] && !$activelyPunchedAtTs) {
+        return [
+            'allowed' => false,
+            'reason' => 'holiday',
+            'working_hours_only' => true,
+            'window_start' => $startHm,
+            'window_end' => $endHm,
+            'working_days' => $daysStr,
+            'server_time' => date('Y-m-d H:i:s'),
+        ];
+    }
+
+    // Check if employee already clocked out prior to $ts
+    if ($day['clock_out_ts'] !== null && $day['clock_in_ts'] !== null && $day['clock_out_ts'] >= $day['clock_in_ts'] && $ts >= $day['clock_out_ts']) {
+        return [
+            'allowed' => false,
+            'reason' => 'clocked_out',
+            'working_hours_only' => true,
+            'window_start' => $startHm,
+            'window_end' => $endHm,
+            'working_days' => $daysStr,
+            'server_time' => date('Y-m-d H:i:s'),
+        ];
+    }
+
+    $allowedDays = array_filter(array_map('trim', explode(',', $daysStr)));
+    if (!empty($allowedDays) && !in_array($dow, $allowedDays, true)) {
+        return [
+            'allowed' => false,
+            'reason' => 'non_working_day',
+            'working_hours_only' => true,
+            'window_start' => $startHm,
+            'window_end' => $endHm,
+            'working_days' => $daysStr,
+            'server_time' => date('Y-m-d H:i:s'),
+        ];
+    }
+
+    $sTime = strlen($startHm) === 5 ? "{$startHm}:00" : $startHm;
+    $eTime = strlen($endHm) === 5 ? "{$endHm}:00" : $endHm;
+    $startTs = strtotime("{$dateStr} {$sTime}");
+    $endTs = strtotime("{$dateStr} {$eTime}");
+    $withinHours = true;
+    if ($startTs !== false && $endTs !== false) {
+        if ($endTs > $startTs) {
+            $withinHours = ($ts >= $startTs && $ts <= $endTs);
+        } elseif ($endTs < $startTs) {
+            // Night shift crossing midnight
+            $withinHours = ($ts >= $startTs || $ts <= $endTs);
+        }
+    }
+
+    return [
+        'allowed' => $withinHours,
+        'reason' => $withinHours ? 'ok' : 'outside_hours',
+        'working_hours_only' => true,
+        'window_start' => $startHm,
+        'window_end' => $endHm,
+        'working_days' => $daysStr,
+        'server_time' => date('Y-m-d H:i:s'),
     ];
 }
 
@@ -400,6 +629,8 @@ function getEffectiveUserLocationConfig(PDO $pdo, int $userId, int $tenantId): a
         }
     }
 
+    $whStatus = evaluateUserLocationTrackingWindow($pdo, $userId, $tenantCfg['tenant_id'], $tenantCfg);
+
     return [
         'tenant_id' => $tenantCfg['tenant_id'],
         'user_id' => $userId,
@@ -409,6 +640,12 @@ function getEffectiveUserLocationConfig(PDO $pdo, int $userId, int $tenantId): a
         'min_distance_meters' => $userMinDist ?? $tenantCfg['min_distance_meters'],
         'user_override_min_distance_meters' => $userMinDist,
         'require_background' => $tenantCfg['require_background'],
+        'gps_mandatory' => $tenantCfg['gps_mandatory'],
+        'working_hours_only' => $tenantCfg['working_hours_only'],
+        'working_hours_start' => $tenantCfg['working_hours_start'],
+        'working_hours_end' => $tenantCfg['working_hours_end'],
+        'working_days' => $tenantCfg['working_days'],
+        'working_hours_status' => $whStatus,
         'tracking_enabled' => $trackingEnabled,
         'pending_ping_request' => $pendingPing,
         'updated_at' => $tenantCfg['updated_at'],
@@ -528,23 +765,65 @@ if (basename(__FILE__) === basename($_SERVER['SCRIPT_FILENAME'] ?? '') || define
             $distance = max(0, min(5000, $distance));
 
             $requireBg = isset($body['require_background']) ? (intval($body['require_background']) ? 1 : 0) : 1;
+            $gpsMandatory = array_key_exists('gps_mandatory', $body) ? (!empty($body['gps_mandatory']) ? 1 : 0) : 1;
+
+            $existingCfg = getTenantLocationConfig($pdo, $targetTenant);
+            $workingHoursOnly = array_key_exists('working_hours_only', $body)
+                ? (!empty($body['working_hours_only']) ? 1 : 0)
+                : intval($existingCfg['working_hours_only'] ?? 1);
+
+            $whStart = trim((string)($body['working_hours_start'] ?? $existingCfg['working_hours_start'] ?? '09:30'));
+            if (preg_match('/^\d{2}:\d{2}$/', $whStart)) $whStart .= ':00';
+            if (!preg_match('/^\d{2}:\d{2}:\d{2}$/', $whStart)) $whStart = '09:30:00';
+
+            $whEnd = trim((string)($body['working_hours_end'] ?? $existingCfg['working_hours_end'] ?? '18:30'));
+            if (preg_match('/^\d{2}:\d{2}$/', $whEnd)) $whEnd .= ':00';
+            if (!preg_match('/^\d{2}:\d{2}:\d{2}$/', $whEnd)) $whEnd = '18:30:00';
+
+            $whDays = trim((string)($body['working_days'] ?? $existingCfg['working_days'] ?? 'Mon,Tue,Wed,Thu,Fri,Sat'));
+            if ($whDays === '') $whDays = 'Mon,Tue,Wed,Thu,Fri,Sat';
 
             $stmt = $pdo->prepare("
-                INSERT INTO tenant_location_settings (tenant_id, tracking_interval_seconds, min_distance_meters, require_background, updated_by)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO tenant_location_settings
+                    (tenant_id, tracking_interval_seconds, min_distance_meters, require_background, gps_mandatory, working_hours_only, working_hours_start, working_hours_end, working_days, updated_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON DUPLICATE KEY UPDATE
                     tracking_interval_seconds = VALUES(tracking_interval_seconds),
                     min_distance_meters = VALUES(min_distance_meters),
                     require_background = VALUES(require_background),
+                    gps_mandatory = VALUES(gps_mandatory),
+                    working_hours_only = VALUES(working_hours_only),
+                    working_hours_start = VALUES(working_hours_start),
+                    working_hours_end = VALUES(working_hours_end),
+                    working_days = VALUES(working_days),
                     updated_by = VALUES(updated_by)
             ");
-            $stmt->execute([$targetTenant, $interval, $distance, $requireBg, $callerId]);
+            $stmt->execute([$targetTenant, $interval, $distance, $requireBg, $gpsMandatory, $workingHoursOnly, $whStart, $whEnd, $whDays, $callerId]);
+
+            $effCfg = getEffectiveUserLocationConfig($pdo, $callerId, $targetTenant);
+            $tenantCfg = getTenantLocationConfig($pdo, $targetTenant);
+
+            triggerSocketWebhook('app-broadcast', [
+                'event' => 'location:config-updated',
+                'tenant_id' => $targetTenant,
+                'payload' => [
+                    'tenant_id' => $targetTenant,
+                    'gps_mandatory' => $tenantCfg['gps_mandatory'],
+                    'require_background' => $tenantCfg['require_background'],
+                    'tracking_interval_seconds' => $tenantCfg['tracking_interval_seconds'],
+                    'min_distance_meters' => $tenantCfg['min_distance_meters'],
+                    'working_hours_only' => $tenantCfg['working_hours_only'],
+                    'working_hours_start' => $tenantCfg['working_hours_start'],
+                    'working_hours_end' => $tenantCfg['working_hours_end'],
+                    'working_days' => $tenantCfg['working_days'],
+                ],
+            ]);
 
             echo json_encode([
                 'success' => true,
                 'message' => 'Tenant default tracking policy updated.',
-                'config' => getEffectiveUserLocationConfig($pdo, $callerId, $targetTenant),
-                'tenant_config' => getTenantLocationConfig($pdo, $targetTenant),
+                'config' => $effCfg,
+                'tenant_config' => $tenantCfg,
             ]);
             exit();
         }
@@ -982,6 +1261,8 @@ if (basename(__FILE__) === basename($_SERVER['SCRIPT_FILENAME'] ?? '') || define
             $collapsed = 0;
             $duplicatesDropped = 0;
             $outliersSkipped = 0;
+            $outsideHoursSkipped = 0;
+            $whDayCache = [];
             $reqIdsSeen = [];
             $dirtyDates = [];
 
@@ -998,6 +1279,22 @@ if (basename(__FILE__) === basename($_SERVER['SCRIPT_FILENAME'] ?? '') || define
             foreach ($normalized as $item) {
                 if ($item['reqId']) {
                     $reqIdsSeen[] = $item['reqId'];
+                }
+
+                // Working-hours-only enforcement for passive telemetry (allow manual / on_demand admin pings)
+                if (!empty($effCfg['working_hours_only']) && !in_array($item['src'], ['manual', 'on_demand'], true)) {
+                    $ptWindow = evaluateUserLocationTrackingWindow(
+                        $pdo,
+                        $callerId,
+                        $callerTenantId,
+                        $effCfg,
+                        $item['ts'],
+                        $whDayCache
+                    );
+                    if (empty($ptWindow['allowed'])) {
+                        $outsideHoursSkipped++;
+                        continue;
+                    }
                 }
 
                 $devId = $item['devId'];
@@ -1214,6 +1511,7 @@ if (basename(__FILE__) === basename($_SERVER['SCRIPT_FILENAME'] ?? '') || define
                 'collapsed' => $collapsed,
                 'duplicates_dropped' => $duplicatesDropped,
                 'outliers_skipped' => $outliersSkipped,
+                'outside_hours_skipped' => $outsideHoursSkipped,
                 'events_inserted' => $eventsInserted,
                 'config' => getEffectiveUserLocationConfig($pdo, $callerId, $callerTenantId),
             ]);
@@ -1279,10 +1577,26 @@ if (basename(__FILE__) === basename($_SERVER['SCRIPT_FILENAME'] ?? '') || define
                 exit();
             }
 
+            // Also include legacy device_id = '' logs when no OTHER named device owns logs in this date/time range
+            $includeLegacyInTrail = false;
+            $otherNamedDevId = null;
+            if ($hasExplicitDeviceFilter) {
+                $otherDevChk = $pdo->prepare("
+                    SELECT device_id FROM user_location_logs
+                    WHERE user_id = ? AND device_id <> '' AND device_id <> ? AND captured_at >= ? AND captured_at <= ?
+                    LIMIT 1
+                ");
+                $otherDevChk->execute([$targetUserId, $targetDeviceId, $startDt, $endDt]);
+                $otherNamedDevId = $otherDevChk->fetchColumn() ?: null;
+                if (!$otherNamedDevId) {
+                    $includeLegacyInTrail = true;
+                }
+            }
+
             $trailSql = "
                 SELECT id, device_id, device_name, latitude, longitude, accuracy, altitude, speed, heading, address, source, request_id, app_state, device_os, permission_mode, captured_at, dwell_until, heartbeat_count
                 FROM user_location_logs
-                WHERE user_id = ? " . ($hasExplicitDeviceFilter ? "AND device_id = ? " : "") . "AND captured_at >= ? AND captured_at <= ?
+                WHERE user_id = ? " . ($hasExplicitDeviceFilter ? ($includeLegacyInTrail ? "AND (device_id = ? OR device_id = '') " : "AND device_id = ? ") : "") . "AND captured_at >= ? AND captured_at <= ?
                 ORDER BY captured_at ASC, id ASC
                 LIMIT $limit
             ";
@@ -1292,27 +1606,6 @@ if (basename(__FILE__) === basename($_SERVER['SCRIPT_FILENAME'] ?? '') || define
             $qStmt = $pdo->prepare($trailSql);
             $qStmt->execute($trailParams);
             $rows = $qStmt->fetchAll(PDO::FETCH_ASSOC);
-
-            // Fallback to legacy device_id = '' logs on historical dates when the selected device has 0 points and no other named device owns that range
-            if (empty($rows) && $hasExplicitDeviceFilter) {
-                $otherDevChk = $pdo->prepare("
-                    SELECT 1 FROM user_location_logs
-                    WHERE user_id = ? AND device_id <> '' AND captured_at >= ? AND captured_at <= ?
-                    LIMIT 1
-                ");
-                $otherDevChk->execute([$targetUserId, $startDt, $endDt]);
-                if (!$otherDevChk->fetchColumn()) {
-                    $legacyStmt = $pdo->prepare("
-                        SELECT id, device_id, device_name, latitude, longitude, accuracy, altitude, speed, heading, address, source, request_id, app_state, device_os, permission_mode, captured_at, dwell_until, heartbeat_count
-                        FROM user_location_logs
-                        WHERE user_id = ? AND device_id = '' AND captured_at >= ? AND captured_at <= ?
-                        ORDER BY captured_at ASC, id ASC
-                        LIMIT $limit
-                    ");
-                    $legacyStmt->execute([$targetUserId, $startDt, $endDt]);
-                    $rows = $legacyStmt->fetchAll(PDO::FETCH_ASSOC);
-                }
-            }
 
             $resolvedDevName = null;
             if ($targetDeviceId !== '') {
@@ -1820,24 +2113,36 @@ if (basename(__FILE__) === basename($_SERVER['SCRIPT_FILENAME'] ?? '') || define
                     }
                 }
 
-                $nonEmptyKeys = array_filter(array_keys($candidateKeys), fn($k) => $k !== '');
-                $hasNonEmptyWindowPings = false;
+                $nonEmptyKeys = array_values(array_filter(array_keys($candidateKeys), fn($k) => $k !== ''));
+                $namedKeysWithWindowPings = 0;
+                foreach ($nonEmptyKeys as $nek) {
+                    if (intval($userSumMap[$nek]['pings_count'] ?? 0) > 0) {
+                        $namedKeysWithWindowPings++;
+                    }
+                }
                 $legacyPings = intval($userSumMap['']['pings_count'] ?? 0);
-                if (!empty($nonEmptyKeys)) {
+                // Roll legacy device_id='' stats onto the user's primary device when at most 1 named device is active in the window
+                $primaryLegacyRollupKey = ($legacyPings > 0 && !empty($nonEmptyKeys) && $namedKeysWithWindowPings <= 1)
+                    ? reset($nonEmptyKeys)
+                    : null;
+                if ($primaryLegacyRollupKey !== null) {
+                    // Prefer the named device that actually has window pings if there are multiple bound devices
                     foreach ($nonEmptyKeys as $nek) {
                         if (intval($userSumMap[$nek]['pings_count'] ?? 0) > 0) {
-                            $hasNonEmptyWindowPings = true;
+                            $primaryLegacyRollupKey = $nek;
                             break;
                         }
                     }
+                }
+                if (!empty($nonEmptyKeys)) {
                     $hasLegacyCur = isset($userCurMap['']);
-                    if (!$hasLegacyCur && !($legacyPings > 0 && !$hasNonEmptyWindowPings)) {
+                    if (!$hasLegacyCur && ($primaryLegacyRollupKey !== null || $namedKeysWithWindowPings > 0 || $legacyPings === 0)) {
+                        unset($candidateKeys['']);
+                    } elseif ($primaryLegacyRollupKey !== null) {
+                        // Avoid duplicating the user with both a named device row and an empty legacy row
                         unset($candidateKeys['']);
                     }
                 }
-                $primaryLegacyRollupKey = (!$hasNonEmptyWindowPings && $legacyPings > 0 && !empty($nonEmptyKeys))
-                    ? reset($nonEmptyKeys)
-                    : null;
 
                 if (empty($candidateKeys)) {
                     $candidateKeys[''] = true;
@@ -1860,14 +2165,15 @@ if (basename(__FILE__) === basename($_SERVER['SCRIPT_FILENAME'] ?? '') || define
                         ? floatval($windowDistByKey[$uid . '|' . $devId] ?? 0.0)
                         : floatval($dsRow['distance_km'] ?? 0.0);
 
-                    if ($primaryLegacyRollupKey !== null && $devId === $primaryLegacyRollupKey && $storedPings === 0) {
+                    if ($primaryLegacyRollupKey !== null && $devId === $primaryLegacyRollupKey) {
                         $legSum = $userSumMap[''] ?? null;
                         if ($legSum) {
-                            $storedPings = intval($legSum['pings_count'] ?? 0);
-                            $collapsedHb = intval($legSum['heartbeats_collapsed'] ?? 0);
-                            $distVal = !$isFullDayTime
+                            $storedPings += intval($legSum['pings_count'] ?? 0);
+                            $collapsedHb += intval($legSum['heartbeats_collapsed'] ?? 0);
+                            $legDist = !$isFullDayTime
                                 ? floatval($windowDistByKey[$uid . '|'] ?? 0.0)
                                 : floatval($legSum['distance_km'] ?? 0.0);
+                            $distVal += $legDist;
                         }
                     }
 
