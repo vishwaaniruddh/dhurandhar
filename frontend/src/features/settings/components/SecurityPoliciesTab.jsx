@@ -13,7 +13,8 @@ import {
   Globe, 
   Clock, 
   Sparkles,
-  Info
+  Info,
+  MapPin
 } from 'lucide-react';
 import { apiBaseUrl, crmFetch } from '../../../utils/env.js';
 import { useAuth } from '../../../context/AuthContext';
@@ -48,14 +49,39 @@ export default function SecurityPoliciesTab() {
     max_failed_attempts: 5,
     lockout_duration_mins: 15
   });
+  const [locPolicy, setLocPolicy] = useState({
+    tracking_interval_seconds: 300,
+    min_distance_meters: 25,
+    require_background: 1,
+    gps_mandatory: 1,
+    working_hours_only: 1,
+    working_hours_start: '09:30',
+    working_hours_end: '18:30',
+    working_days: 'Mon,Tue,Wed,Thu,Fri,Sat'
+  });
 
   const fetchPolicies = async () => {
     setLoading(true);
     try {
-      const res = await crmFetch(`${apiBaseUrl}/security-policies`);
-      const data = await res.json();
-      if (data && data.success && data.data) {
-        setPolicies(data.data);
+      const [secRes, locRes] = await Promise.all([
+        crmFetch(`${apiBaseUrl}/security-policies`).then(r => r.json()).catch(() => null),
+        crmFetch(`${apiBaseUrl}/location-tracking?action=config`).then(r => r.json()).catch(() => null),
+      ]);
+      if (secRes && secRes.success && secRes.data) {
+        setPolicies(secRes.data);
+      }
+      if (locRes && locRes.success && (locRes.tenant_config || locRes.config)) {
+        const cfg = locRes.tenant_config || locRes.config;
+        setLocPolicy({
+          tracking_interval_seconds: Number(cfg.tracking_interval_seconds || 300),
+          min_distance_meters: Number(cfg.min_distance_meters ?? 25),
+          require_background: cfg.require_background ? 1 : 0,
+          gps_mandatory: cfg.gps_mandatory === 0 ? 0 : 1,
+          working_hours_only: cfg.working_hours_only === 0 ? 0 : 1,
+          working_hours_start: cfg.working_hours_start || '09:30',
+          working_hours_end: cfg.working_hours_end || '18:30',
+          working_days: cfg.working_days || 'Mon,Tue,Wed,Thu,Fri,Sat'
+        });
       }
     } catch (err) {
       console.error('Error fetching security policies:', err);
@@ -73,16 +99,35 @@ export default function SecurityPoliciesTab() {
     e.preventDefault();
     setSaving(true);
     try {
-      const res = await crmFetch(`${apiBaseUrl}/security-policies`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(policies)
-      });
+      const [res, locSaveRes] = await Promise.all([
+        crmFetch(`${apiBaseUrl}/security-policies`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(policies)
+        }),
+        crmFetch(`${apiBaseUrl}/location-tracking?action=config`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tracking_interval_seconds: locPolicy.tracking_interval_seconds,
+            min_distance_meters: locPolicy.min_distance_meters,
+            require_background: locPolicy.require_background ? 1 : 0,
+            gps_mandatory: locPolicy.gps_mandatory ? 1 : 0,
+            working_hours_only: locPolicy.working_hours_only ? 1 : 0,
+            working_hours_start: locPolicy.working_hours_start || '09:30',
+            working_hours_end: locPolicy.working_hours_end || '18:30',
+            working_days: locPolicy.working_days || 'Mon,Tue,Wed,Thu,Fri,Sat',
+          })
+        }).catch(() => null)
+      ]);
       const data = await res.json();
+      const locJson = locSaveRes ? await locSaveRes.json().catch(() => null) : null;
       if (data && data.success) {
-        toast.success(data.message || 'Login security policies saved successfully.');
+        toast.success(
+          locJson && !locJson.success
+            ? `Security saved (GPS policy note: ${locJson.error || 'unchanged'})`
+            : (data.message || 'Login & GPS security policies saved successfully.')
+        );
         if (data.data) {
           setPolicies(data.data);
         }
@@ -233,6 +278,112 @@ export default function SecurityPoliciesTab() {
                 onChange={(e) => setPolicies({ ...policies, strict_device_lock: e.target.checked })}
                 className="h-5 w-5 rounded border-neutral-300 text-neutral-900 focus:ring-neutral-900 cursor-pointer"
               />
+            </div>
+          </div>
+
+          {/* POLICY 3c: Mandatory Mobile GPS Lock */}
+          <div className="p-4 rounded-xl border border-amber-200/90 bg-amber-50/40 space-y-3">
+            <div className="flex items-start justify-between gap-4">
+              <div className="space-y-1.5 pr-2">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <div className="p-1.5 rounded-lg bg-amber-100 border border-amber-200 text-amber-700">
+                    <MapPin className="h-4 w-4" />
+                  </div>
+                  <label htmlFor="gps_mandatory" className="font-semibold text-sm text-neutral-900 cursor-pointer">
+                    {_t("Require Mandatory GPS on Mobile App (Block Usage If GPS Off)")}
+                  </label>
+                  <Badge variant="outline" className="text-[10px] bg-amber-50 text-amber-700 border-amber-200 font-semibold">
+                    {locPolicy.gps_mandatory ? _t("Mandatory") : _t("Optional")}
+                  </Badge>
+                </div>
+                <p className="text-xs text-neutral-600 pl-8 leading-relaxed">
+                  {_t("When enabled, mobile users must keep device GPS and Location permissions active to use the app. Turning GPS off immediately locks all screens until GPS is re-enabled.")}
+                </p>
+              </div>
+              <div className="pt-1">
+                <input
+                  id="gps_mandatory"
+                  type="checkbox"
+                  checked={Boolean(locPolicy.gps_mandatory)}
+                  onChange={(e) => setLocPolicy({ ...locPolicy, gps_mandatory: e.target.checked ? 1 : 0 })}
+                  className="h-5 w-5 rounded border-neutral-300 text-neutral-900 focus:ring-neutral-900 cursor-pointer"
+                />
+              </div>
+            </div>
+            {Boolean(locPolicy.gps_mandatory) && (
+              <label className="flex items-center gap-2 pl-8 text-xs font-medium text-neutral-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(locPolicy.require_background)}
+                  onChange={(e) => setLocPolicy({ ...locPolicy, require_background: e.target.checked ? 1 : 0 })}
+                  className="rounded border-neutral-300"
+                />
+                <span>{_t('Also require Background "Allow all the time" permission on standalone Android/iOS builds')}</span>
+              </label>
+            )}
+            <div className="pl-8 pt-2 border-t border-amber-200/70 space-y-2.5">
+              <label className="flex items-start gap-2 text-xs font-medium text-neutral-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(locPolicy.working_hours_only)}
+                  onChange={(e) => setLocPolicy({ ...locPolicy, working_hours_only: e.target.checked ? 1 : 0 })}
+                  className="rounded border-neutral-300 mt-0.5"
+                />
+                <div>
+                  <span className="font-semibold block">
+                    {_t('Track Location Only During Working Hours (Pause After Shift, Leave & Holidays)')}
+                  </span>
+                  <span className="text-[11px] text-neutral-500 block mt-0.5">
+                    {_t('GPS logging and mandatory GPS app lock stay active only during working hours on working days, stopping automatically once clocked out or on Approved Leave.')}
+                  </span>
+                </div>
+              </label>
+              {Boolean(locPolicy.working_hours_only) && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pl-5">
+                  <div>
+                    <label className="text-[11px] font-semibold text-neutral-600 block mb-1">{_t('Shift Start')}</label>
+                    <Input
+                      type="time"
+                      value={locPolicy.working_hours_start}
+                      onChange={(e) => setLocPolicy({ ...locPolicy, working_hours_start: e.target.value })}
+                      className="h-8 text-xs bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-semibold text-neutral-600 block mb-1">{_t('Shift End')}</label>
+                    <Input
+                      type="time"
+                      value={locPolicy.working_hours_end}
+                      onChange={(e) => setLocPolicy({ ...locPolicy, working_hours_end: e.target.value })}
+                      className="h-8 text-xs bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-semibold text-neutral-600 block mb-1">{_t('Working Days')}</label>
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => {
+                        const list = (locPolicy.working_days || '').split(',').map((s) => s.trim()).filter(Boolean);
+                        const active = list.includes(d);
+                        return (
+                          <button
+                            key={d}
+                            type="button"
+                            onClick={() => {
+                              const next = active ? list.filter((x) => x !== d) : [...list, d];
+                              setLocPolicy({ ...locPolicy, working_days: next.length ? next.join(',') : d });
+                            }}
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
+                              active ? 'bg-neutral-900 text-white border-neutral-900' : 'bg-white text-neutral-600 border-neutral-200'
+                            }`}
+                          >
+                            {d}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 

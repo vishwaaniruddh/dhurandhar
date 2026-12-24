@@ -3,8 +3,10 @@
 require_once __DIR__ . '/../../core/db.php';
 require_once __DIR__ . '/../../core/auth_middleware.php';
 require_once __DIR__ . '/../../core/notification_helper.php';
+require_once __DIR__ . '/../../core/fcm_helper.php';
 require_once __DIR__ . '/../../core/approval_helper.php';
 require_once __DIR__ . '/../hrms/work_updates_helper.php';
+require_once __DIR__ . '/../hrms/attendance_alerts_helper.php';
 
 header('Content-Type: application/json');
 
@@ -32,8 +34,9 @@ try {
             // Opportunistically purge any broken legacy mock notifications (e.g. referencing broken route /feature/leads/table)
             purgeLegacyDummyNotifications($pdo, $tenant_id, $userId);
 
-            // Opportunistically evaluate periodic HRMS Work Update overdue reminders for this user
+            // Opportunistically evaluate periodic HRMS Work Update overdue reminders & +15m missed attendance alerts
             evaluateAndEmitWorkUpdateNotification($pdo, $tenant_id, $userId, $userRole);
+            evaluateMissedAttendanceAlertsForTenant($pdo, $tenant_id, $userId, $userRole);
 
             // Opportunistically sync real records if user has zero notifications
             $chkCountStmt = $pdo->prepare("SELECT COUNT(*) FROM notifications WHERE user_id = ?");
@@ -42,25 +45,39 @@ try {
                 syncRealNotificationsForUser($pdo, $tenant_id, $userId, $userRole, $userFullName);
             }
 
-            // Category classification mapping
+            // Category classification mapping (App-wise + HRMS / CRM sub-filters)
+            $hrmsTypes = ['attendance_punch', 'attendance_missed', 'work_update_due', 'work_update_submitted'];
+            $crmTypes = ['lead_assigned', 'stage_change', 'delegation_request', 'web_lead', 'approval_required', 'approval_decision', 'overdue_task', 'task_reminder', 'task_assigned'];
             $categoryTypeMap = [
+                'hrms' => $hrmsTypes,
+                'hrms_validate_punch' => ['attendance_punch'],
+                'hrms_not_punched' => ['attendance_missed'],
+                'hrms_work_updates' => ['work_update_due', 'work_update_submitted'],
+                'crm' => $crmTypes,
                 'approvals' => ['approval_required', 'approval_decision'],
                 'leads' => ['lead_assigned', 'stage_change', 'delegation_request', 'web_lead'],
                 'payments' => ['payment_received'],
-                'tasks' => ['overdue_task', 'task_reminder', 'work_update_due']
+                'tasks' => ['overdue_task', 'task_reminder', 'task_assigned'],
+                'system' => ['system']
             ];
 
-            // 1. Fetch counts across categories
+            // 1. Fetch counts across app-wise categories & sub-categories
             $counts = [
                 'all' => 0,
                 'unread' => 0,
+                'hrms' => 0,
+                'hrms_validate_punch' => 0,
+                'hrms_not_punched' => 0,
+                'hrms_work_updates' => 0,
+                'crm' => 0,
                 'approvals' => 0,
                 'leads' => 0,
                 'payments' => 0,
-                'tasks' => 0
+                'tasks' => 0,
+                'system' => 0
             ];
 
-            $allRowsStmt = $pdo->prepare("SELECT id, type, is_read FROM notifications WHERE user_id = ?");
+            $allRowsStmt = $pdo->prepare("SELECT id, type, link, is_read FROM notifications WHERE user_id = ?");
             $allRowsStmt->execute([$userId]);
             $allRows = $allRowsStmt->fetchAll(PDO::FETCH_ASSOC);
 
@@ -69,11 +86,22 @@ try {
                 if (!$row['is_read']) {
                     $counts['unread']++;
                 }
-                $t = $row['type'];
-                if (in_array($t, $categoryTypeMap['approvals'])) $counts['approvals']++;
-                if (in_array($t, $categoryTypeMap['leads'])) $counts['leads']++;
-                if (in_array($t, $categoryTypeMap['payments'])) $counts['payments']++;
-                if (in_array($t, $categoryTypeMap['tasks'])) $counts['tasks']++;
+                $t = (string)($row['type'] ?? '');
+                $lnk = (string)($row['link'] ?? '');
+                $isHrms = in_array($t, $hrmsTypes, true) || strpos($lnk, '/feature/hrms/') === 0;
+                $isCrm = in_array($t, $crmTypes, true) || strpos($lnk, '/feature/leads/') === 0 || strpos($lnk, '/leads') === 0 || strpos($lnk, '/approvals') === 0 || strpos($lnk, '/tasks') === 0;
+                $isPay = in_array($t, $categoryTypeMap['payments'], true);
+
+                if ($isHrms) $counts['hrms']++;
+                if ($t === 'attendance_punch') $counts['hrms_validate_punch']++;
+                if ($t === 'attendance_missed') $counts['hrms_not_punched']++;
+                if (in_array($t, $categoryTypeMap['hrms_work_updates'], true)) $counts['hrms_work_updates']++;
+                if ($isCrm) $counts['crm']++;
+                if (in_array($t, $categoryTypeMap['approvals'], true)) $counts['approvals']++;
+                if (in_array($t, $categoryTypeMap['leads'], true)) $counts['leads']++;
+                if ($isPay) $counts['payments']++;
+                if (in_array($t, $categoryTypeMap['tasks'], true)) $counts['tasks']++;
+                if (!$isHrms && !$isCrm && !$isPay) $counts['system']++;
             }
 
             // 2. Fetch notifications list according to filter
@@ -84,7 +112,20 @@ try {
                 $conditions[] = "is_read = 0";
             }
 
-            if (!empty($category) && $category !== 'all' && $category !== 'unread' && isset($categoryTypeMap[$category])) {
+            if ($category === 'hrms') {
+                $placeholders = implode(',', array_fill(0, count($hrmsTypes), '?'));
+                $conditions[] = "(type IN ($placeholders) OR link LIKE '/feature/hrms/%')";
+                $params = array_merge($params, $hrmsTypes);
+            } elseif ($category === 'crm') {
+                $placeholders = implode(',', array_fill(0, count($crmTypes), '?'));
+                $conditions[] = "(type IN ($placeholders) OR link LIKE '/feature/leads/%' OR link LIKE '/leads%' OR link LIKE '/approvals%' OR link LIKE '/tasks%')";
+                $params = array_merge($params, $crmTypes);
+            } elseif ($category === 'system') {
+                $nonSystemTypes = array_merge($hrmsTypes, $crmTypes, $categoryTypeMap['payments']);
+                $placeholders = implode(',', array_fill(0, count($nonSystemTypes), '?'));
+                $conditions[] = "(type NOT IN ($placeholders) AND (link IS NULL OR (link NOT LIKE '/feature/hrms/%' AND link NOT LIKE '/feature/leads/%' AND link NOT LIKE '/leads%' AND link NOT LIKE '/approvals%' AND link NOT LIKE '/tasks%')))";
+                $params = array_merge($params, $nonSystemTypes);
+            } elseif (!empty($category) && $category !== 'all' && $category !== 'unread' && isset($categoryTypeMap[$category])) {
                 $types = $categoryTypeMap[$category];
                 $placeholders = implode(',', array_fill(0, count($types), '?'));
                 $conditions[] = "type IN ($placeholders)";
@@ -129,6 +170,37 @@ try {
 
         case 'POST':
             $input = json_decode(file_get_contents('php://input'), true) ?: [];
+
+            // Action: Register mobile device FCM push token
+            if ($action === 'register_fcm_token') {
+                $fcmToken = trim((string)($input['token'] ?? ''));
+                if ($fcmToken === '') {
+                    http_response_code(400);
+                    echo json_encode(["success" => false, "error" => "FCM token is required."]);
+                    exit;
+                }
+                $ok = registerUserFcmToken(
+                    $pdo,
+                    $userId,
+                    $tenant_id,
+                    $fcmToken,
+                    (string)($input['platform'] ?? 'android'),
+                    isset($input['device_id']) ? (string)$input['device_id'] : null,
+                    isset($input['device_name']) ? (string)$input['device_name'] : null
+                );
+                echo json_encode(["success" => $ok]);
+                exit;
+            }
+
+            // Action: Unregister mobile device FCM push token on logout
+            if ($action === 'unregister_fcm_token') {
+                $fcmToken = trim((string)($input['token'] ?? ''));
+                if ($fcmToken !== '') {
+                    unregisterUserFcmToken($pdo, $userId, $fcmToken);
+                }
+                echo json_encode(["success" => true]);
+                exit;
+            }
 
             // Action: Mark single notification as read
             if ($action === 'mark_read') {
@@ -187,13 +259,16 @@ try {
                 $requestId = intval($input['request_id'] ?? 0);
                 $isApprove = ($action === 'quick_approve');
 
-                if (!$requestId) {
-                    // Try to infer request_id from entity_id if not explicitly provided
-                    if ($notifId) {
-                        $nstmt = $pdo->prepare("SELECT entity_type, entity_id FROM notifications WHERE id = ? AND user_id = ?");
-                        $nstmt->execute([$notifId, $userId]);
-                        $nRow = $nstmt->fetch(PDO::FETCH_ASSOC);
-                        if ($nRow && $nRow['entity_type'] === 'approval') {
+                $approvalTenantId = $tenant_id;
+                if ($notifId > 0) {
+                    $nstmt = $pdo->prepare("SELECT tenant_id, entity_type, entity_id FROM notifications WHERE id = ? AND user_id = ?");
+                    $nstmt->execute([$notifId, $userId]);
+                    $nRow = $nstmt->fetch(PDO::FETCH_ASSOC);
+                    if ($nRow) {
+                        if ($userRole === 'Superadmin' && !empty($nRow['tenant_id'])) {
+                            $approvalTenantId = intval($nRow['tenant_id']);
+                        }
+                        if (!$requestId && $nRow['entity_type'] === 'approval') {
                             $requestId = intval($nRow['entity_id']);
                         }
                     }
@@ -207,7 +282,7 @@ try {
 
                 $res = reviewApprovalRequest(
                     $pdo, 
-                    $tenant_id, 
+                    $approvalTenantId, 
                     $requestId, 
                     $isApprove ? 'approve' : 'reject', 
                     $userFullName, 
@@ -227,6 +302,94 @@ try {
                     http_response_code(422);
                     echo json_encode($res);
                 }
+                exit;
+            }
+
+            // Action: Inline Quick Attendance Validation (from Clock-In / Missed Attendance alerts)
+            if ($action === 'validate_attendance') {
+                if (!in_array($userRole, ['Admin', 'Manager', 'Superadmin'], true)) {
+                    http_response_code(403);
+                    echo json_encode(["success" => false, "error" => "Only managers or admins can validate attendance."]);
+                    exit;
+                }
+
+                $notifId = intval($input['notification_id'] ?? 0);
+                $empId = intval($input['employee_id'] ?? 0);
+                $status = trim((string)($input['status'] ?? 'Present'));
+                if (!in_array($status, ['Present', 'Late', 'Half-Day', 'Absent', 'On Leave'], true)) {
+                    $status = 'Present';
+                }
+
+                $targetTenantId = $tenant_id;
+                $targetDate = trim((string)($input['date'] ?? ''));
+
+                if ($notifId > 0) {
+                    $nStmt = $pdo->prepare("SELECT tenant_id, entity_id, created_at FROM notifications WHERE id = ? AND user_id = ? LIMIT 1");
+                    $nStmt->execute([$notifId, $userId]);
+                    $nRow = $nStmt->fetch(PDO::FETCH_ASSOC);
+                    if ($nRow) {
+                        if ($userRole === 'Superadmin' && !empty($nRow['tenant_id'])) {
+                            $targetTenantId = intval($nRow['tenant_id']);
+                        }
+                        if ($empId <= 0 && !empty($nRow['entity_id'])) {
+                            $empId = intval($nRow['entity_id']);
+                        }
+                        if ($targetDate === '' && !empty($nRow['created_at'])) {
+                            $targetDate = substr((string)$nRow['created_at'], 0, 10);
+                        }
+                    }
+                }
+
+                if ($empId <= 0) {
+                    http_response_code(400);
+                    echo json_encode(["success" => false, "error" => "Employee ID is required to validate attendance."]);
+                    exit;
+                }
+                if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $targetDate)) {
+                    $targetDate = date('Y-m-d');
+                }
+
+                require_once __DIR__ . '/../hrms/offices_helper.php';
+                ensureHrmsOfficesAndGeofenceSchema($pdo);
+                $actorMeta = resolveAttendanceActorMeta($pdo, ['user_id' => $userId], [], 'notification_validate');
+                $actorName = $actorMeta['user_name'] ?: $userFullName;
+                $actorDevice = $actorMeta['punch_device'] ?: 'Notification Center';
+
+                $chkAtt = $pdo->prepare("SELECT id, remarks, clock_in, source FROM hrms_attendance WHERE employee_id = ? AND date = ? AND tenant_id = ? LIMIT 1");
+                $chkAtt->execute([$empId, $targetDate, $targetTenantId]);
+                $attRow = $chkAtt->fetch(PDO::FETCH_ASSOC);
+
+                $note = "Validated as {$status} by {$actorName}";
+                if ($attRow) {
+                    $existingRemarks = trim((string)($attRow['remarks'] ?? ''));
+                    $nextRemarks = $existingRemarks !== '' ? ($existingRemarks . ' · ' . $note) : $note;
+                    $upAtt = $pdo->prepare("UPDATE hrms_attendance
+                        SET status = ?, remarks = ?,
+                            source = COALESCE(NULLIF(source, ''), 'notification_validate'),
+                            marked_by_user_id = COALESCE(marked_by_user_id, ?),
+                            marked_by_name = COALESCE(NULLIF(marked_by_name, ''), ?),
+                            marked_at = COALESCE(marked_at, NOW()),
+                            punch_device = COALESCE(NULLIF(punch_device, ''), ?)
+                        WHERE id = ?");
+                    $upAtt->execute([$status, $nextRemarks, $userId, $actorName, $actorDevice, $attRow['id']]);
+                } else {
+                    $insAtt = $pdo->prepare("INSERT INTO hrms_attendance (employee_id, date, status, remarks, source, marked_by_user_id, marked_by_name, marked_at, punch_device, tenant_id) VALUES (?, ?, ?, ?, 'notification_validate', ?, ?, NOW(), ?, ?)");
+                    $insAtt->execute([$empId, $targetDate, $status, $note, $userId, $actorName, $actorDevice, $targetTenantId]);
+                }
+
+                if ($notifId > 0) {
+                    $upN = $pdo->prepare("UPDATE notifications SET is_read = 1, read_at = NOW(), title = CONCAT('[Validated: ', ?, '] ', title) WHERE id = ? AND user_id = ?");
+                    $upN->execute([$status, $notifId, $userId]);
+                }
+
+                echo json_encode([
+                    "success" => true,
+                    "message" => "Attendance validated as {$status}.",
+                    "status" => $status,
+                    "employee_id" => $empId,
+                    "date" => $targetDate,
+                    "tenant_id" => $targetTenantId
+                ]);
                 exit;
             }
 

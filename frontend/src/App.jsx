@@ -38,12 +38,14 @@ import SADashboard from './features/leads/pages/SADashboard';
 import SAMyLeads from './features/leads/pages/SAMyLeads';
 import SAPipeline from './features/leads/pages/SAPipeline';
 import SATasks from './features/leads/pages/SATasks';
+import VisitsAndActivity from './features/leads/pages/VisitsAndActivity';
 import HRMSDashboard from './features/hrms/pages/HRMSDashboard';
 import HRMSEmployees from './features/hrms/pages/Employees';
 import HRMSDepartments from './features/hrms/pages/Departments';
 import HRMSOffices from './features/hrms/pages/Offices';
 import HRMSAttendance from './features/hrms/pages/Attendance';
 import HRMSOvertime from './features/hrms/pages/Overtime';
+import HRMSExpenses from './features/hrms/pages/Expenses';
 import HRMSContractors from './features/hrms/pages/Contractors';
 import HRMSLeaveManagement from './features/hrms/pages/LeaveManagement';
 import HRMSPayroll from './features/hrms/pages/Payroll';
@@ -52,6 +54,9 @@ import HRMSBulkOperations from './features/hrms/pages/BulkOperations';
 import HRMSRecruitment from './features/hrms/pages/Recruitment';
 import HRMSAssets from './features/hrms/pages/Assets';
 import HRMSWorkUpdates from './features/hrms/pages/WorkUpdates';
+import HRMSPerformance from './features/hrms/pages/Performance';
+import HRMSOrgPolicyHub from './features/hrms/pages/OrgPolicyHub';
+import HRMSLoansAndExit from './features/hrms/pages/LoansAndExit';
 import HRMSPayslipPage from './features/hrms/pages/PayslipPage';
 import SelectApp from './pages/SelectApp';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -382,6 +387,11 @@ function App() {
                   <Reports />
                 </ProtectedRoute>
               } />
+              <Route path="visits-activity" element={
+                <ProtectedRoute allowedRoles={['Admin', 'Manager', 'Superadmin', 'Sales Associate']}>
+                  <VisitsAndActivity />
+                </ProtectedRoute>
+              } />
 
               {/* Sales Associate Routes */}
               <Route path="sa/dashboard" element={
@@ -443,6 +453,11 @@ function App() {
                   <HRMSOvertime />
                 </ProtectedRoute>
               } />
+              <Route path="expenses" element={
+                <ProtectedRoute allowedRoles={['Admin', 'Manager', 'Sales Associate', 'Employee']}>
+                  <HRMSExpenses />
+                </ProtectedRoute>
+              } />
               <Route path="contractors" element={
                 <ProtectedRoute allowedRoles={['Admin', 'Manager', 'Sales Associate', 'Employee']}>
                   <HRMSContractors />
@@ -481,6 +496,21 @@ function App() {
               <Route path="work-updates" element={
                 <ProtectedRoute allowedRoles={['Admin', 'Manager', 'Sales Associate', 'Employee']}>
                   <HRMSWorkUpdates />
+                </ProtectedRoute>
+              } />
+              <Route path="performance" element={
+                <ProtectedRoute allowedRoles={['Admin', 'Manager', 'Sales Associate', 'Employee']}>
+                  <HRMSPerformance />
+                </ProtectedRoute>
+              } />
+              <Route path="org-hub" element={
+                <ProtectedRoute allowedRoles={['Admin', 'Manager', 'Sales Associate', 'Employee']}>
+                  <HRMSOrgPolicyHub />
+                </ProtectedRoute>
+              } />
+              <Route path="loans-exit" element={
+                <ProtectedRoute allowedRoles={['Admin', 'Manager', 'Sales Associate', 'Employee']}>
+                  <HRMSLoansAndExit />
                 </ProtectedRoute>
               } />
             </Route>

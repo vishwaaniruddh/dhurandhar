@@ -75,8 +75,11 @@ export default function TrackingMapScreen() {
     lastPoint,
     lastSyncAt,
     offlineQueueCount,
+    syncedQueueCount,
     capturing,
+    syncing,
     captureNow,
+    syncNow,
     updateServerConfig,
     updateUserSchedule,
     emitSocketPingRequest,
@@ -114,6 +117,11 @@ export default function TrackingMapScreen() {
   const [draftInterval, setDraftInterval] = useState('300');
   const [draftDistance, setDraftDistance] = useState('25');
   const [draftBg, setDraftBg] = useState(true);
+  const [draftMandatory, setDraftMandatory] = useState(true);
+  const [draftWorkingHoursOnly, setDraftWorkingHoursOnly] = useState(true);
+  const [draftStartHm, setDraftStartHm] = useState('09:30');
+  const [draftEndHm, setDraftEndHm] = useState('18:30');
+  const [draftWorkingDays, setDraftWorkingDays] = useState('Mon,Tue,Wed,Thu,Fri,Sat');
   const [savingConfig, setSavingConfig] = useState(false);
 
   // Per-User Schedule Modal
@@ -131,6 +139,11 @@ export default function TrackingMapScreen() {
     setDraftInterval(String(config.tenant_default_interval_seconds || config.tracking_interval_seconds || 300));
     setDraftDistance(String(config.min_distance_meters ?? 25));
     setDraftBg(config.require_background === 1);
+    setDraftMandatory(config.gps_mandatory !== 0);
+    setDraftWorkingHoursOnly(config.working_hours_only !== 0);
+    setDraftStartHm(config.working_hours_start || '09:30');
+    setDraftEndHm(config.working_hours_end || '18:30');
+    setDraftWorkingDays(config.working_days || 'Mon,Tue,Wed,Thu,Fri,Sat');
   }, [config]);
 
   useEffect(() => {
@@ -357,6 +370,11 @@ export default function TrackingMapScreen() {
         tracking_interval_seconds: secs,
         min_distance_meters: dist,
         require_background: draftBg ? 1 : 0,
+        gps_mandatory: draftMandatory ? 1 : 0,
+        working_hours_only: draftWorkingHoursOnly ? 1 : 0,
+        working_hours_start: /^\d{2}:\d{2}$/.test(draftStartHm.trim()) ? draftStartHm.trim() : '09:30',
+        working_hours_end: /^\d{2}:\d{2}$/.test(draftEndHm.trim()) ? draftEndHm.trim() : '18:30',
+        working_days: draftWorkingDays || 'Mon,Tue,Wed,Thu,Fri,Sat',
       });
       if (ok) {
         notify('Saved', 'Default tracking policy updated.');
@@ -424,11 +442,14 @@ export default function TrackingMapScreen() {
                 {t('This Device GPS Active')}
               </Text>
             </View>
-            {offlineQueueCount > 0 ? (
-              <Badge label={`${offlineQueueCount} ${t('queued')}`} tone="warning" />
-            ) : (
-              <Badge label="Synced" tone="success" />
-            )}
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              {offlineQueueCount > 0 ? (
+                <TouchableOpacity activeOpacity={0.75} onPress={() => void syncNow()} disabled={syncing}>
+                  <Badge label={`${offlineQueueCount} ${t('not_sync')}`} tone="warning" />
+                </TouchableOpacity>
+              ) : null}
+              <Badge label={`${syncedQueueCount} ${t('synced')}`} tone="success" />
+            </View>
           </View>
           <Text style={{ fontSize: 11.5, color: colors.textMuted }}>
             {lastPoint
@@ -1129,12 +1150,83 @@ export default function TrackingMapScreen() {
               onChangeText={(txt) => setDraftDistance(txt.replace(/[^0-9]/g, ''))}
               keyboardType="numeric"
             />
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 4, gap: 10 }}>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text }}>
+                  {t('Mandatory GPS Lock')}
+                </Text>
+                <Text style={{ fontSize: 11, color: colors.textMuted }}>
+                  {t('Block app usage if GPS or location permission is disabled')}
+                </Text>
+              </View>
+              <Switch value={draftMandatory} onValueChange={setDraftMandatory} />
+            </View>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 4 }}>
               <Text style={{ fontSize: 13, fontWeight: '600', color: colors.text }}>
                 {t('Require Background Location')}
               </Text>
               <Switch value={draftBg} onValueChange={setDraftBg} />
             </View>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 4, gap: 10 }}>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text }}>
+                  {t('Track Only During Working Hours')}
+                </Text>
+                <Text style={{ fontSize: 11, color: colors.textMuted }}>
+                  {t('Pauses GPS capture outside shift window, after clock-out, and on Leave/Holidays')}
+                </Text>
+              </View>
+              <Switch value={draftWorkingHoursOnly} onValueChange={setDraftWorkingHoursOnly} />
+            </View>
+            {draftWorkingHoursOnly ? (
+              <View style={{ gap: 8 }}>
+                <View style={{ flexDirection: 'row', gap: 10 }}>
+                  <View style={{ flex: 1 }}>
+                    <FieldInput
+                      label="Shift Start (HH:MM)"
+                      value={draftStartHm}
+                      onChangeText={setDraftStartHm}
+                      placeholder="09:30"
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <FieldInput
+                      label="Shift End (HH:MM)"
+                      value={draftEndHm}
+                      onChangeText={setDraftEndHm}
+                      placeholder="18:30"
+                    />
+                  </View>
+                </View>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                  {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => {
+                    const list = draftWorkingDays.split(',').map((s) => s.trim()).filter(Boolean);
+                    const active = list.includes(d);
+                    return (
+                      <TouchableOpacity
+                        key={d}
+                        onPress={() => {
+                          const next = active ? list.filter((x) => x !== d) : [...list, d];
+                          setDraftWorkingDays(next.length ? next.join(',') : d);
+                        }}
+                        style={{
+                          paddingHorizontal: 10,
+                          paddingVertical: 5,
+                          borderRadius: 999,
+                          borderWidth: 1,
+                          borderColor: active ? colors.accent : colors.border,
+                          backgroundColor: active ? colors.accent : 'transparent',
+                        }}
+                      >
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: active ? colors.primaryText : colors.text }}>
+                          {d}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
+            ) : null}
             <Button title="Save Tenant Policy" loading={savingConfig} onPress={handleSaveConfig} />
           </ScrollView>
         </Card>

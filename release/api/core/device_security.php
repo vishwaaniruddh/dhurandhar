@@ -349,10 +349,37 @@ function verifyActiveMobileDeviceAccess(PDO $pdo, int $userId, int $policyTenant
     }
     ensureDeviceSecurityTables($pdo);
 
-    $stmt = $pdo->prepare("SELECT device_id, device_name, status FROM user_devices WHERE user_id = ?");
+    $stmt = $pdo->prepare("SELECT id, device_id, device_name, app_version, os_version, last_seen_at, status FROM user_devices WHERE user_id = ?");
     $stmt->execute([$userId]);
     $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
     if (empty($rows)) {
+        $meta = extractIncomingDeviceMeta();
+        if (($meta['client_type'] ?? '') === 'mobile' && !empty($meta['device_id'])) {
+            $now = date('Y-m-d H:i:s');
+            try {
+                $seed = $pdo->prepare("
+                    INSERT IGNORE INTO user_devices
+                        (user_id, tenant_id, device_id, device_name, device_brand, device_model, os_name, os_version, app_version, status, is_primary, last_ip, first_seen_at, last_seen_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', 1, ?, ?, ?)
+                ");
+                $seed->execute([
+                    $userId,
+                    max(0, $policyTenantId),
+                    $deviceId,
+                    $meta['device_name'] ?: 'Mobile Device',
+                    $meta['device_brand'],
+                    $meta['device_model'],
+                    $meta['os_name'],
+                    $meta['os_version'],
+                    $meta['app_version'],
+                    $_SERVER['REMOTE_ADDR'] ?? null,
+                    $now,
+                    $now,
+                ]);
+            } catch (Throwable $e) {
+                // Non-fatal
+            }
+        }
         return null;
     }
 
@@ -391,6 +418,44 @@ function verifyActiveMobileDeviceAccess(PDO $pdo, int $userId, int $policyTenant
             'code' => 'DEVICE_LOCKED',
             'error' => "Access denied: Account is strictly locked to {$boundLabel}.",
         ];
+    }
+
+    if ($curr && $curr['status'] === 'approved') {
+        $meta = extractIncomingDeviceMeta();
+        $inVer = $meta['app_version'] ?? null;
+        $inOsVer = $meta['os_version'] ?? null;
+        $inOsName = $meta['os_name'] ?? null;
+        $inName = $meta['device_name'] ?? null;
+        $lastSeenTs = !empty($curr['last_seen_at']) ? strtotime((string)$curr['last_seen_at']) : 0;
+        $verChanged = $inVer !== null && $inVer !== '' && $inVer !== (string)($curr['app_version'] ?? '');
+        $osChanged = $inOsVer !== null && $inOsVer !== '' && $inOsVer !== (string)($curr['os_version'] ?? '');
+        $staleSeen = !$lastSeenTs || (time() - $lastSeenTs) >= 300;
+        if ($verChanged || $osChanged || $staleSeen) {
+            try {
+                $upd = $pdo->prepare("
+                    UPDATE user_devices
+                    SET app_version = COALESCE(NULLIF(?, ''), app_version),
+                        os_name = COALESCE(NULLIF(?, ''), os_name),
+                        os_version = COALESCE(NULLIF(?, ''), os_version),
+                        device_name = CASE WHEN ? <> '' THEN ? ELSE device_name END,
+                        last_ip = COALESCE(NULLIF(?, ''), last_ip),
+                        last_seen_at = ?
+                    WHERE id = ?
+                ");
+                $upd->execute([
+                    $inVer ?: '',
+                    $inOsName ?: '',
+                    $inOsVer ?: '',
+                    $inName ?: '',
+                    $inName ?: '',
+                    $_SERVER['REMOTE_ADDR'] ?? '',
+                    date('Y-m-d H:i:s'),
+                    intval($curr['id']),
+                ]);
+            } catch (Throwable $e) {
+                // Non-fatal
+            }
+        }
     }
 
     return null;

@@ -1,8 +1,8 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
   Smartphone, Upload, Download, CheckCircle2, ShieldAlert, Trash2,
   Copy, RefreshCw, Link2, Power, HardDrive, FileArchive, Sparkles, Pencil,
-  Megaphone, Send
+  Megaphone, Send, Users, Search
 } from 'lucide-react';
 import { apiBaseUrl, getAuthHeaders } from '../../../utils/env.js';
 import { useToast, useConfirm } from '../../../components/NotificationContext';
@@ -31,6 +31,23 @@ export default function AppReleases() {
   const [diskApks, setDiskApks] = useState([]);
   const [permanentApkUrl, setPermanentApkUrl] = useState('');
   const [serverLimits, setServerLimits] = useState(null);
+
+  // User App Versions Report State
+  const [userVersions, setUserVersions] = useState({
+    latest_version_name: null,
+    latest_version_code: null,
+    total_devices: 0,
+    total_users: 0,
+    latest_users: 0,
+    outdated_users: 0,
+    unknown_users: 0,
+    version_summary: [],
+    devices: [],
+  });
+  const [verSearch, setVerSearch] = useState('');
+  const [verStatusFilter, setVerStatusFilter] = useState('all'); // 'all' | 'outdated' | 'latest' | 'unknown'
+  const [verBucketFilter, setVerBucketFilter] = useState('');
+  const [verTenantFilter, setVerTenantFilter] = useState('');
 
   // Publish Form State
   const [sourceMode, setSourceMode] = useState('upload'); // 'upload' | 'url' | 'server_file'
@@ -86,6 +103,9 @@ export default function AppReleases() {
         const list = json.data.releases || [];
         setReleases(list);
         setDiskApks(json.data.disk_apks || []);
+        if (json.data.user_versions) {
+          setUserVersions(json.data.user_versions);
+        }
         setPermanentApkUrl(json.data.permanent_apk_url || '');
         setServerLimits(json.data.server_limits || null);
         if (!preserveForm && json.data.suggested_next_version_code) {
@@ -211,6 +231,31 @@ export default function AppReleases() {
   };
 
   const activeLatest = releases.find((r) => r.platform === 'android' && r.is_active) || null;
+
+  const tenantVersionOptions = useMemo(() => {
+    const names = new Set();
+    (userVersions.devices || []).forEach((d) => {
+      if (d.tenant_name) names.add(d.tenant_name);
+    });
+    return Array.from(names).sort();
+  }, [userVersions.devices]);
+
+  const filteredUserDevices = useMemo(() => {
+    const q = verSearch.trim().toLowerCase();
+    return (userVersions.devices || []).filter((d) => {
+      if (verStatusFilter !== 'all' && d.version_status !== verStatusFilter) return false;
+      if (verTenantFilter && d.tenant_name !== verTenantFilter) return false;
+      if (verBucketFilter) {
+        const key = d.app_version || 'Unknown';
+        if (key !== verBucketFilter) return false;
+      }
+      if (q) {
+        const hay = `${d.full_name} ${d.email} ${d.tenant_name} ${d.device_name} ${d.app_version || ''} ${d.os_version || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [userVersions.devices, verSearch, verStatusFilter, verTenantFilter, verBucketFilter]);
 
   const handleApkFileSelected = async (e) => {
     const file = e.target.files?.[0];
@@ -573,27 +618,33 @@ export default function AppReleases() {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
               <div>
                 <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', display: 'block', marginBottom: 6 }}>
-                  {_t('Version Code *')}
+                  {_t('Version Code *')} {form.file_path ? _t('(Auto from APK)') : ''}
                 </label>
                 <Input
                   type="number"
                   min={1}
                   value={form.version_code}
+                  readOnly={Boolean(form.file_path)}
                   onChange={(e) => setForm((p) => ({ ...p, version_code: e.target.value }))}
-                  placeholder="4"
+                  placeholder="11"
+                  style={form.file_path ? { opacity: 0.78, cursor: 'not-allowed' } : undefined}
                 />
                 <span style={{ fontSize: 11, color: 'var(--text-muted)', display: 'block', marginTop: 4 }}>
-                  {_t('Must match Android versionCode inside the APK (higher than installed build)')}
+                  {form.file_path
+                    ? _t('Auto-detected from the uploaded APK manifest so updates never loop.')
+                    : _t('Upload an APK below to auto-fill Build # & Version automatically.')}
                 </span>
               </div>
               <div>
                 <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', display: 'block', marginBottom: 6 }}>
-                  {_t('Version Name *')}
+                  {_t('Version Name *')} {form.file_path ? _t('(Auto from APK)') : ''}
                 </label>
                 <Input
                   value={form.version_name}
+                  readOnly={Boolean(form.file_path)}
                   onChange={(e) => setForm((p) => ({ ...p, version_name: e.target.value }))}
-                  placeholder="1.0.1"
+                  placeholder="1.0.10"
+                  style={form.file_path ? { opacity: 0.78, cursor: 'not-allowed' } : undefined}
                 />
               </div>
               <div>
@@ -692,6 +743,23 @@ export default function AppReleases() {
                         transition: 'width 0.2s ease',
                       }}
                     />
+                  </div>
+                ) : null}
+                {form.file_path && activeLatest && Number(form.version_code) <= Number(activeLatest.version_code) ? (
+                  <div
+                    style={{
+                      padding: '8px 10px',
+                      borderRadius: 8,
+                      background: 'rgba(245, 158, 11, 0.12)',
+                      border: '1px solid rgba(245, 158, 11, 0.35)',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      color: '#b45309',
+                    }}
+                  >
+                    {_t(
+                      `Warning: This APK is compiled as Build #${form.version_code}, which is not newer than your active Build #${activeLatest.version_code}. Devices already on Build #${activeLatest.version_code} will not be prompted to update until the APK itself is rebuilt with a higher versionCode.`
+                    )}
                   </div>
                 ) : null}
               </div>
@@ -1046,6 +1114,219 @@ export default function AppReleases() {
         </CardContent>
       </Card>
 
+      {/* Installed App Versions by User */}
+      <Card>
+        <CardHeader>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <CardTitle style={{ fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Users size={18} />
+                {_t('User App Versions (Mobile Devices)')}
+              </CardTitle>
+              <CardDescription>
+                {_t('Live version telemetry reported automatically by each mobile user on API requests (no rebuild needed).')}
+              </CardDescription>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <Badge variant="outline">
+                {_t('Total')}: {userVersions.total_users || 0} {_t('users')} ({userVersions.total_devices || 0} {_t('devices')})
+              </Badge>
+              <Badge variant="default" className="bg-emerald-600 text-white">
+                {_t('Latest')}: {userVersions.latest_users || 0}
+              </Badge>
+              {userVersions.outdated_users > 0 ? (
+                <Badge variant="destructive">
+                  {_t('Outdated')}: {userVersions.outdated_users}
+                </Badge>
+              ) : null}
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {/* Version Distribution Pills */}
+          {(userVersions.version_summary || []).length > 0 ? (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+              <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                {_t('Versions in use')}:
+              </span>
+              <button
+                type="button"
+                onClick={() => setVerBucketFilter('')}
+                style={{
+                  padding: '4px 10px',
+                  borderRadius: 999,
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  border: `1px solid ${verBucketFilter === '' ? '#2563eb' : 'var(--border)'}`,
+                  background: verBucketFilter === '' ? 'rgba(37, 99, 235, 0.12)' : 'transparent',
+                  color: verBucketFilter === '' ? '#2563eb' : 'var(--text-primary)',
+                }}
+              >
+                {_t('All')} ({userVersions.total_users || 0})
+              </button>
+              {(userVersions.version_summary || []).map((b) => {
+                const active = verBucketFilter === b.app_version;
+                return (
+                  <button
+                    key={b.app_version}
+                    type="button"
+                    onClick={() => setVerBucketFilter(active ? '' : b.app_version)}
+                    style={{
+                      padding: '4px 10px',
+                      borderRadius: 999,
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      border: `1px solid ${active ? '#2563eb' : b.is_latest ? 'rgba(16, 185, 129, 0.4)' : 'var(--border)'}`,
+                      background: active
+                        ? 'rgba(37, 99, 235, 0.12)'
+                        : b.is_latest
+                          ? 'rgba(16, 185, 129, 0.1)'
+                          : 'transparent',
+                      color: active ? '#2563eb' : b.is_latest ? '#059669' : 'var(--text-primary)',
+                    }}
+                  >
+                    {b.app_version === 'Unknown' ? _t('Unknown') : `v${b.app_version}`}
+                    {b.version_code ? ` (#${b.version_code})` : ''} · {b.user_count}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+
+          {/* Filters */}
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+            <div style={{ position: 'relative', flex: '1 1 240px', minWidth: 200 }}>
+              <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
+              <Input
+                value={verSearch}
+                onChange={(e) => setVerSearch(e.target.value)}
+                placeholder={_t('Search user, email, organization, device, or version...')}
+                style={{ paddingLeft: 32 }}
+              />
+            </div>
+            <select
+              value={verStatusFilter}
+              onChange={(e) => setVerStatusFilter(e.target.value)}
+              style={{
+                height: 38,
+                borderRadius: 8,
+                border: '1px solid var(--border)',
+                background: 'var(--bg-input)',
+                color: 'var(--text-primary)',
+                padding: '0 10px',
+                fontSize: 12.5,
+              }}
+            >
+              <option value="all">{_t('All Version Statuses')}</option>
+              <option value="outdated">{_t('Outdated Only')}</option>
+              <option value="latest">{_t('Latest Only')}</option>
+              <option value="unknown">{_t('Unknown / Unrecorded')}</option>
+            </select>
+            {tenantVersionOptions.length > 1 ? (
+              <select
+                value={verTenantFilter}
+                onChange={(e) => setVerTenantFilter(e.target.value)}
+                style={{
+                  height: 38,
+                  borderRadius: 8,
+                  border: '1px solid var(--border)',
+                  background: 'var(--bg-input)',
+                  color: 'var(--text-primary)',
+                  padding: '0 10px',
+                  fontSize: 12.5,
+                }}
+              >
+                <option value="">{_t('All Organizations')}</option>
+                {tenantVersionOptions.map((tn) => (
+                  <option key={tn} value={tn}>{tn}</option>
+                ))}
+              </select>
+            ) : null}
+          </div>
+
+          {/* User Devices Table */}
+          {filteredUserDevices.length === 0 ? (
+            <p style={{ fontSize: 13, color: 'var(--text-muted)', padding: '10px 0' }}>
+              {loading ? _t('Loading mobile devices...') : _t('No matching mobile devices recorded yet.')}
+            </p>
+          ) : (
+            <div style={{ overflowX: 'auto', border: '1px solid var(--border)', borderRadius: 10 }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5, textAlign: 'left' }}>
+                <thead>
+                  <tr style={{ background: 'var(--bg-hover)', borderBottom: '1px solid var(--border)', color: 'var(--text-muted)', fontSize: 11, textTransform: 'uppercase' }}>
+                    <th style={{ padding: '10px 12px' }}>{_t('User')}</th>
+                    <th style={{ padding: '10px 12px' }}>{_t('Organization')}</th>
+                    <th style={{ padding: '10px 12px' }}>{_t('Device & OS')}</th>
+                    <th style={{ padding: '10px 12px' }}>{_t('Installed Version')}</th>
+                    <th style={{ padding: '10px 12px' }}>{_t('Last Active')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredUserDevices.map((d) => {
+                    const isLatest = d.version_status === 'latest';
+                    const isOutdated = d.version_status === 'outdated';
+                    return (
+                      <tr key={`${d.user_id}-${d.device_id}-${d.id}`} style={{ borderBottom: '1px solid var(--border)' }}>
+                        <td style={{ padding: '10px 12px' }}>
+                          <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>{d.full_name}</div>
+                          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                            {d.email} · {d.role}
+                          </div>
+                        </td>
+                        <td style={{ padding: '10px 12px', color: 'var(--text-primary)', fontWeight: 600 }}>
+                          {d.tenant_name || '—'}
+                        </td>
+                        <td style={{ padding: '10px 12px' }}>
+                          <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
+                            {d.device_label || d.device_name || 'Mobile Device'}
+                          </div>
+                          <div style={{ fontSize: 11, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6, marginTop: 2 }}>
+                            <span>
+                              {[d.os_name, d.os_version].filter(Boolean).join(' ') || 'Mobile'}
+                            </span>
+                            <Badge variant={d.device_status === 'blocked' ? 'destructive' : 'outline'} className="text-[10px]">
+                              {d.device_status_label}
+                            </Badge>
+                          </div>
+                        </td>
+                        <td style={{ padding: '10px 12px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <span style={{ fontWeight: 700, fontFamily: 'monospace', color: 'var(--text-primary)' }}>
+                              {d.app_version ? `v${d.app_version}` : _t('Unknown')}
+                            </span>
+                            {d.version_code ? (
+                              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>#{d.version_code}</span>
+                            ) : null}
+                            {isLatest ? (
+                              <Badge variant="default" className="bg-emerald-600 text-white text-[10px]">
+                                {_t('Latest')}
+                              </Badge>
+                            ) : isOutdated ? (
+                              <Badge variant="destructive" className="text-[10px]">
+                                {_t('Outdated')}
+                              </Badge>
+                            ) : d.app_version ? (
+                              <Badge variant="secondary" className="text-[10px]">{_t('Recorded')}</Badge>
+                            ) : (
+                              <Badge variant="outline" className="text-[10px]">{_t('Pending')}</Badge>
+                            )}
+                          </div>
+                        </td>
+                        <td style={{ padding: '10px 12px', fontSize: 11.5, color: 'var(--text-muted)', fontFamily: 'monospace' }}>
+                          {d.last_seen_at || d.first_seen_at || '—'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
       {/* Release History */}
       <Card>
         <CardHeader>
@@ -1164,18 +1445,19 @@ export default function AppReleases() {
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
                         <div>
                           <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>
-                            {_t('Version Code *')}
+                            {_t('Version Code (Locked to APK)')}
                           </label>
                           <Input
                             type="number"
                             min={1}
                             value={editingRel.version_code}
-                            onChange={(e) => setEditingRel((p) => ({ ...p, version_code: e.target.value }))}
+                            readOnly
+                            style={{ opacity: 0.72, cursor: 'not-allowed' }}
                           />
                         </div>
                         <div>
                           <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>
-                            {_t('Version Name *')}
+                            {_t('Version Name')}
                           </label>
                           <Input
                             value={editingRel.version_name}

@@ -125,6 +125,15 @@ export default function HRMSPrintablePayslipScreen() {
           <Text style={{ fontSize: 12, color: colors.textMuted }}>
             {_t("Bank:")} {slip.bank_name || '—'} ({maskedAccount}) • IFSC: {slip.ifsc_code || '—'} {_t("• PAN:")} {slip.pan_number || '—'}
           </Text>
+          {Number(slip.total_days || 0) > 0 ? (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
+              <Badge label={`${Number(slip.paid_days || 0)}/${Number(slip.total_days || 0)} ${_t("Paid Days")}`} tone="info" />
+              <Badge label={`P:${Number(slip.present_days || 0)} · PL:${Number(slip.paid_leave_days || 0)} · Hol:${Number(slip.holiday_days || 0)}`} tone="neutral" />
+              {Number(slip.lop_days || 0) > 0 ? (
+                <Badge label={`${_t("LOP:")} ${Number(slip.lop_days)}d (-${formatMoneyExact(slip.lop_deduction, currency)})`} tone="danger" />
+              ) : null}
+            </View>
+          ) : null}
         </View>
       </Card>
 

@@ -130,6 +130,7 @@ const Employees = () => {
   const [form, setForm] = useState({
     first_name: '', last_name: '', email: '', phone: '', gender: '', dob: '',
     blood_group: '', address: '', department_id: '', office_id: '', designation_id: '',
+    reporting_manager_id: '',
     date_of_joining: '', employment_type: 'Full-time', status: 'Active',
     bank_name: '', account_number: '', ifsc_code: '', pan_number: '',
     create_login: true, user_role: 'Employee', user_password: '',
@@ -258,6 +259,7 @@ const Employees = () => {
     setForm({
       first_name: '', last_name: '', email: '', phone: '', gender: '', dob: '',
       blood_group: '', address: '', department_id: '', office_id: '', designation_id: '',
+      reporting_manager_id: '',
       date_of_joining: '', employment_type: 'Full-time', status: 'Active',
       bank_name: '', account_number: '', ifsc_code: '', pan_number: '',
       create_login: true, user_role: 'Employee', user_password: '',
@@ -275,6 +277,7 @@ const Employees = () => {
       blood_group: '', address: '', department_id: '',
       office_id: defaultOffice ? String(defaultOffice.id) : '',
       designation_id: '',
+      reporting_manager_id: '',
       date_of_joining: '', employment_type: 'Full-time', status: 'Active',
       bank_name: '', account_number: '', ifsc_code: '', pan_number: '',
       create_login: true, user_role: 'Employee', user_password: '',
@@ -296,6 +299,7 @@ const Employees = () => {
             email: e.email || '', phone: e.phone || '', gender: e.gender || '',
             dob: e.dob || '', blood_group: e.blood_group || '', address: e.address || '',
             department_id: e.department_id || '', office_id: e.office_id || '', designation_id: e.designation_id || '',
+            reporting_manager_id: e.reporting_manager_id || '',
             date_of_joining: e.date_of_joining || '', employment_type: e.employment_type || 'Full-time',
             status: e.status || 'Active',
             bank_name: e.bank_details?.bank_name || '', account_number: e.bank_details?.account_number || '',
@@ -1619,6 +1623,19 @@ const Employees = () => {
                       {o.name}{o.city ? ` (${o.city})` : ''}{Number(o.is_default) === 1 ? ' — Default' : ''}
                     </option>
                   ))}
+                </Select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">{_t("Reporting Manager (Team Lead)")}</label>
+                <Select value={form.reporting_manager_id} onChange={e => setForm({ ...form, reporting_manager_id: e.target.value })}>
+                  <option value="">{_t("None / Top Level")}</option>
+                  {employees
+                    .filter(emp => !editingEmployee || Number(emp.id) !== Number(editingEmployee.id))
+                    .map(emp => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.first_name} {emp.last_name}{emp.user_role ? ` (${emp.user_role})` : ''}
+                      </option>
+                    ))}
                 </Select>
               </div>
               <div>

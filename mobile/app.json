@@ -2,7 +2,7 @@
   "expo": {
     "name": "Dhurandhar ERP",
     "slug": "dhurandhar-erp",
-    "version": "1.0.9",
+    "version": "1.0.15",
     "scheme": "dhurandhar",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -26,8 +26,11 @@
         "ACCESS_COARSE_LOCATION",
         "ACCESS_FINE_LOCATION",
         "ACCESS_BACKGROUND_LOCATION",
+        "CAMERA",
         "FOREGROUND_SERVICE",
         "FOREGROUND_SERVICE_LOCATION",
+        "MODIFY_AUDIO_SETTINGS",
+        "POST_NOTIFICATIONS",
         "RECORD_AUDIO",
         "REQUEST_INSTALL_PACKAGES"
       ],

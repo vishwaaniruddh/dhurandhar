@@ -59,7 +59,7 @@ const LeaveManagement = () => {
   // Modals
   const [showApplyModal, setShowApplyModal] = useState(false);
   const [showTypeModal, setShowTypeModal] = useState(false);
-  const [typeForm, setTypeForm] = useState({ name: '', default_days: 12 });
+  const [typeForm, setTypeForm] = useState({ name: '', default_days: 12, is_paid: 1 });
   const [editingType, setEditingType] = useState(null);
 
   const [applyForm, setApplyForm] = useState({
@@ -151,7 +151,7 @@ const LeaveManagement = () => {
           toast.success(data.message || 'Leave policy saved.');
           setShowTypeModal(false);
           setEditingType(null);
-          setTypeForm({ name: '', default_days: 12 });
+          setTypeForm({ name: '', default_days: 12, is_paid: 1 });
           fetchData();
         } else {
           toast.error(data.error || 'Failed to update policy.');
@@ -225,7 +225,7 @@ const LeaveManagement = () => {
               size="sm"
               onClick={() => {
                 setEditingType(null);
-                setTypeForm({ name: '', default_days: 12 });
+                setTypeForm({ name: '', default_days: 12, is_paid: 1 });
                 setShowTypeModal(true);
               }}
               className="gap-1.5 bg-neutral-900 hover:bg-neutral-800 text-white dark:bg-white dark:text-neutral-900 font-semibold text-xs h-8 shadow-xs"
@@ -500,8 +500,15 @@ const LeaveManagement = () => {
                   <div className="h-8 w-8 rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-800/60 flex items-center justify-center text-blue-600 dark:text-blue-400">
                     <CalendarRange className="h-4 w-4" />
                   </div>
-                  <Badge variant="outline" className="text-[10px] font-mono border-neutral-200 text-neutral-700 bg-neutral-100">
-                    {lt.default_days} {_t("days / yr")}
+                  <Badge
+                    variant="outline"
+                    className={`text-[10px] font-mono ${
+                      Number(lt.is_paid ?? 1) === 0
+                        ? 'border-rose-200 text-rose-700 bg-rose-50 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-300'
+                        : 'border-neutral-200 text-neutral-700 bg-neutral-100'
+                    }`}
+                  >
+                    {Number(lt.is_paid ?? 1) === 0 ? _t("Unpaid / LOP") : `${lt.default_days} ${_t("days / yr")}`}
                   </Badge>
                 </div>
                 <h3 className="text-sm font-bold text-neutral-900 dark:text-neutral-100">{lt.name}</h3>
@@ -516,7 +523,7 @@ const LeaveManagement = () => {
                   size="sm"
                   onClick={() => {
                     setEditingType(lt);
-                    setTypeForm({ name: lt.name, default_days: lt.default_days });
+                    setTypeForm({ name: lt.name, default_days: lt.default_days, is_paid: Number(lt.is_paid ?? 1) });
                     setShowTypeModal(true);
                   }}
                   className="h-7 text-xs text-neutral-600 hover:text-neutral-900"
@@ -650,6 +657,16 @@ const LeaveManagement = () => {
               min="0"
             />
           </div>
+
+          <label className="flex items-center gap-2 text-xs text-neutral-300 cursor-pointer pt-1">
+            <input
+              type="checkbox"
+              checked={Number(typeForm.is_paid ?? 1) === 1}
+              onChange={e => setTypeForm({ ...typeForm, is_paid: e.target.checked ? 1 : 0 })}
+              className="h-4 w-4 rounded border-neutral-600"
+            />
+            <span>{_t("Paid Leave (uncheck for Loss of Pay / Unpaid Leave)")}</span>
+          </label>
 
           <DialogFooter className="pt-2 border-t border-neutral-800">
             <Button type="button" variant="outline" size="sm" onClick={() => setShowTypeModal(false)}>

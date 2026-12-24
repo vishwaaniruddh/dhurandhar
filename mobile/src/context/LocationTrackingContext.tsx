@@ -14,9 +14,10 @@ import {
   enqueueLocationPoints,
   enqueueStatusEvent,
   getPendingPointCount,
+  getQueueStatusCounts,
   getPendingPointBatch,
   getPendingEventBatch,
-  deleteSyncedPoints,
+  markPointsSynced,
   deleteSyncedEvents,
   incrementPointAttempts,
   getTrackingMeta,
@@ -26,7 +27,75 @@ import {
 
 export const BG_LOCATION_TASK = 'dhurandhar-background-location-task';
 const LAST_SENT_META_KEY = 'last_sent_meta';
+const INTERVAL_SEC_META_KEY = 'tracking_interval_seconds';
+const WORKING_HOURS_META_KEY = 'working_hours_policy';
 const LAST_STATUS_KEY = 'last_status_event_type';
+
+const DAY_NAMES_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+
+function parseHmToMinutes(hm?: string | null, fallback = 570): number {
+  if (!hm) return fallback;
+  const m = String(hm).trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return fallback;
+  return parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+}
+
+function getLocalYmd(d = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+export interface WorkingHoursStatusMeta {
+  allowed: boolean;
+  reason: 'ok' | 'outside_hours' | 'non_working_day' | 'on_leave' | 'holiday' | 'clocked_out' | string;
+  working_hours_only?: boolean;
+  window_start?: string;
+  window_end?: string;
+  working_days?: string;
+  server_time?: string;
+}
+
+export function evaluateClientWorkingHours(
+  cfg: Pick<LocationTrackingConfig, 'working_hours_only' | 'working_hours_start' | 'working_hours_end' | 'working_days' | 'working_hours_status'>,
+  now = new Date()
+): { allowed: boolean; reason: string } {
+  if (cfg.working_hours_only === 0) {
+    return { allowed: true, reason: 'ok' };
+  }
+
+  const todayYmd = getLocalYmd(now);
+  const srvStatus = cfg.working_hours_status;
+  if (srvStatus && srvStatus.server_time && srvStatus.server_time.slice(0, 10) === todayYmd) {
+    if (srvStatus.reason === 'on_leave' || srvStatus.reason === 'holiday' || srvStatus.reason === 'clocked_out') {
+      return { allowed: false, reason: srvStatus.reason };
+    }
+  }
+
+  const daysRaw = (cfg.working_days || 'Mon,Tue,Wed,Thu,Fri,Sat')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const todayShort = DAY_NAMES_SHORT[now.getDay()];
+  if (daysRaw.length > 0 && !daysRaw.includes(todayShort)) {
+    return { allowed: false, reason: 'non_working_day' };
+  }
+
+  const startMin = parseHmToMinutes(cfg.working_hours_start, 9 * 60 + 30);
+  const endMin = parseHmToMinutes(cfg.working_hours_end, 18 * 60 + 30);
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+
+  if (endMin > startMin) {
+    if (nowMin < startMin || nowMin > endMin) {
+      return { allowed: false, reason: 'outside_hours' };
+    }
+  } else if (endMin < startMin) {
+    if (nowMin < startMin && nowMin > endMin) {
+      return { allowed: false, reason: 'outside_hours' };
+    }
+  }
+
+  return { allowed: true, reason: 'ok' };
+}
 
 interface LastSentMeta {
   tsMs: number;
@@ -115,6 +184,12 @@ export interface LocationTrackingConfig {
   user_override_interval_seconds?: number | null;
   min_distance_meters: number;
   require_background: number;
+  gps_mandatory?: number;
+  working_hours_only?: number;
+  working_hours_start?: string;
+  working_hours_end?: string;
+  working_days?: string;
+  working_hours_status?: WorkingHoursStatusMeta | null;
   tracking_enabled?: number;
   pending_ping_request?: { request_id: string; requested_at: string } | null;
   updated_at?: string | null;
@@ -141,6 +216,11 @@ const DEFAULT_CONFIG: LocationTrackingConfig = {
   tracking_interval_seconds: 300,
   min_distance_meters: 25,
   require_background: 1,
+  gps_mandatory: 1,
+  working_hours_only: 1,
+  working_hours_start: '09:30',
+  working_hours_end: '18:30',
+  working_days: 'Mon,Tue,Wed,Thu,Fri,Sat',
   tracking_enabled: 1,
 };
 
@@ -154,6 +234,7 @@ function formatMySqlDateTime(ms: number): string {
 let inflightFlushPromise: Promise<{
   syncedCount: number;
   pendingCount: number;
+  syncedTotalCount: number;
   config?: LocationTrackingConfig;
   lastSyncedPoint?: CapturedPoint;
 }> | null = null;
@@ -161,6 +242,7 @@ let inflightFlushPromise: Promise<{
 async function flushTrackingQueueForUser(userId: number): Promise<{
   syncedCount: number;
   pendingCount: number;
+  syncedTotalCount: number;
   config?: LocationTrackingConfig;
   lastSyncedPoint?: CapturedPoint;
 }> {
@@ -174,13 +256,14 @@ async function flushTrackingQueueForUser(userId: number): Promise<{
     let lastSyncedPoint: CapturedPoint | undefined;
 
     if (userId <= 0 || Platform.OS === 'web') {
-      return { syncedCount: 0, pendingCount: 0 };
+      return { syncedCount: 0, pendingCount: 0, syncedTotalCount: 0 };
     }
 
     await migrateLegacyOfflineQueue(userId);
     const token = await getStorageItem('crm_token');
     if (!token) {
-      return { syncedCount: 0, pendingCount: await getPendingPointCount(userId) };
+      const counts = await getQueueStatusCounts(userId);
+      return { syncedCount: 0, pendingCount: counts.notSyncedCount, syncedTotalCount: counts.syncedCount };
     }
 
     for (let round = 0; round < 30; round++) {
@@ -243,7 +326,7 @@ async function flushTrackingQueueForUser(userId: number): Promise<{
         if (res?.success) {
           const pointIds = pointBatch.map((p) => p.id);
           const eventIds = eventBatch.map((e) => e.id);
-          await deleteSyncedPoints(pointIds);
+          await markPointsSynced(pointIds);
           await deleteSyncedEvents(eventIds);
           syncedCount += pointIds.length;
           if (payloadPoints.length > 0) {
@@ -251,6 +334,9 @@ async function flushTrackingQueueForUser(userId: number): Promise<{
           }
           if (res.config) {
             latestCfg = res.config;
+            if (res.config.tracking_interval_seconds) {
+              void setTrackingMeta(INTERVAL_SEC_META_KEY, String(res.config.tracking_interval_seconds));
+            }
           }
           continue;
         }
@@ -263,8 +349,14 @@ async function flushTrackingQueueForUser(userId: number): Promise<{
       }
     }
 
-    const pendingCount = await getPendingPointCount(userId);
-    return { syncedCount, pendingCount, config: latestCfg, lastSyncedPoint };
+    const counts = await getQueueStatusCounts(userId);
+    return {
+      syncedCount,
+      pendingCount: counts.notSyncedCount,
+      syncedTotalCount: counts.syncedCount,
+      config: latestCfg,
+      lastSyncedPoint,
+    };
   })();
 
   try {
@@ -350,13 +442,32 @@ if (Platform.OS !== 'web') {
               return;
             }
 
+            // Respect working-hours policy in background task
+            try {
+              const rawWh = await getTrackingMeta(WORKING_HOURS_META_KEY);
+              if (rawWh) {
+                const parsedWh = JSON.parse(rawWh) as Partial<LocationTrackingConfig>;
+                const whEval = evaluateClientWorkingHours(parsedWh, new Date());
+                if (!whEval.allowed) {
+                  await flushTrackingQueueForUser(userId);
+                  return;
+                }
+              }
+            } catch {
+              // ignore meta parse failure
+            }
+
             const prevMeta = await readLastSentMeta();
+            const storedIntervalRaw = await getTrackingMeta(INTERVAL_SEC_META_KEY);
+            const configuredSec = Math.max(15, Number(storedIntervalRaw || 0) || Math.round((prevMeta?.intervalMs || 30000) / 1000));
+            const configuredMs = configuredSec * 1000;
             const permMode: 'always' | 'while_using' | 'denied' = bgGranted
               ? 'always'
               : fgGranted
                 ? 'while_using'
                 : 'denied';
-            const minGapMs = Math.max(15000, Math.round((prevMeta?.intervalMs || 60000) * 0.65));
+            // Respect the tenant interval (e.g. 30s) in SQLite; only debounce rapid duplicate callbacks < 65% of interval unless moved >= 20m
+            const minGapMs = Math.max(10000, Math.round(configuredMs * 0.65));
 
             const pts: QueuedPointInput[] = [];
             let cursorMeta = prevMeta;
@@ -372,7 +483,7 @@ if (Platform.OS !== 'web') {
               const distM = cursorMeta ? haversineMeters(cursorMeta.lat, cursorMeta.lng, lat, lng) : 99999;
               const elapsed = cursorMeta ? Math.abs(tsMs - cursorMeta.tsMs) : 999999;
 
-              if (cursorMeta && acc !== null && acc > 65 && spd < 0.8 && distM >= 20 && elapsed < 600000) {
+              if (cursorMeta && acc !== null && acc > 80 && spd < 0.8 && distM >= 25 && elapsed < configuredMs) {
                 continue;
               }
               if (cursorMeta && elapsed < minGapMs && distM < 20) {
@@ -408,7 +519,7 @@ if (Platform.OS !== 'web') {
                 captured_at: new Date(tsMs).toISOString(),
                 ts_ms: tsMs,
               });
-              cursorMeta = { tsMs, lat, lng, addr, intervalMs: prevMeta?.intervalMs };
+              cursorMeta = { tsMs, lat, lng, addr, intervalMs: configuredMs };
             }
 
             if (pts.length > 0) {
@@ -442,14 +553,18 @@ interface LocationContextValue {
   permissionMode: 'always' | 'while_using' | 'denied';
   isExpoGo: boolean;
   isGateBlocked: boolean;
+  withinWorkingHours: boolean;
+  workingHoursReason: string;
   isChecking: boolean;
   config: LocationTrackingConfig;
   lastPoint: CapturedPoint | null;
   lastSyncAt: string | null;
   offlineQueueCount: number;
+  syncedQueueCount: number;
   capturing: boolean;
   syncing: boolean;
   refreshStatus: () => Promise<void>;
+  syncServerConfig: () => Promise<void>;
   enableGps: () => Promise<void>;
   requestForeground: () => Promise<void>;
   requestBackground: () => Promise<void>;
@@ -471,14 +586,18 @@ const LocationTrackingContext = createContext<LocationContextValue>({
   permissionMode: 'denied',
   isExpoGo: false,
   isGateBlocked: false,
+  withinWorkingHours: true,
+  workingHoursReason: 'ok',
   isChecking: false,
   config: DEFAULT_CONFIG,
   lastPoint: null,
   lastSyncAt: null,
   offlineQueueCount: 0,
+  syncedQueueCount: 0,
   capturing: false,
   syncing: false,
   refreshStatus: async () => {},
+  syncServerConfig: async () => {},
   enableGps: async () => {},
   requestForeground: async () => {},
   requestBackground: async () => {},
@@ -507,8 +626,17 @@ export const LocationTrackingProvider: React.FC<{ children: React.ReactNode }> =
   const [lastPoint, setLastPoint] = useState<CapturedPoint | null>(null);
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
   const [offlineQueueCount, setOfflineQueueCount] = useState(0);
+  const [syncedQueueCount, setSyncedQueueCount] = useState(0);
   const [capturing, setCapturing] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [clockTick, setClockTick] = useState(() => Math.floor(Date.now() / 60000));
+
+  useEffect(() => {
+    const t = setInterval(() => {
+      setClockTick(Math.floor(Date.now() / 60000));
+    }, 30000);
+    return () => clearInterval(t);
+  }, []);
 
   const lastUploadMsRef = useRef<number>(0);
   const lastGeoAddressRef = useRef<{ lat: number; lng: number; address: string } | null>(null);
@@ -526,14 +654,46 @@ export const LocationTrackingProvider: React.FC<{ children: React.ReactNode }> =
   useEffect(() => {
     if (user?.location_config) {
       setConfig(user.location_config);
+      if (user.location_config.tracking_interval_seconds) {
+        void setTrackingMeta(INTERVAL_SEC_META_KEY, String(user.location_config.tracking_interval_seconds));
+      }
+      void setTrackingMeta(
+        WORKING_HOURS_META_KEY,
+        JSON.stringify({
+          working_hours_only: user.location_config.working_hours_only ?? 1,
+          working_hours_start: user.location_config.working_hours_start ?? '09:30',
+          working_hours_end: user.location_config.working_hours_end ?? '18:30',
+          working_days: user.location_config.working_days ?? 'Mon,Tue,Wed,Thu,Fri,Sat',
+          working_hours_status: user.location_config.working_hours_status ?? null,
+        })
+      );
     }
   }, [user?.location_config]);
 
   const handleServerConfigUpdate = useCallback((cfg: LocationTrackingConfig) => {
+    if (cfg.tracking_interval_seconds) {
+      void setTrackingMeta(INTERVAL_SEC_META_KEY, String(cfg.tracking_interval_seconds));
+    }
+    void setTrackingMeta(
+      WORKING_HOURS_META_KEY,
+      JSON.stringify({
+        working_hours_only: cfg.working_hours_only ?? 1,
+        working_hours_start: cfg.working_hours_start ?? '09:30',
+        working_hours_end: cfg.working_hours_end ?? '18:30',
+        working_days: cfg.working_days ?? 'Mon,Tue,Wed,Thu,Fri,Sat',
+        working_hours_status: cfg.working_hours_status ?? null,
+      })
+    );
     setConfig((prev) =>
       prev.tracking_interval_seconds === cfg.tracking_interval_seconds &&
       prev.min_distance_meters === cfg.min_distance_meters &&
       prev.require_background === cfg.require_background &&
+      (prev.gps_mandatory ?? 1) === (cfg.gps_mandatory ?? 1) &&
+      (prev.working_hours_only ?? 1) === (cfg.working_hours_only ?? 1) &&
+      (prev.working_hours_start ?? '09:30') === (cfg.working_hours_start ?? '09:30') &&
+      (prev.working_hours_end ?? '18:30') === (cfg.working_hours_end ?? '18:30') &&
+      (prev.working_days ?? 'Mon,Tue,Wed,Thu,Fri,Sat') === (cfg.working_days ?? 'Mon,Tue,Wed,Thu,Fri,Sat') &&
+      (prev.working_hours_status?.reason ?? 'ok') === (cfg.working_hours_status?.reason ?? 'ok') &&
       prev.tracking_enabled === cfg.tracking_enabled &&
       prev.user_override_interval_seconds === cfg.user_override_interval_seconds
         ? prev
@@ -553,6 +713,7 @@ export const LocationTrackingProvider: React.FC<{ children: React.ReactNode }> =
     try {
       const res = await flushTrackingQueueForUser(user.id);
       setOfflineQueueCount(res.pendingCount);
+      setSyncedQueueCount(res.syncedTotalCount);
       if (res.syncedCount > 0) {
         setLastSyncAt(formatMySqlDateTime(Date.now()));
         if (res.lastSyncedPoint && socketRef.current?.connected) {
@@ -601,7 +762,9 @@ export const LocationTrackingProvider: React.FC<{ children: React.ReactNode }> =
       if (user?.id) {
         await migrateLegacyOfflineQueue(user.id);
         await persistTransitionEvent(user.id, Boolean(svc), fgState === 'granted', bgState === 'granted');
-        setOfflineQueueCount(await getPendingPointCount(user.id));
+        const counts = await getQueueStatusCounts(user.id);
+        setOfflineQueueCount(counts.notSyncedCount);
+        setSyncedQueueCount(counts.syncedCount);
       }
     } catch {
       setServicesEnabled(false);
@@ -634,9 +797,21 @@ export const LocationTrackingProvider: React.FC<{ children: React.ReactNode }> =
             ? 'while_using'
             : 'denied';
 
+  // Evaluate working-hours window (re-evaluated automatically as clockTick changes)
+  const whEval = React.useMemo(() => {
+    void clockTick;
+    return evaluateClientWorkingHours(config, new Date());
+  }, [config, clockTick]);
+  const withinWorkingHours = whEval.allowed;
+  const workingHoursReason = whEval.reason;
+
+  const isGpsMandatory = config.gps_mandatory !== 0;
   const isGateBlocked =
     Boolean(user) &&
     Platform.OS !== 'web' &&
+    !isChecking &&
+    isGpsMandatory &&
+    withinWorkingHours &&
     (!servicesEnabled ||
       fgPermission !== 'granted' ||
       (!isExpoGo && config.require_background === 1 && bgPermission !== 'granted'));
@@ -689,17 +864,21 @@ export const LocationTrackingProvider: React.FC<{ children: React.ReactNode }> =
       }
     }, 10000);
 
-    const flushTimer = setInterval(() => {
-      if (AppState.currentState === 'active' && offlineQueueCount > 0) {
-        void syncNow();
+    const flushTimer = setInterval(async () => {
+      if (AppState.currentState === 'active') {
+        const pending = await getPendingPointCount(user.id);
+        setOfflineQueueCount(pending);
+        if (pending > 0) {
+          void syncNow();
+        }
       }
-    }, 20000);
+    }, 15000);
 
     return () => {
       clearInterval(cfgTimer);
       clearInterval(flushTimer);
     };
-  }, [user?.id, syncServerConfig, syncNow, offlineQueueCount]);
+  }, [user?.id, syncServerConfig, syncNow]);
 
   // Real-time Socket.io listener + instant offline flush on network reconnect
   useEffect(() => {
@@ -731,6 +910,10 @@ export const LocationTrackingProvider: React.FC<{ children: React.ReactNode }> =
           void captureNowRef.current('on_demand', payload?.requestId || null);
         }
       });
+      sock.on('location:config-updated', () => {
+        void syncServerConfig();
+        void refreshStatus();
+      });
     });
 
     return () => {
@@ -740,15 +923,18 @@ export const LocationTrackingProvider: React.FC<{ children: React.ReactNode }> =
         socketRef.current = null;
       }
     };
-  }, [user?.id, syncNow]);
+  }, [user?.id, syncNow, syncServerConfig, refreshStatus]);
 
+  // Continuous watchdog while signed in: locks app within ~3s if GPS/permissions are disabled mid-session
   useEffect(() => {
-    if (!isGateBlocked) return;
+    if (!user?.id || Platform.OS === 'web') return;
     const id = setInterval(() => {
-      void refreshStatus();
-    }, 3500);
+      if (AppState.currentState === 'active') {
+        void refreshStatus();
+      }
+    }, 3000);
     return () => clearInterval(id);
-  }, [isGateBlocked, refreshStatus]);
+  }, [user?.id, refreshStatus]);
 
   const openOsSettings = useCallback(async () => {
     try {
@@ -864,10 +1050,10 @@ export const LocationTrackingProvider: React.FC<{ children: React.ReactNode }> =
         const spd = loc.coords.speed ?? 0;
         if (prevMeta) {
           const distM = haversineMeters(prevMeta.lat, prevMeta.lng, loc.coords.latitude, loc.coords.longitude);
-          if (acc !== null && acc > 65 && spd < 0.8 && distM >= 20 && Math.abs(now - prevMeta.tsMs) < 600000) {
+          if (acc !== null && acc > 80 && spd < 0.8 && distM >= 25 && Math.abs(now - prevMeta.tsMs) < intervalMs) {
             return false;
           }
-          if (Math.abs(now - prevMeta.tsMs) < Math.max(15000, intervalMs * 0.65) && distM < 20) {
+          if (Math.abs(now - prevMeta.tsMs) < Math.max(10000, intervalMs * 0.65) && distM < 20) {
             return true;
           }
         }
@@ -904,12 +1090,13 @@ export const LocationTrackingProvider: React.FC<{ children: React.ReactNode }> =
         intervalMs: Math.max(15000, (config.tracking_interval_seconds || 300) * 1000),
       });
 
-      // Persist immediately in local App SQLite DB first, then drain chronologically in 100-row batches
+      // Persist immediately in local App SQLite DB (sync_status = 'not_sync'), then drain chronologically
       const pendingBeforeFlush = await enqueueLocationPoints(user.id, [queuedItem]);
       setOfflineQueueCount(pendingBeforeFlush);
 
       const syncRes = await flushTrackingQueueForUser(user.id);
       setOfflineQueueCount(syncRes.pendingCount);
+      setSyncedQueueCount(syncRes.syncedTotalCount);
 
       if (syncRes.syncedCount > 0) {
         setLastSyncAt(formatMySqlDateTime(tsMs));
@@ -939,12 +1126,18 @@ export const LocationTrackingProvider: React.FC<{ children: React.ReactNode }> =
           await refreshStatus();
           return false;
         }
-        const pos = await Location.getCurrentPositionAsync({
-          accuracy:
-            source === 'on_demand' || source === 'manual'
-              ? Location.Accuracy.BestForNavigation
-              : Location.Accuracy.High,
-        });
+        let pos: Location.LocationObject | null = null;
+        try {
+          pos = await Location.getCurrentPositionAsync({
+            accuracy:
+              source === 'on_demand' || source === 'manual'
+                ? Location.Accuracy.BestForNavigation
+                : Location.Accuracy.High,
+          });
+        } catch {
+          pos = await Location.getLastKnownPositionAsync({ maxAge: 90000, requiredAccuracy: 250 }).catch(() => null);
+        }
+        if (!pos) return false;
         return await recordLocationObject(pos, source, requestId);
       } catch {
         return false;
@@ -959,14 +1152,15 @@ export const LocationTrackingProvider: React.FC<{ children: React.ReactNode }> =
     captureNowRef.current = captureNow;
   }, [captureNow]);
 
-  // Foreground capture runs whenever GPS ON + foreground granted (even if While Using Only),
+  // Foreground capture runs whenever GPS ON + foreground granted + within working hours,
   // while background service starts cleanly whenever Always permission is granted.
   const canCaptureForeground =
     Boolean(user?.id) &&
     Platform.OS !== 'web' &&
     servicesEnabled &&
     fgPermission === 'granted' &&
-    config.tracking_enabled !== 0;
+    config.tracking_enabled !== 0 &&
+    withinWorkingHours;
 
   useEffect(() => {
     if (!canCaptureForeground) {
@@ -985,8 +1179,8 @@ export const LocationTrackingProvider: React.FC<{ children: React.ReactNode }> =
     }
 
     const intervalMs = Math.max(15000, (config.tracking_interval_seconds || 300) * 1000);
-    const distanceM = Math.max(15, config.min_distance_meters || 25);
 
+    void setTrackingMeta(INTERVAL_SEC_META_KEY, String(Math.round(intervalMs / 1000)));
     void readLastSentMeta().then((m) => {
       if (m) {
         void writeLastSentMeta({ ...m, intervalMs });
@@ -1004,12 +1198,12 @@ export const LocationTrackingProvider: React.FC<{ children: React.ReactNode }> =
       {
         accuracy: Location.Accuracy.High,
         timeInterval: intervalMs,
-        distanceInterval: distanceM,
+        distanceInterval: 0,
       },
       (loc) => {
         if (cancelled) return;
         const elapsed = Date.now() - lastUploadMsRef.current;
-        if (elapsed >= Math.max(15000, intervalMs * 0.75)) {
+        if (elapsed >= Math.max(10000, intervalMs * 0.7)) {
           void recordLocationObject(loc, 'foreground');
         }
       }
@@ -1021,11 +1215,12 @@ export const LocationTrackingProvider: React.FC<{ children: React.ReactNode }> =
       .catch(() => {});
 
     if (bgPermission === 'granted') {
+      // Use distanceInterval: 0 & deferredUpdatesInterval: 0 so OS always delivers interval fixes (e.g. every 30s) even when stationary or in slow traffic
       Location.startLocationUpdatesAsync(BG_LOCATION_TASK, {
         accuracy: Location.Accuracy.High,
         timeInterval: intervalMs,
-        distanceInterval: distanceM,
-        deferredUpdatesInterval: intervalMs,
+        distanceInterval: 0,
+        deferredUpdatesInterval: 0,
         pausesUpdatesAutomatically: false,
         showsBackgroundLocationIndicator: true,
         foregroundService: {
@@ -1034,7 +1229,7 @@ export const LocationTrackingProvider: React.FC<{ children: React.ReactNode }> =
             config.tracking_interval_seconds >= 60
               ? `${Math.round(config.tracking_interval_seconds / 60)} min`
               : `${config.tracking_interval_seconds} sec`
-          }`,
+          } (SQLite auto-sync)`,
         },
       }).catch(() => {});
     }
@@ -1074,6 +1269,11 @@ export const LocationTrackingProvider: React.FC<{ children: React.ReactNode }> =
             tracking_interval_seconds: next.tracking_interval_seconds ?? config.tracking_interval_seconds,
             min_distance_meters: next.min_distance_meters ?? config.min_distance_meters,
             require_background: next.require_background ?? config.require_background,
+            gps_mandatory: next.gps_mandatory ?? config.gps_mandatory ?? 1,
+            working_hours_only: next.working_hours_only ?? config.working_hours_only ?? 1,
+            working_hours_start: next.working_hours_start ?? config.working_hours_start ?? '09:30',
+            working_hours_end: next.working_hours_end ?? config.working_hours_end ?? '18:30',
+            working_days: next.working_days ?? config.working_days ?? 'Mon,Tue,Wed,Thu,Fri,Sat',
           }),
         });
         if (res?.success && res.config) {
@@ -1134,14 +1334,18 @@ export const LocationTrackingProvider: React.FC<{ children: React.ReactNode }> =
         permissionMode,
         isExpoGo,
         isGateBlocked,
+        withinWorkingHours,
+        workingHoursReason,
         isChecking,
         config,
         lastPoint,
         lastSyncAt,
         offlineQueueCount,
+        syncedQueueCount,
         capturing,
         syncing,
         refreshStatus,
+        syncServerConfig,
         enableGps,
         requestForeground,
         requestBackground,

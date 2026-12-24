@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -13,22 +13,16 @@ import {
 import { Slot, Redirect, useRouter, usePathname, useGlobalSearchParams } from 'expo-router';
 import {
   X,
-  Grid,
-  MessageCircle,
-  Video,
-  LogOut,
   ArrowLeftCircle,
   ChevronDown,
-  Sun,
-  Moon,
-  MapPin,
-  Globe,
-  Settings as SettingsIcon,
+  ChevronRight,
   Download,
   Bell,
   BellRing,
   AlertTriangle,
   CheckCircle2,
+  CheckCheck,
+  Clock,
   Info,
   Ellipsis,
   LayoutGrid,
@@ -43,17 +37,22 @@ import {
   BarChart3,
   Plus,
   IndianRupee,
+  MapPin,
+  MessageCircle,
+  Video,
+  Settings as SettingsIcon,
 } from 'lucide-react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../src/context/AuthContext';
 import { useTheme } from '../../src/context/ThemeContext';
 import { useAppUpdate } from '../../src/context/AppUpdateContext';
 import { useWorkUpdate } from '../../src/context/WorkUpdateContext';
-import { getDefaultApiBaseUrl } from '../../src/api/client';
+import { useChat } from '../../src/context/ChatContext';
+import { apiFetch, getDefaultApiBaseUrl } from '../../src/api/client';
 import { useI18n } from '../../src/i18n/I18nContext';
-import { LanguageSwitcher } from '../../src/components/ui/LanguageSwitcher';
 import { BauhausLogo } from '../../src/components/ui/Primitives';
 import { LeadFormModal } from '../../src/components/leads/LeadFormModal';
+import { CallModal } from '../../src/components/chat/CallModal';
 import { emitLeadSaved } from '../../src/constants/leads';
 import {
   inferActiveAppFromPath,
@@ -66,13 +65,12 @@ export default function AppShellLayout() {
   const pathname = usePathname();
   const searchParams = useGlobalSearchParams<{ tab?: string }>();
   const insets = useSafeAreaInsets();
-  const { user, loading: authLoading, activeApp, isImpersonating, returnToSuperadmin, logout } = useAuth();
-  const { colors, setMode } = useTheme();
-  const { t, languageInfo, isRTL } = useI18n();
+  const { user, loading: authLoading, activeApp, isImpersonating, returnToSuperadmin } = useAuth();
+  const { colors } = useTheme();
+  const { t, isRTL } = useI18n();
   const {
     updateAvailable,
     mustUpdate,
-    installedVersionName,
     latestRelease,
     openUpdateModal,
     backendNotices,
@@ -85,15 +83,53 @@ export default function AppShellLayout() {
     bannerDismissed: workUpdateDismissed,
     dismissBanner: dismissWorkUpdateBanner,
   } = useWorkUpdate();
+  const {
+    totalUnreadCount: unreadChatCount,
+    incomingToast,
+    dismissIncomingToast,
+  } = useChat();
 
-  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notifications, setNotifications] = useState<any[]>([]);
+  const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
+  const [loadingNotifications, setLoadingNotifications] = useState(false);
   const [quickLeadOpen, setQuickLeadOpen] = useState(false);
-  const [languageModalOpen, setLanguageModalOpen] = useState(false);
   const [avatarLoadError, setAvatarLoadError] = useState(false);
+
+  const loadNotifications = useCallback(async (silent = true) => {
+    if (!user) return;
+    if (!silent) setLoadingNotifications(true);
+    try {
+      const res = await apiFetch('/notifications?limit=40');
+      if (res?.success) {
+        setNotifications(Array.isArray(res.data) ? res.data : []);
+        setUnreadNotificationsCount(Number(res.unread_count ?? 0) || 0);
+      }
+    } catch {
+      // ignore transient network errors
+    } finally {
+      if (!silent) setLoadingNotifications(false);
+    }
+  }, [user]);
 
   useEffect(() => {
     setAvatarLoadError(false);
   }, [user?.profile_photo]);
+
+  useEffect(() => {
+    if (!user) return;
+    void loadNotifications(true);
+    const id = setInterval(() => {
+      void loadNotifications(true);
+    }, 60000);
+    return () => clearInterval(id);
+  }, [user, loadNotifications]);
+
+  useEffect(() => {
+    if (notificationsOpen) {
+      void loadNotifications(false);
+    }
+  }, [notificationsOpen, loadNotifications]);
 
   useEffect(() => {
     if (!authLoading && !user) {
@@ -129,10 +165,57 @@ export default function AppShellLayout() {
         : `${getDefaultApiBaseUrl()}/${rawPhoto.replace(/^\/?(?:api\/)?/, '')}`
       : null;
 
-  const navigateFromProfileMenu = (route: string) => {
-    setProfileMenuOpen(false);
-    router.push(route as any);
+  const mapNotificationRoute = (rawLink?: string | null): string | null => {
+    if (!rawLink) return null;
+    const clean = String(rawLink).trim().split('#')[0].split('?')[0];
+    if (clean.startsWith('/(app)/')) return clean;
+    if (clean.startsWith('/feature/hrms/attendance')) return '/(app)/hrms/attendance';
+    if (clean.startsWith('/feature/hrms/leaves')) return '/(app)/hrms/leaves';
+    if (clean.startsWith('/feature/hrms/overtime')) return '/(app)/hrms/overtime';
+    if (clean.startsWith('/feature/hrms/expenses')) return '/(app)/hrms/expenses';
+    if (clean.startsWith('/feature/hrms/payroll')) return '/(app)/hrms/payroll';
+    if (clean.startsWith('/feature/hrms/work-updates')) return '/(app)/hrms/work-updates';
+    if (clean.startsWith('/feature/leads/pipeline')) return '/(app)/leads/pipeline';
+    if (clean.startsWith('/feature/leads/sales')) return '/(app)/leads/sales';
+    if (clean.startsWith('/feature/leads/approvals')) return '/(app)/leads/approvals';
+    if (clean.startsWith('/feature/leads/tasks')) return '/(app)/leads/tasks';
+    if (clean.startsWith('/feature/leads/leads')) return '/(app)/leads/leads';
+    if (clean.startsWith('/leads')) return '/(app)/leads/leads';
+    if (clean.startsWith('/approvals')) return '/(app)/leads/approvals';
+    if (clean.startsWith('/tasks')) return '/(app)/leads/tasks';
+    return null;
   };
+
+  const handleOpenNotification = async (item: any) => {
+    if (!Number(item.is_read)) {
+      setNotifications((prev) => prev.map((n) => (n.id === item.id ? { ...n, is_read: 1 } : n)));
+      setUnreadNotificationsCount((c) => Math.max(0, c - 1));
+      apiFetch('/notifications?action=mark_read', {
+        method: 'POST',
+        body: JSON.stringify({ id: item.id }),
+      }).catch(() => {});
+    }
+    const targetRoute = mapNotificationRoute(item.link);
+    setNotificationsOpen(false);
+    if (targetRoute) {
+      router.push(targetRoute as any);
+    }
+  };
+
+  const handleMarkAllNotificationsRead = async () => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: 1 })));
+    setUnreadNotificationsCount(0);
+    await apiFetch('/notifications?action=mark_all_read', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }).catch(() => {});
+  };
+
+  const hasBellBadge =
+    unreadNotificationsCount > 0 ||
+    updateAvailable ||
+    backendNotices.length > 0 ||
+    Boolean(workUpdateStatus?.is_due && workUpdateStatus?.enabled && workUpdateStatus?.is_applicable);
 
   const role = user?.role || 'Admin';
   const isSuperadmin = role === 'Superadmin';
@@ -269,18 +352,18 @@ export default function AppShellLayout() {
             backgroundColor: colors.card,
             borderWidth: 1,
             borderColor: colors.border,
-            maxWidth: '64%',
+            flexShrink: 1,
           }}
         >
           <BauhausLogo size={20} />
-          <Text style={{ fontSize: 13.5, fontWeight: '800', color: colors.text, letterSpacing: -0.2 }} numberOfLines={1}>
+          <Text style={{ fontSize: 13.5, fontWeight: '800', color: colors.text, letterSpacing: -0.2, flexShrink: 1 }} numberOfLines={1}>
             {t(headerTitle === 'Dashboard' ? moduleSubtitle : headerTitle)}
           </Text>
           <ChevronDown size={14} color={colors.textMuted} />
         </TouchableOpacity>
 
-        {/* Right Cluster: Update Pill (if any), Bell, Single Monogram Avatar */}
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        {/* Right Cluster: Update Pill (if any), Team Chat, Bell, Single Monogram Avatar */}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           {updateAvailable && latestRelease ? (
             <TouchableOpacity
               onPress={openUpdateModal}
@@ -311,39 +394,98 @@ export default function AppShellLayout() {
           ) : null}
 
           <TouchableOpacity
-            onPress={() =>
-              updateAvailable
-                ? openUpdateModal()
-                : workUpdateStatus?.is_due && workUpdateStatus?.enabled && workUpdateStatus?.is_applicable
-                  ? router.push('/(app)/hrms/work-updates?compose=1' as any)
-                  : setProfileMenuOpen(true)
-            }
+            onPress={() => router.push('/(app)/shared/chat' as any)}
             activeOpacity={0.75}
-            style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center', position: 'relative' }}
+            accessibilityRole="button"
+            accessibilityLabel={t('Team Chat')}
+            style={{
+              width: 34,
+              height: 34,
+              borderRadius: 17,
+              backgroundColor: pathname === '/shared/chat' ? colors.accentBg : 'transparent',
+              alignItems: 'center',
+              justifyContent: 'center',
+              position: 'relative',
+            }}
           >
-            <Bell size={19} color={colors.text} />
-            {(updateAvailable || backendNotices.length > 0 || (workUpdateStatus?.is_due && workUpdateStatus?.enabled && workUpdateStatus?.is_applicable)) ? (
+            <MessageCircle size={19} color={pathname === '/shared/chat' ? colors.accent : colors.text} />
+            {unreadChatCount > 0 ? (
               <View
                 style={{
                   position: 'absolute',
-                  top: 5,
-                  right: 5,
-                  width: 8,
-                  height: 8,
-                  borderRadius: 4,
-                  backgroundColor: colors.danger,
+                  top: 1,
+                  right: 1,
+                  minWidth: 16,
+                  height: 16,
+                  borderRadius: 8,
+                  paddingHorizontal: 3,
+                  backgroundColor: colors.accent,
                   borderWidth: 1.5,
                   borderColor: colors.bg,
+                  alignItems: 'center',
+                  justifyContent: 'center',
                 }}
-              />
+              >
+                <Text style={{ fontSize: 9, fontWeight: '800', color: '#FFFFFF' }}>
+                  {unreadChatCount > 9 ? '9+' : unreadChatCount}
+                </Text>
+              </View>
             ) : null}
           </TouchableOpacity>
 
           <TouchableOpacity
-            onPress={() => setProfileMenuOpen(true)}
+            onPress={() => setNotificationsOpen(true)}
+            activeOpacity={0.75}
+            accessibilityRole="button"
+            accessibilityLabel={t('Notifications')}
+            style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center', position: 'relative' }}
+          >
+            <Bell size={19} color={colors.text} />
+            {hasBellBadge ? (
+              unreadNotificationsCount > 0 ? (
+                <View
+                  style={{
+                    position: 'absolute',
+                    top: 1,
+                    right: 1,
+                    minWidth: 16,
+                    height: 16,
+                    borderRadius: 8,
+                    paddingHorizontal: 3,
+                    backgroundColor: colors.danger,
+                    borderWidth: 1.5,
+                    borderColor: colors.bg,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Text style={{ fontSize: 9, fontWeight: '800', color: '#FFFFFF' }}>
+                    {unreadNotificationsCount > 9 ? '9+' : unreadNotificationsCount}
+                  </Text>
+                </View>
+              ) : (
+                <View
+                  style={{
+                    position: 'absolute',
+                    top: 5,
+                    right: 5,
+                    width: 8,
+                    height: 8,
+                    borderRadius: 4,
+                    backgroundColor: colors.danger,
+                    borderWidth: 1.5,
+                    borderColor: colors.bg,
+                  }}
+                />
+              )
+            ) : null}
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => router.push('/(app)/more' as any)}
             activeOpacity={0.8}
             accessibilityRole="button"
-            accessibilityLabel={t('Account & quick actions')}
+            accessibilityLabel={t('Open More & Profile Hub')}
             style={{
               width: 36,
               height: 36,
@@ -370,6 +512,42 @@ export default function AppShellLayout() {
           </TouchableOpacity>
         </View>
       </View>
+
+      {/* Incoming Chat Message Banner (WhatsApp-style in-app alert) */}
+      {incomingToast ? (
+        <TouchableOpacity
+          activeOpacity={0.9}
+          onPress={() => {
+            const targetId = incomingToast.senderId;
+            dismissIncomingToast();
+            router.push(`/(app)/shared/chat?userId=${encodeURIComponent(targetId)}` as any);
+          }}
+          style={{
+            backgroundColor: '#065F46',
+            paddingHorizontal: 14,
+            paddingVertical: 10,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 10,
+            borderBottomWidth: 1,
+            borderBottomColor: 'rgba(255,255,255,0.2)',
+          }}
+        >
+          <MessageCircle size={17} color="#FFFFFF" />
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#FFFFFF' }} numberOfLines={1}>
+              {incomingToast.senderName}
+            </Text>
+            <Text style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.9)' }} numberOfLines={1}>
+              {incomingToast.text}
+            </Text>
+          </View>
+          <Text style={{ fontSize: 11, fontWeight: '800', color: '#A7F3D0' }}>{t('Reply')}</Text>
+          <TouchableOpacity onPress={dismissIncomingToast} style={{ padding: 2 }}>
+            <X size={15} color="#FFFFFF" />
+          </TouchableOpacity>
+        </TouchableOpacity>
+      ) : null}
 
       {/* Top Server-Pushed Action Banners (Updates & Admin Announcements) */}
       {(updateAvailable && latestRelease && (mustUpdate || Number(bannerDismissedReleaseCode) !== Number(latestRelease.version_code))) ||
@@ -583,20 +761,17 @@ export default function AppShellLayout() {
         </View>
       ) : null}
 
-      {/* Hidden controller for Language modal triggered cleanly outside Profile Menu */}
-      <LanguageSwitcher open={languageModalOpen} onOpenChange={setLanguageModalOpen} hideTrigger />
-
-      {/* Profile Avatar Dropdown Menu */}
+      {/* Dedicated Notifications Inbox Modal */}
       <Modal
-        visible={profileMenuOpen}
+        visible={notificationsOpen}
         transparent
         animationType="fade"
         statusBarTranslucent
-        onRequestClose={() => setProfileMenuOpen(false)}
+        onRequestClose={() => setNotificationsOpen(false)}
       >
         <Pressable
-          style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.42)' }}
-          onPress={() => setProfileMenuOpen(false)}
+          style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-start' }}
+          onPress={() => setNotificationsOpen(false)}
         >
           <Pressable
             onPress={(e) => e.stopPropagation()}
@@ -605,223 +780,256 @@ export default function AppShellLayout() {
               top: Math.max(insets.top, 8) + 54,
               right: isRTL ? undefined : 14,
               left: isRTL ? 14 : undefined,
-              width: 288,
+              width: 332,
               maxHeight: '78%',
               backgroundColor: colors.card,
               borderRadius: 16,
               borderWidth: 1,
               borderColor: colors.border,
               shadowColor: '#000',
-              shadowOpacity: 0.2,
-              shadowRadius: 14,
+              shadowOpacity: 0.22,
+              shadowRadius: 16,
               shadowOffset: { width: 0, height: 6 },
-              elevation: 10,
+              elevation: 12,
               overflow: 'hidden',
             }}
           >
-            <ScrollView bounces={false} showsVerticalScrollIndicator={false}>
-              {/* Identity Header */}
-              <View
-                style={{
-                  paddingHorizontal: 14,
-                  paddingVertical: 12,
-                  borderBottomWidth: 1,
-                  borderBottomColor: colors.border,
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 10,
-                }}
-              >
-                <View
-                  style={{
-                    width: 40,
-                    height: 40,
-                    borderRadius: 20,
-                    backgroundColor: colors.primary,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    overflow: 'hidden',
-                  }}
-                >
-                  {avatarUrl ? (
-                    <Image source={{ uri: avatarUrl }} style={{ width: 40, height: 40 }} />
-                  ) : (
-                    <Text style={{ fontSize: 14, fontWeight: '800', color: colors.primaryText }}>
-                      {getUserInitials()}
-                    </Text>
-                  )}
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontSize: 14, fontWeight: '700', color: colors.text }} numberOfLines={1}>
-                    {user?.first_name} {user?.last_name}
-                  </Text>
-                  <Text style={{ fontSize: 11.5, color: colors.textMuted }} numberOfLines={1}>
-                    {t(role)} • {user?.tenant_name || 'SAR Software'}
-                  </Text>
-                </View>
-              </View>
-
-              {/* Quick Workspace & Collaboration Shortcuts */}
-              <View style={{ paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.border }}>
-                {!isSuperadmin ? (
-                  <TouchableOpacity
-                    activeOpacity={0.75}
-                    onPress={() => navigateFromProfileMenu('/(auth)/select-app')}
-                    style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 10 }}
+            {/* Header */}
+            <View
+              style={{
+                paddingHorizontal: 14,
+                paddingVertical: 12,
+                borderBottomWidth: 1,
+                borderBottomColor: colors.border,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <BellRing size={17} color={colors.accent} />
+                <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text }}>
+                  {t('Notifications')}
+                </Text>
+                {unreadNotificationsCount > 0 ? (
+                  <View
+                    style={{
+                      paddingHorizontal: 7,
+                      paddingVertical: 2,
+                      borderRadius: 999,
+                      backgroundColor: colors.dangerBg,
+                    }}
                   >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                      <Grid size={16} color={colors.accent} />
-                      <Text style={{ fontSize: 13.5, fontWeight: '600', color: colors.text }}>
-                        {t('Switch App / Workspace')}
-                      </Text>
-                    </View>
-                    <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textSubtle }}>
-                      {resolvedApp.toUpperCase()}
+                    <Text style={{ fontSize: 10.5, fontWeight: '800', color: colors.danger }}>
+                      {unreadNotificationsCount} {t('New')}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                {unreadNotificationsCount > 0 ? (
+                  <TouchableOpacity
+                    onPress={() => void handleMarkAllNotificationsRead()}
+                    activeOpacity={0.75}
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
+                  >
+                    <CheckCheck size={14} color={colors.accent} />
+                    <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.accent }}>
+                      {t('Mark read')}
                     </Text>
                   </TouchableOpacity>
                 ) : null}
-
                 <TouchableOpacity
-                  activeOpacity={0.75}
-                  onPress={() => navigateFromProfileMenu('/(app)/shared/tracking-map')}
-                  style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 10 }}
+                  onPress={() => setNotificationsOpen(false)}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 >
-                  <MapPin size={16} color={colors.success} />
-                  <Text style={{ fontSize: 13.5, fontWeight: '600', color: colors.text }}>
-                    {t('Live Location Map')}
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  activeOpacity={0.75}
-                  onPress={() => navigateFromProfileMenu('/(app)/shared/chat')}
-                  style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 10 }}
-                >
-                  <MessageCircle size={16} color={colors.text} />
-                  <Text style={{ fontSize: 13.5, fontWeight: '600', color: colors.text }}>
-                    {t('Team Chat')}
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  activeOpacity={0.75}
-                  onPress={() => navigateFromProfileMenu('/(app)/shared/meetings')}
-                  style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 10 }}
-                >
-                  <Video size={16} color={colors.text} />
-                  <Text style={{ fontSize: 13.5, fontWeight: '600', color: colors.text }}>
-                    {t('Video Meetings')}
-                  </Text>
+                  <X size={18} color={colors.textMuted} />
                 </TouchableOpacity>
               </View>
+            </View>
 
-              {/* Language & Theme Preferences */}
-              <View style={{ paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+            <ScrollView bounces={false} showsVerticalScrollIndicator={false}>
+              {/* Priority Action Alerts (App Update / Due Work Update / Admin Notices) */}
+              {updateAvailable && latestRelease ? (
                 <TouchableOpacity
-                  activeOpacity={0.75}
-                  onPress={() => setMode(colors.isDark ? 'light' : 'dark')}
-                  style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 10 }}
-                >
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                    {colors.isDark ? <Sun size={16} color={colors.warning} /> : <Moon size={16} color={colors.textMuted} />}
-                    <Text style={{ fontSize: 13.5, fontWeight: '600', color: colors.text }}>
-                      {t('Appearance')}
-                    </Text>
-                  </View>
-                  <View
-                    style={{
-                      paddingHorizontal: 8,
-                      paddingVertical: 3,
-                      borderRadius: 6,
-                      backgroundColor: colors.cardMuted,
-                      borderWidth: 1,
-                      borderColor: colors.border,
-                    }}
-                  >
-                    <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textMuted }}>
-                      {colors.isDark ? t('Dark') : t('Light')}
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  activeOpacity={0.75}
+                  activeOpacity={0.8}
                   onPress={() => {
-                    setProfileMenuOpen(false);
-                    setLanguageModalOpen(true);
-                  }}
-                  style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 10 }}
-                >
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                    <Globe size={16} color={colors.accent} />
-                    <Text style={{ fontSize: 13.5, fontWeight: '600', color: colors.text }}>
-                      {t('Language')}
-                    </Text>
-                  </View>
-                  <View
-                    style={{
-                      paddingHorizontal: 8,
-                      paddingVertical: 3,
-                      borderRadius: 6,
-                      backgroundColor: colors.accentBg,
-                      borderWidth: 1,
-                      borderColor: colors.accentBorder,
-                    }}
-                  >
-                    <Text style={{ fontSize: 11, fontWeight: '700', color: colors.accent }}>
-                      {languageInfo.shortCode} • {languageInfo.nativeName}
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-              </View>
-
-              {/* Settings, App Updates & Log Out */}
-              <View style={{ paddingVertical: 6 }}>
-                <TouchableOpacity
-                  activeOpacity={0.75}
-                  onPress={() => navigateFromProfileMenu('/(app)/shared/settings')}
-                  style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 10 }}
-                >
-                  <SettingsIcon size={16} color={colors.textMuted} />
-                  <Text style={{ fontSize: 13.5, fontWeight: '600', color: colors.text }}>
-                    {t('Profile & Settings')}
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  activeOpacity={0.75}
-                  onPress={() => {
-                    setProfileMenuOpen(false);
+                    setNotificationsOpen(false);
                     openUpdateModal();
                   }}
-                  style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 10 }}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 10,
+                    paddingHorizontal: 14,
+                    paddingVertical: 11,
+                    backgroundColor: mustUpdate ? colors.dangerBg : colors.accentBg,
+                    borderBottomWidth: 1,
+                    borderBottomColor: colors.borderSubtle,
+                  }}
                 >
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                    <Download size={16} color={updateAvailable ? colors.warning : colors.textMuted} />
-                    <Text style={{ fontSize: 13.5, fontWeight: '600', color: colors.text }}>
-                      {t('App Updates')}
+                  <Download size={16} color={mustUpdate ? colors.danger : colors.accent} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 12.5, fontWeight: '800', color: colors.text }}>
+                      {mustUpdate ? t('Required App Update') : t('App Update Available')} (v{latestRelease.version_name})
+                    </Text>
+                    <Text style={{ fontSize: 11, color: colors.textMuted }} numberOfLines={1}>
+                      {t('Tap to download and install the latest build')}
                     </Text>
                   </View>
-                  <Text style={{ fontSize: 11, fontWeight: '700', color: updateAvailable ? colors.warning : colors.textSubtle }}>
-                    {updateAvailable && latestRelease ? `v${latestRelease.version_name}` : `v${installedVersionName}`}
-                  </Text>
+                  <ChevronRight size={15} color={colors.textSubtle} />
                 </TouchableOpacity>
+              ) : null}
 
+              {workUpdateStatus?.is_due && workUpdateStatus?.enabled && workUpdateStatus?.is_applicable ? (
                 <TouchableOpacity
-                  activeOpacity={0.75}
-                  onPress={async () => {
-                    setProfileMenuOpen(false);
-                    await logout();
-                    router.replace('/(auth)/login');
+                  activeOpacity={0.8}
+                  onPress={() => {
+                    setNotificationsOpen(false);
+                    router.push('/(app)/hrms/work-updates?compose=1' as any);
                   }}
-                  style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 10 }}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 10,
+                    paddingHorizontal: 14,
+                    paddingVertical: 11,
+                    backgroundColor: colors.warningBg,
+                    borderBottomWidth: 1,
+                    borderBottomColor: colors.borderSubtle,
+                  }}
                 >
-                  <LogOut size={16} color={colors.danger} />
-                  <Text style={{ fontSize: 13.5, fontWeight: '700', color: colors.danger }}>
-                    {t('Log Out')}
-                  </Text>
+                  <Clock size={16} color={colors.warning} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 12.5, fontWeight: '800', color: colors.text }}>
+                      {t('Work Update Due')}
+                    </Text>
+                    <Text style={{ fontSize: 11, color: colors.textMuted }} numberOfLines={1}>
+                      {t('Tap to submit your scheduled progress update')}
+                    </Text>
+                  </View>
+                  <ChevronRight size={15} color={colors.textSubtle} />
                 </TouchableOpacity>
-              </View>
+              ) : null}
+
+              {backendNotices.map((notice) => (
+                <View
+                  key={`notice-${notice.id}`}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'flex-start',
+                    gap: 10,
+                    paddingHorizontal: 14,
+                    paddingVertical: 11,
+                    backgroundColor: colors.infoBg,
+                    borderBottomWidth: 1,
+                    borderBottomColor: colors.borderSubtle,
+                  }}
+                >
+                  <Info size={16} color={colors.info} style={{ marginTop: 2 }} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 12.5, fontWeight: '800', color: colors.text }}>
+                      {notice.title}
+                    </Text>
+                    {notice.message ? (
+                      <Text style={{ fontSize: 11.5, color: colors.textMuted, marginTop: 2 }}>
+                        {notice.message}
+                      </Text>
+                    ) : null}
+                  </View>
+                </View>
+              ))}
+
+              {/* Real Notification Feed */}
+              {loadingNotifications && notifications.length === 0 ? (
+                <View style={{ padding: 28, alignItems: 'center', gap: 8 }}>
+                  <ActivityIndicator size="small" color={colors.accent} />
+                  <Text style={{ fontSize: 12, color: colors.textMuted }}>{t('Loading notifications...')}</Text>
+                </View>
+              ) : notifications.length === 0 && !updateAvailable && backendNotices.length === 0 && !(workUpdateStatus?.is_due && workUpdateStatus?.enabled && workUpdateStatus?.is_applicable) ? (
+                <View style={{ padding: 28, alignItems: 'center', gap: 6 }}>
+                  <CheckCircle2 size={24} color={colors.success} />
+                  <Text style={{ fontSize: 13.5, fontWeight: '700', color: colors.text }}>
+                    {t('All caught up!')}
+                  </Text>
+                  <Text style={{ fontSize: 12, color: colors.textMuted, textAlign: 'center' }}>
+                    {t('Attendance alerts, approvals, and announcements will appear here.')}
+                  </Text>
+                </View>
+              ) : (
+                notifications.map((item) => {
+                  const isUnread = !Number(item.is_read);
+                  const isMissed = item.type === 'attendance_missed';
+                  const isPunch = item.type === 'attendance_punch';
+                  const iconColor = isMissed ? colors.danger : isPunch ? colors.accent : colors.info;
+                  return (
+                    <TouchableOpacity
+                      key={`notif-${item.id}`}
+                      activeOpacity={0.78}
+                      onPress={() => void handleOpenNotification(item)}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'flex-start',
+                        gap: 10,
+                        paddingHorizontal: 14,
+                        paddingVertical: 11,
+                        backgroundColor: isUnread ? colors.accentBg : colors.card,
+                        borderBottomWidth: 1,
+                        borderBottomColor: colors.borderSubtle,
+                      }}
+                    >
+                      <View
+                        style={{
+                          width: 30,
+                          height: 30,
+                          borderRadius: 15,
+                          backgroundColor: isMissed ? colors.dangerBg : colors.cardMuted,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          marginTop: 1,
+                        }}
+                      >
+                        {isMissed ? (
+                          <AlertTriangle size={14} color={colors.danger} />
+                        ) : isPunch ? (
+                          <Clock size={14} color={colors.accent} />
+                        ) : (
+                          <Bell size={14} color={iconColor} />
+                        )}
+                      </View>
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                          <Text
+                            style={{
+                              fontSize: 13,
+                              fontWeight: isUnread ? '800' : '600',
+                              color: colors.text,
+                              flex: 1,
+                            }}
+                            numberOfLines={1}
+                          >
+                            {item.title}
+                          </Text>
+                          {isUnread ? (
+                            <View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: colors.accent }} />
+                          ) : null}
+                        </View>
+                        {item.message ? (
+                          <Text style={{ fontSize: 12, color: colors.textMuted, lineHeight: 16 }} numberOfLines={3}>
+                            {item.message}
+                          </Text>
+                        ) : null}
+                        {item.created_at ? (
+                          <Text style={{ fontSize: 10.5, color: colors.textSubtle, marginTop: 2 }}>
+                            {String(item.created_at).slice(0, 16).replace('T', ' ')}
+                          </Text>
+                        ) : null}
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })
+              )}
             </ScrollView>
           </Pressable>
         </Pressable>
@@ -871,6 +1079,8 @@ export default function AppShellLayout() {
           emitLeadSaved();
         }}
       />
+
+      <CallModal />
 
       {/* Stitch 5-Tab Bottom Navigation Dock */}
       <View

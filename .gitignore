@@ -1,3 +1,9 @@
 sync_db_prod.php
 sync_db.php
 testsprite_tests\tmp\config.json
+
+api/config/firebase-service-account.json
+release/api/config/firebase-service-account.json
+api/api_log.txt
+release/api/api_log.txt
+mobile/android/app/google-services.json

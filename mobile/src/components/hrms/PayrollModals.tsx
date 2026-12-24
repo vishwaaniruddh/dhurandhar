@@ -6,7 +6,7 @@ import {
   TouchableOpacity,
   Switch,
 } from 'react-native';
-import { X, Calculator, Plus, Trash2, Check, FileText, Share2 } from 'lucide-react-native';
+import { X, Calculator, Plus, Trash2, Check, FileText, Share2, History } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { apiFetch } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
@@ -50,6 +50,9 @@ export const SalaryPackageModal: React.FC<{
   const [rows, setRows] = useState<{ code: string; name: string; type: 'Earning' | 'Deduction'; amount: string; component_id?: number }[]>([]);
   const [customName, setCustomName] = useState('');
   const [customType, setCustomType] = useState<'Earning' | 'Deduction'>('Earning');
+  const [effectiveDate, setEffectiveDate] = useState(new Date().toISOString().split('T')[0]);
+  const [revisionType, setRevisionType] = useState<'Appraisal' | 'Promotion' | 'Initial Setup' | 'Correction'>('Appraisal');
+  const [revisionReason, setRevisionReason] = useState('');
   const [simulating, setSimulating] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -86,6 +89,9 @@ export const SalaryPackageModal: React.FC<{
     if (structure) {
       setEmployeeId(String(structure.employee_id || ''));
       setTemplateId(structure.template_id ? String(structure.template_id) : '');
+      setEffectiveDate(new Date().toISOString().split('T')[0]);
+      setRevisionType('Appraisal');
+      setRevisionReason('');
       const ann = Number(structure.ctc_annual || (structure.net_salary || 0) * 12);
       const mo = Number(structure.ctc_monthly || (ann > 0 ? Math.round(ann / 12) : 0));
       setCtcAnnual(String(ann));
@@ -124,6 +130,9 @@ export const SalaryPackageModal: React.FC<{
       setEmployeeId(employees[0]?.id ? String(employees[0].id) : '');
       const firstTpl = templates[0]?.id ? String(templates[0].id) : '';
       setTemplateId(firstTpl);
+      setEffectiveDate(new Date().toISOString().split('T')[0]);
+      setRevisionType('Initial Setup');
+      setRevisionReason('');
       setCtcAnnual('600000');
       setCtcMonthly('50000');
       setRows([]);
@@ -173,6 +182,9 @@ export const SalaryPackageModal: React.FC<{
           tax_deduction: findVal('TAX') || findVal('TDS') || findVal('PT'),
           other_deductions: 0,
           net_salary: netPay,
+          effective_date: effectiveDate.trim(),
+          revision_type: revisionType,
+          revision_reason: revisionReason.trim(),
         }),
       });
       if (res.success) {
@@ -337,6 +349,33 @@ export const SalaryPackageModal: React.FC<{
               <Text style={{ fontSize: 14, fontWeight: '800', color: colors.success }}>
                 {_t("Monthly Net Take-Home:")} {formatMoneyExact(netPay, currency)}
               </Text>
+            </Card>
+
+            <Card style={{ backgroundColor: colors.cardMuted, gap: 8 }}>
+              <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textMuted }}>{_t("REVISION AUDIT TRAIL")}</Text>
+              <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+                {(['Appraisal', 'Promotion', 'Initial Setup', 'Correction'] as const).map((rt) => (
+                  <Button
+                    key={rt}
+                    title={rt}
+                    variant={revisionType === rt ? 'primary' : 'outline'}
+                    style={{ height: 28, paddingHorizontal: 10 }}
+                    onPress={() => setRevisionType(rt)}
+                  />
+                ))}
+              </View>
+              <FieldInput
+                label={_t("Effective Date (YYYY-MM-DD)")}
+                value={effectiveDate}
+                onChangeText={setEffectiveDate}
+                placeholder="2026-12-16"
+              />
+              <FieldInput
+                label={_t("Revision Note / Reason")}
+                value={revisionReason}
+                onChangeText={setRevisionReason}
+                placeholder={_t("e.g., Annual increment")}
+              />
             </Card>
 
             <Button title={_t("Save Salary Package")} loading={saving} onPress={handleSave} />
@@ -762,6 +801,15 @@ export const PayslipDetailModal: React.FC<{
               {slip.paid_on ? (
                 <Text style={{ fontSize: 11, fontWeight: '700', color: colors.success }}>{_t("Paid on:")} {slip.paid_on}</Text>
               ) : null}
+              {Number(slip.total_days || 0) > 0 ? (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
+                  <Badge label={`${Number(slip.paid_days || 0)}/${Number(slip.total_days || 0)} ${_t("Paid Days")}`} tone="info" />
+                  <Badge label={`P:${Number(slip.present_days || 0)} · PL:${Number(slip.paid_leave_days || 0)} · Hol:${Number(slip.holiday_days || 0)}`} tone="neutral" />
+                  {Number(slip.lop_days || 0) > 0 ? (
+                    <Badge label={`${_t("LOP:")} ${Number(slip.lop_days)}d (-${formatMoneyExact(slip.lop_deduction, currency)})`} tone="danger" />
+                  ) : null}
+                </View>
+              ) : null}
             </Card>
 
             {loading ? (
@@ -835,6 +883,90 @@ export const PayslipDetailModal: React.FC<{
             </View>
           </ScrollView>
         </Card>
+    </KeyboardModal>
+  );
+};
+
+export const SalaryRevisionHistoryModal: React.FC<{
+  visible: boolean;
+  employeeId?: number | null;
+  employeeName: string;
+  onClose: () => void;
+}> = ({ visible, employeeId, employeeName, onClose }) => {
+  const { t: _t } = useI18n();
+  const { user } = useAuth();
+  const { colors } = useTheme();
+  const currency = user?.currency_symbol || '₹';
+  const [loading, setLoading] = useState(true);
+  const [rows, setRows] = useState<any[]>([]);
+
+  useEffect(() => {
+    if (!visible) return;
+    setLoading(true);
+    const url = employeeId ? `/hrms/payroll?action=revisions&employee_id=${employeeId}` : `/hrms/payroll?action=revisions&ess=1`;
+    apiFetch(url)
+      .then((res) => {
+        if (res.success && Array.isArray(res.data)) setRows(res.data);
+        else setRows([]);
+      })
+      .catch(() => setRows([]))
+      .finally(() => setLoading(false));
+  }, [visible, employeeId]);
+
+  return (
+    <KeyboardModal visible={visible} onRequestClose={onClose}>
+      <Card style={{ borderBottomLeftRadius: 0, borderBottomRightRadius: 0, maxHeight: '88%', paddingBottom: 24, gap: 10 }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+            <History size={17} color={colors.accent} />
+            <Text style={{ fontSize: 15.5, fontWeight: '800', color: colors.text }} numberOfLines={1}>
+              {employeeName} • {_t("Revisions")}
+            </Text>
+          </View>
+          <TouchableOpacity onPress={onClose}>
+            <X size={20} color={colors.textMuted} />
+          </TouchableOpacity>
+        </View>
+
+        <ScrollView contentContainerStyle={{ gap: 8 }}>
+          {loading ? (
+            <Text style={{ textAlign: 'center', color: colors.textMuted, paddingVertical: 18, fontSize: 12 }}>
+              {_t("Loading revision history...")}
+            </Text>
+          ) : rows.length === 0 ? (
+            <Card style={{ backgroundColor: colors.cardMuted }}>
+              <Text style={{ textAlign: 'center', color: colors.textMuted, paddingVertical: 14, fontSize: 12 }}>
+                {_t("No salary revisions logged yet.")}
+              </Text>
+            </Card>
+          ) : (
+            rows.map((rev) => {
+              const diff = Number(rev.increment_amount || 0);
+              const pct = Number(rev.increment_percent || 0);
+              return (
+                <Card key={String(rev.id)} style={{ backgroundColor: colors.cardMuted, gap: 4 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                    <Badge label={rev.revision_type} tone="info" />
+                    <Text style={{ fontSize: 11, color: colors.textMuted }}>{rev.effective_date}</Text>
+                  </View>
+                  <Text style={{ fontSize: 13.5, fontWeight: '800', color: colors.text }}>
+                    {formatMoneyExact(rev.new_ctc_annual, currency)}/yr ({formatMoneyExact(rev.new_monthly_net, currency)}/mo)
+                  </Text>
+                  {Number(rev.previous_ctc_annual || 0) > 0 ? (
+                    <Text style={{ fontSize: 11.5, fontWeight: '700', color: diff >= 0 ? colors.success : colors.danger }}>
+                      {diff >= 0 ? '+' : ''}{pct.toFixed(1)}% ({diff >= 0 ? '+' : ''}{formatMoneyExact(diff, currency)} vs {formatMoneyExact(rev.previous_ctc_annual, currency)})
+                    </Text>
+                  ) : null}
+                  {rev.reason ? (
+                    <Text style={{ fontSize: 11, color: colors.textMuted }}>{rev.reason}</Text>
+                  ) : null}
+                </Card>
+              );
+            })
+          )}
+        </ScrollView>
+        <Button title={_t("Close")} variant="outline" onPress={onClose} />
+      </Card>
     </KeyboardModal>
   );
 };

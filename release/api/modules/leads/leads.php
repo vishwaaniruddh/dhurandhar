@@ -8,6 +8,7 @@ require_once __DIR__ . '/../../core/timeline_helper.php';
 require_once __DIR__ . '/../../core/pipeline_state_machine.php';
 require_once __DIR__ . '/../../core/territory_helper.php';
 require_once __DIR__ . '/../../core/approval_helper.php';
+require_once __DIR__ . '/../../core/crm_team_helper.php';
 require_once __DIR__ . '/workflow_engine.php';
 require_once __DIR__ . '/delegation_engine.php';
 
@@ -120,7 +121,7 @@ function enrichLeadsWithTags(&$leads, $tenant_id, $pdo) {
     $accMapStmt->execute([$tenant_id]);
     $allAccounts = $accMapStmt->fetchAll(PDO::FETCH_KEY_PAIR) ?: [];
 
-    // Activity map for last activity timestamp and total count
+    // Activity map for last activity timestamp, total count, and latest touchpoint preview
     $actMapStmt = $pdo->prepare("
         SELECT lead_id, MAX(logged_at) AS last_activity_at, COUNT(*) AS act_count
         FROM lead_activities
@@ -133,13 +134,73 @@ function enrichLeadsWithTags(&$leads, $tenant_id, $pdo) {
         $allActivities[intval($row['lead_id'])] = $row;
     }
 
+    $latestActByLead = [];
+    try {
+        $latActStmt = $pdo->prepare("
+            SELECT a.lead_id, a.activity_type, a.agent_name, a.details, a.logged_at
+            FROM lead_activities a
+            INNER JOIN (
+                SELECT lead_id, MAX(id) AS max_id
+                FROM lead_activities
+                WHERE tenant_id = ?
+                GROUP BY lead_id
+            ) m ON a.id = m.max_id
+            WHERE a.tenant_id = ?
+        ");
+        $latActStmt->execute([$tenant_id, $tenant_id]);
+        while ($lr = $latActStmt->fetch(PDO::FETCH_ASSOC)) {
+            $latestActByLead[intval($lr['lead_id'])] = $lr;
+        }
+    } catch (\Throwable $e) {}
+
+    $openTasksByLead = [];
+    try {
+        $tskStmt = $pdo->prepare("
+            SELECT lead_id, COUNT(*) AS open_cnt, MIN(due_date) AS next_due
+            FROM tasks
+            WHERE tenant_id = ? AND lead_id IS NOT NULL AND status != 'Completed'
+            GROUP BY lead_id
+        ");
+        $tskStmt->execute([$tenant_id]);
+        while ($tr = $tskStmt->fetch(PDO::FETCH_ASSOC)) {
+            $openTasksByLead[intval($tr['lead_id'])] = $tr;
+        }
+    } catch (\Throwable $e) {}
+
+    $visitsByLead = [];
+    try {
+        $visStmt = $pdo->prepare("
+            SELECT lead_id, COUNT(*) AS visit_cnt, MAX(checkin_at) AS last_visit_at
+            FROM crm_visits
+            WHERE tenant_id = ? AND lead_id IS NOT NULL
+            GROUP BY lead_id
+        ");
+        $visStmt->execute([$tenant_id]);
+        while ($vr = $visStmt->fetch(PDO::FETCH_ASSOC)) {
+            $visitsByLead[intval($vr['lead_id'])] = $vr;
+        }
+    } catch (\Throwable $e) {}
+
     $now = time();
     foreach ($leads as &$ld) {
         $leadId = intval($ld['id']);
         $actInfo = $allActivities[$leadId] ?? null;
+        $latestAct = $latestActByLead[$leadId] ?? null;
+        $tskInfo = $openTasksByLead[$leadId] ?? null;
+        $visInfo = $visitsByLead[$leadId] ?? null;
+
         $lastAct = $actInfo['last_activity_at'] ?? $ld['updated_at'] ?? $ld['created_at'];
+        if (!empty($visInfo['last_visit_at']) && (!$lastAct || strtotime($visInfo['last_visit_at']) > strtotime($lastAct))) {
+            $lastAct = $visInfo['last_visit_at'];
+        }
         $ld['last_activity_at'] = $lastAct;
         $ld['activities_count'] = intval($actInfo['act_count'] ?? 0);
+        $ld['visits_count'] = intval($visInfo['visit_cnt'] ?? 0);
+        $ld['open_tasks_count'] = intval($tskInfo['open_cnt'] ?? 0);
+        $ld['next_followup_date'] = $tskInfo['next_due'] ?? null;
+        $ld['last_activity_type'] = $latestAct['activity_type'] ?? null;
+        $ld['last_activity_by'] = $latestAct['agent_name'] ?? null;
+        $ld['last_activity_summary'] = !empty($latestAct['details']) ? mb_substr(trim((string)$latestAct['details']), 0, 120) : null;
 
         if ($lastAct) {
             $lastTime = strtotime($lastAct);
@@ -558,12 +619,20 @@ switch ($method) {
             $conditions = ["is_deleted = 0", "tenant_id = ?"];
             $params = [$tenant_id];
 
-            // RBAC: Sales Associates only see their own assigned leads
+            // RBAC: Sales Associates see their own assigned leads + leads of any associates reporting to them
             if ($isSA) {
-                $conditions[] = "(agent = ? OR agent = ? OR (delegation_status = 'Pending' AND agent = ?))";
-                $params[] = $userFullName;
-                $params[] = $user['first_name'];
-                $params[] = $userFullName;
+                $teamScope = getCrmTeamAccessScope($pdo, $tenant_id, $user);
+                $allowedFullNames = $teamScope['visible_names'];
+                if (!empty($allowedFullNames)) {
+                    $ph = implode(',', array_fill(0, count($allowedFullNames), '?'));
+                    $conditions[] = "(agent IN ($ph) OR agent = ?)";
+                    $params = array_merge($params, $allowedFullNames, [$user['first_name']]);
+                } else {
+                    $conditions[] = "(agent = ? OR agent = ? OR (delegation_status = 'Pending' AND agent = ?))";
+                    $params[] = $userFullName;
+                    $params[] = $user['first_name'];
+                    $params[] = $userFullName;
+                }
             } elseif (!empty($_GET['agent'])) {
                 // Admin/Manager filter by agent
                 $conditions[] = "agent = ?";
@@ -1898,22 +1967,40 @@ switch ($method) {
                     'value' => $value
                 ], $tenant_id, $pdo);
 
-                // In-App Notification: Notify assigned agent
+                // In-App & Push Notification: Notify assigned agent + leadership on unassigned/new SA leads
+                $creatorId = intval($user['id'] ?? 0);
+                $assignedUid = 0;
                 if ($agent && $agent !== 'Unassigned') {
-                    $targetUid = findUserIdByAgentName($pdo, $tenant_id, $agent);
-                    if ($targetUid) {
+                    $assignedUid = intval(findUserIdByAgentName($pdo, $tenant_id, $agent) ?: 0);
+                    if ($assignedUid > 0) {
                         emitInAppNotification(
                             $pdo,
                             $tenant_id,
-                            $targetUid,
+                            $assignedUid,
                             'lead_assigned',
                             'New Lead Assigned: ' . $name,
-                            "{$userFullName} assigned lead '{$name}' (Value: \${$value}) to you.",
+                            "{$userFullName} assigned lead '{$name}' (Value: " . number_format(floatval($value), 0) . ") to you.",
                             "/feature/leads/leads?lead_id={$id}",
                             'lead',
                             $id
                         );
                     }
+                }
+                if ($isSA || $assignedUid <= 0) {
+                    emitNotificationToRoles(
+                        $pdo,
+                        $tenant_id,
+                        ['Admin', 'Manager'],
+                        'lead_assigned',
+                        $assignedUid > 0 ? ('New Lead Added: ' . $name) : ('Unassigned New Lead: ' . $name),
+                        $assignedUid > 0
+                            ? "{$userFullName} added lead '{$name}' (Source: {$source}, Value: " . number_format(floatval($value), 0) . ")."
+                            : "New unassigned lead '{$name}' created by {$userFullName} via {$source}.",
+                        "/feature/leads/leads?lead_id={$id}",
+                        'lead',
+                        $id,
+                        $assignedUid > 0 ? $assignedUid : $creatorId
+                    );
                 }
 
                 http_response_code(201);
@@ -2110,16 +2197,46 @@ switch ($method) {
                             }
                         }
 
-                        // Phase 3: Trigger-based email automation when deal reaches Closed-Won
-                        if ($data['status'] === 'Closed-Won') {
+                        // Phase 3: Trigger-based automation & Sales leadership push when deal reaches Closed-Won / Closed-Lost
+                        $newStatusLower = strtolower(trim((string)$data['status']));
+                        if ($data['status'] === 'Closed-Won' || $newStatusLower === 'won') {
                             $leadWonData = $existingLead;
-                            $leadWonData['status'] = 'Closed-Won';
+                            $leadWonData['status'] = $data['status'];
                             if (isset($data['name'])) $leadWonData['name'] = $data['name'];
                             if (isset($data['email'])) $leadWonData['email'] = $data['email'];
                             if (isset($data['agent'])) $leadWonData['agent'] = $data['agent'];
                             if (isset($data['value'])) $leadWonData['value'] = $data['value'];
 
                             dispatchWorkflowTriggerEmail('lead_won', $leadWonData, $tenant_id, $pdo);
+
+                            $wonTitle = 'Deal Won: ' . ($leadWonData['name'] ?? 'Lead #' . $leadId);
+                            $wonValue = number_format(floatval($leadWonData['value'] ?? 0), 0);
+                            $wonOwner = $leadWonData['agent'] ?: $userFullName;
+                            emitNotificationToRoles(
+                                $pdo,
+                                $tenant_id,
+                                ['Admin', 'Manager'],
+                                'stage_change',
+                                $wonTitle,
+                                "Closed-Won deal worth {$wonValue} closed by {$wonOwner}.",
+                                "/feature/leads/sales",
+                                'lead',
+                                $leadId
+                            );
+                        } elseif ($data['status'] === 'Closed-Lost' || $newStatusLower === 'lost') {
+                            $lostName = $data['name'] ?? $existingLead['name'];
+                            emitNotificationToRoles(
+                                $pdo,
+                                $tenant_id,
+                                ['Admin', 'Manager'],
+                                'stage_change',
+                                'Deal Marked Lost: ' . $lostName,
+                                "'{$lostName}' was moved to {$data['status']} by {$userFullName}.",
+                                "/feature/leads/pipeline",
+                                'lead',
+                                $leadId,
+                                intval($user['id'] ?? 0)
+                            );
                         }
                     }
 

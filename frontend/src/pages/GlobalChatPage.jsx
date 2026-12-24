@@ -5,7 +5,7 @@ import {
   FileText, Image as ImageIcon, Phone, Video as VideoIcon, 
   ChevronLeft, Smile, Mic, MoreVertical, CircleDashed, 
   MessageSquarePlus, Lock, Download, ExternalLink, ShieldCheck, 
-  Users, CheckCircle2, Copy
+  Users, CheckCircle2, Copy, Plus
 } from 'lucide-react';
 import { apiBaseUrl } from '../utils/env.js';
 import { useAuth } from '../context/AuthContext';
@@ -32,7 +32,7 @@ const GlobalChatPage = () => {
   const [activeChatUser, setActiveChatUser] = useState(null);
   const [messages, setMessages] = useState([]);
   const [messageText, setMessageText] = useState('');
-  const [attachment, setAttachment] = useState(null);
+  const [attachments, setAttachments] = useState([]);
   
   const [showInfoDrawer, setShowInfoDrawer] = useState(false);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
@@ -44,13 +44,31 @@ const GlobalChatPage = () => {
   
   const [partnerTyping, setPartnerTyping] = useState(false);
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
-  
+  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+
   const messagesEndRef = useRef(null);
   const fileInputRef = useRef(null);
   const photoInputRef = useRef(null);
   const textareaRef = useRef(null);
   const activeChatUserRef = useRef(activeChatUser);
   const typingTimeoutRef = useRef(null);
+  const partnerTypingTimeoutRef = useRef(null);
+  const contactsRef = useRef(contacts);
+  const sendingRef = useRef(false);
+  const mediaRecorderRef = useRef(null);
+  const voiceChunksRef = useRef([]);
+  const voiceTimerRef = useRef(null);
+
+  useEffect(() => {
+    contactsRef.current = contacts;
+  }, [contacts]);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
+      Notification.requestPermission().catch(() => {});
+    }
+  }, []);
 
   useEffect(() => {
     // Override .page-content layout while WhatsApp chat is open to occupy 100% full height
@@ -137,7 +155,7 @@ const GlobalChatPage = () => {
     if (activeChatUser) {
       fetchHistory(activeChatUser.id);
       // Mark read locally in contacts count
-      setContacts(prev => prev.map(c => c.id === activeChatUser.id ? { ...c, unread_count: 0 } : c));
+      setContacts(prev => prev.map(c => String(c.id) === String(activeChatUser.id) ? { ...c, unread_count: 0 } : c));
     }
   }, [activeChatUser]);
 
@@ -146,70 +164,75 @@ const GlobalChatPage = () => {
 
     const handleNewMessage = (message) => {
       const currentActiveUser = activeChatUserRef.current;
-      
-      // If the message is part of current active conversation
-      if (currentActiveUser && (message.sender_id === currentActiveUser.id || message.sender_id === currentUser?.id)) {
+      const myId = currentUser?.id != null ? String(currentUser.id) : '';
+      const senderId = String(message.sender_id);
+      const receiverId = String(message.receiver_id);
+      const isInActiveThread = currentActiveUser && (
+        (senderId === String(currentActiveUser.id) && receiverId === myId) ||
+        (senderId === myId && receiverId === String(currentActiveUser.id))
+      );
+
+      if (isInActiveThread) {
         setMessages(prev => {
-          if (prev.some(m => m.id === message.id)) return prev;
-          
-          const tempIndex = prev.findIndex(m => 
-            m.id.toString().startsWith('temp-') && 
-            m.message === message.message && 
-            m.sender_id === message.sender_id
+          if (prev.some(m => String(m.id) === String(message.id))) return prev;
+
+          const incomingText = (message.message || '').trim();
+          const incomingAtt = message.attachment_name || '';
+          const tempIndex = prev.findIndex(m =>
+            String(m.id).startsWith('temp-') &&
+            (m.message || '').trim() === incomingText &&
+            (m.attachment_name || '') === incomingAtt &&
+            String(m.sender_id) === senderId
           );
-          
+
           if (tempIndex !== -1) {
             return prev.map((m, idx) => idx === tempIndex ? message : m);
           }
           return [...prev, message];
         });
 
-        // Trigger mark_read request to PHP if incoming from partner
-        if (message.sender_id === currentActiveUser.id) {
+        if (senderId === String(currentActiveUser.id)) {
+          setPartnerTyping(false);
           fetch(`${apiBaseUrl}/chat?action=mark_read`, {
             method: 'POST',
-            headers: { 
+            headers: {
               'Content-Type': 'application/json',
-              'Authorization': `Bearer ${localStorage.getItem('crm_token')}` 
+              'Authorization': `Bearer ${localStorage.getItem('crm_token')}`
             },
             body: JSON.stringify({ sender_id: currentActiveUser.id })
           }).catch(err => console.warn('Failed to send read receipt:', err));
         }
-      } else {
-        // Increment unread count for contacts list
+      } else if (senderId !== myId) {
         setContacts(prev => prev.map(c => {
-          if (c.id === message.sender_id) {
+          if (String(c.id) === senderId) {
             return {
               ...c,
               unread_count: (c.unread_count || 0) + 1,
               last_message_time: message.created_at,
-              last_message: message.message
+              last_message: message.message || message.attachment_name
             };
           }
           return c;
         }));
       }
 
-      // Update last message time for sorting
-      setContacts(prev => {
-        return prev.map(c => {
-          if (c.id === message.sender_id || c.id === message.receiver_id) {
-            return {
-              ...c,
-              last_message_time: message.created_at,
-              last_message: message.message
-            };
-          }
-          return c;
-        });
-      });
+      setContacts(prev => prev.map(c => {
+        if (String(c.id) === senderId || String(c.id) === receiverId) {
+          return {
+            ...c,
+            last_message_time: message.created_at,
+            last_message: message.message || message.attachment_name
+          };
+        }
+        return c;
+      }));
     };
 
     const handleMessageRead = (data) => {
       const currentActiveUser = activeChatUserRef.current;
-      if (currentActiveUser && data.reader_id === currentActiveUser.id) {
+      if (currentActiveUser && String(data.reader_id) === String(currentActiveUser.id)) {
         setMessages(prev => prev.map(m => {
-          if (m.sender_id === currentUser?.id) {
+          if (String(m.sender_id) === String(currentUser?.id)) {
             return { ...m, is_read: 1 };
           }
           return m;
@@ -219,17 +242,23 @@ const GlobalChatPage = () => {
 
     const handleTyping = (data) => {
       const currentActiveUser = activeChatUserRef.current;
-      if (currentActiveUser && data.from === currentActiveUser.id) {
-        setPartnerTyping(data.isTyping);
+      if (currentActiveUser && String(data.from) === String(currentActiveUser.id)) {
+        setPartnerTyping(Boolean(data.isTyping));
+        if (partnerTypingTimeoutRef.current) clearTimeout(partnerTypingTimeoutRef.current);
+        if (data.isTyping) {
+          partnerTypingTimeoutRef.current = setTimeout(() => {
+            setPartnerTyping(false);
+          }, 4000);
+        }
       }
     };
 
     const handleUserOnline = (data) => {
-      setContacts(prev => prev.map(c => c.id === data.userId ? { ...c, isOnline: true } : c));
+      setContacts(prev => prev.map(c => String(c.id) === String(data.userId) ? { ...c, isOnline: true } : c));
     };
 
     const handleUserOffline = (data) => {
-      setContacts(prev => prev.map(c => c.id === data.userId ? { ...c, isOnline: false } : c));
+      setContacts(prev => prev.map(c => String(c.id) === String(data.userId) ? { ...c, isOnline: false } : c));
     };
 
     socket.on('new_message', handleNewMessage);
@@ -239,6 +268,7 @@ const GlobalChatPage = () => {
     socket.on('user_offline', handleUserOffline);
 
     return () => {
+      if (partnerTypingTimeoutRef.current) clearTimeout(partnerTypingTimeoutRef.current);
       socket.off('new_message', handleNewMessage);
       socket.off('message_read', handleMessageRead);
       socket.off('typing', handleTyping);
@@ -288,76 +318,227 @@ const GlobalChatPage = () => {
     e.target.style.height = Math.min(e.target.scrollHeight, 130) + 'px';
 
     if (socket && activeChatUser) {
-      socket.emit('typing', { to: activeChatUser.id, isTyping: true });
-      
+      socket.emit('typing', { to: String(activeChatUser.id), isTyping: true });
+
       if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
-      
+
       typingTimeoutRef.current = setTimeout(() => {
-        socket.emit('typing', { to: activeChatUser.id, isTyping: false });
+        socket.emit('typing', { to: String(activeChatUser.id), isTyping: false });
       }, 2000);
     }
   };
 
-  const handleSendMessage = async (e) => {
-    if (e) e.preventDefault();
-    if ((!messageText.trim() && !attachment) || !activeChatUser) return;
-
-    const msgText = messageText;
-    const currentAttachment = attachment;
-    
-    setMessageText('');
-    setAttachment(null);
-    setShowEmojiPicker(false);
+  const addSelectedFiles = (fileList) => {
+    const picked = Array.from(fileList || []);
+    if (picked.length === 0) return;
+    const mapped = picked.map((file, idx) => ({
+      id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+      file,
+      isImage: isImageFile(file.name) || (file.type || '').startsWith('image/'),
+      previewUrl: isImageFile(file.name) || (file.type || '').startsWith('image/')
+        ? URL.createObjectURL(file)
+        : null,
+    }));
+    setAttachments(prev => [...prev, ...mapped]);
     setShowAttachMenu(false);
-    if (fileInputRef.current) fileInputRef.current.value = '';
-    if (photoInputRef.current) photoInputRef.current.value = '';
-    if (textareaRef.current) textareaRef.current.style.height = 'auto';
-    
+  };
+
+  const removeAttachment = (attId) => {
+    setAttachments(prev => {
+      const target = prev.find(a => a.id === attId);
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter(a => a.id !== attId);
+    });
+  };
+
+  const clearAttachments = () => {
+    setAttachments(prev => {
+      prev.forEach(a => {
+        if (a.previewUrl) URL.revokeObjectURL(a.previewUrl);
+      });
+      return [];
+    });
+  };
+
+  const sendSinglePayload = async (targetUser, textForItem, attachmentFile, previewUrl = null, idx = 0) => {
+    const cleanText = String(textForItem || '').trim();
+    if (!cleanText && !attachmentFile) return;
+
+    const tempId = `temp-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
     const tempMsg = {
-      id: 'temp-' + Date.now(),
+      id: tempId,
       sender_id: currentUser.id,
-      receiver_id: activeChatUser.id,
-      message: msgText,
+      receiver_id: targetUser.id,
+      message: cleanText,
       created_at: new Date().toISOString(),
-      attachment_name: currentAttachment ? currentAttachment.name : null,
-      attachment_path: currentAttachment ? 'uploading...' : null
+      attachment_name: attachmentFile ? attachmentFile.name : null,
+      attachment_path: attachmentFile ? 'uploading...' : null
     };
     setMessages(prev => [...prev, tempMsg]);
 
     try {
       const formData = new FormData();
-      formData.append('receiver_id', activeChatUser.id);
-      formData.append('message', msgText);
-      if (currentAttachment) {
-        formData.append('attachment', currentAttachment);
+      formData.append('receiver_id', targetUser.id);
+      formData.append('message', cleanText);
+      if (attachmentFile) {
+        formData.append('attachment', attachmentFile);
       }
 
       const res = await fetch(`${apiBaseUrl}/chat?action=message`, {
         method: 'POST',
-        headers: { 
-          'Authorization': `Bearer ${localStorage.getItem('crm_token')}` 
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('crm_token')}`
         },
         body: formData
       });
       const data = await res.json();
-      if (data.success) {
-        setMessages(prev => prev.map(m => m.id === tempMsg.id ? data.data : m));
+      if (data.success && data.data) {
+        const serverMsg = data.data;
+        setMessages(prev =>
+          prev.some(m => String(m.id) === String(serverMsg.id))
+            ? prev.filter(m => String(m.id) !== tempId)
+            : prev.map(m => String(m.id) === tempId ? serverMsg : m)
+        );
+      } else {
+        setMessages(prev => prev.filter(m => String(m.id) !== tempId));
       }
     } catch (err) {
       console.error('Failed to send message:', err);
+      setMessages(prev => prev.filter(m => String(m.id) !== tempId));
+    } finally {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
     }
   };
 
+  const handleSendMessage = async (e) => {
+    if (e) e.preventDefault();
+    if (sendingRef.current) return;
+    const trimmedText = messageText.trim();
+    if ((!trimmedText && attachments.length === 0) || !activeChatUser) return;
+
+    sendingRef.current = true;
+    const targetUser = activeChatUser;
+    const queuedAttachments = [...attachments];
+
+    setMessageText('');
+    setAttachments([]);
+    setShowEmojiPicker(false);
+    setShowAttachMenu(false);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    if (photoInputRef.current) photoInputRef.current.value = '';
+    if (textareaRef.current) textareaRef.current.style.height = 'auto';
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    if (socket && targetUser) {
+      socket.emit('typing', { to: String(targetUser.id), isTyping: false });
+    }
+
+    const itemsToSend = queuedAttachments.length > 0 ? queuedAttachments : [null];
+    try {
+      for (let i = 0; i < itemsToSend.length; i++) {
+        const item = itemsToSend[i];
+        await sendSinglePayload(
+          targetUser,
+          i === 0 ? trimmedText : '',
+          item ? item.file : null,
+          item ? item.previewUrl : null,
+          i
+        );
+      }
+    } finally {
+      sendingRef.current = false;
+    }
+  };
+
+  const startVoiceRecording = async () => {
+    if (!activeChatUser || isRecordingVoice) return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      alert(_t('Voice recording is not supported in this browser.'));
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/webm')
+        ? 'audio/webm'
+        : '';
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      voiceChunksRef.current = [];
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) voiceChunksRef.current.push(ev.data);
+      };
+
+      recorder.onstop = () => {
+        stream.getTracks().forEach(t => t.stop());
+      };
+
+      recorder.start();
+      setIsRecordingVoice(true);
+      setRecordingSeconds(0);
+      if (voiceTimerRef.current) clearInterval(voiceTimerRef.current);
+      voiceTimerRef.current = setInterval(() => {
+        setRecordingSeconds(s => s + 1);
+      }, 1000);
+    } catch {
+      alert(_t('Microphone permission is required to record voice notes.'));
+    }
+  };
+
+  const stopVoiceRecording = (shouldSend) => {
+    if (voiceTimerRef.current) {
+      clearInterval(voiceTimerRef.current);
+      voiceTimerRef.current = null;
+    }
+    const recorder = mediaRecorderRef.current;
+    const targetUser = activeChatUser;
+    setIsRecordingVoice(false);
+    setRecordingSeconds(0);
+    if (!recorder) return;
+
+    const finish = () => {
+      if (!shouldSend || !targetUser || voiceChunksRef.current.length === 0) {
+        voiceChunksRef.current = [];
+        return;
+      }
+      const rawMime = recorder.mimeType || 'audio/webm';
+      const ext = rawMime.includes('ogg') ? 'ogg' : rawMime.includes('mp4') ? 'm4a' : 'webm';
+      const blob = new Blob(voiceChunksRef.current, { type: rawMime });
+      voiceChunksRef.current = [];
+      if (blob.size < 200) return;
+      const voiceFile = new File([blob], `voice_note_${Date.now()}.${ext}`, { type: rawMime });
+      void sendSinglePayload(targetUser, '', voiceFile, null, 0);
+    };
+
+    if (recorder.state !== 'inactive') {
+      const prevOnStop = recorder.onstop;
+      recorder.onstop = (ev) => {
+        if (prevOnStop) prevOnStop(ev);
+        finish();
+      };
+      recorder.stop();
+    } else {
+      finish();
+    }
+    mediaRecorderRef.current = null;
+  };
+
   const handleFileChange = (e) => {
-    if (e.target.files && e.target.files[0]) {
-      setAttachment(e.target.files[0]);
-      setShowAttachMenu(false);
+    if (e.target.files && e.target.files.length > 0) {
+      addSelectedFiles(e.target.files);
+      e.target.value = '';
     }
   };
 
   const isImageFile = (fileName) => {
     if (!fileName) return false;
     return /\.(jpg|jpeg|png|gif|webp)$/i.test(fileName);
+  };
+
+  const isAudioFile = (fileName) => {
+    if (!fileName) return false;
+    return /\.(webm|ogg|mp3|m4a|wav|aac)$/i.test(fileName);
   };
 
   const formatContactTime = (dateString) => {
@@ -431,15 +612,17 @@ const GlobalChatPage = () => {
   return (
     <div className="flex-1 w-full h-full flex overflow-hidden bg-[#f0f2f5] select-none font-sans antialiased text-[#111b21]">
 
-      {/* Hidden file inputs */}
+      {/* Hidden file inputs (multi-selection enabled) */}
       <input 
         type="file" 
+        multiple
         ref={fileInputRef}
         style={{ display: 'none' }}
         onChange={handleFileChange}
       />
       <input 
         type="file" 
+        multiple
         accept="image/*,video/*"
         ref={photoInputRef}
         style={{ display: 'none' }}
@@ -856,7 +1039,7 @@ const GlobalChatPage = () => {
 
                 {/* Messages Mapping */}
                 {filteredMessages.map((msg, idx) => {
-                  const isMe = msg.sender_id === currentUser?.id;
+                  const isMe = String(msg.sender_id) === String(currentUser?.id);
                   const hasAttachment = !!msg.attachment_path;
                   const isImage = isImageFile(msg.attachment_name);
                   const prevMsg = filteredMessages[idx - 1];
@@ -928,6 +1111,15 @@ const GlobalChatPage = () => {
                                     className="max-w-full max-h-[320px] object-cover rounded-md hover:opacity-95 transition"
                                   />
                                 </a>
+                              ) : isAudioFile(msg.attachment_name) ? (
+                                <div className="min-w-[230px] pt-1">
+                                  <audio
+                                    controls
+                                    preload="metadata"
+                                    src={`${apiBaseUrl}/${msg.attachment_path}`}
+                                    className="w-full h-9"
+                                  />
+                                </div>
                               ) : (
                                 <a 
                                   href={`${apiBaseUrl}/${msg.attachment_path}`} 
@@ -985,32 +1177,59 @@ const GlobalChatPage = () => {
               </div>
             </div>
 
-            {/* Selected Attachment Preview Bar */}
-            {attachment && (
-              <div className="bg-[#f0f2f5] px-4 sm:px-8 md:px-12 lg:px-16 py-2 border-t border-[#d1d7db] flex items-center justify-center z-10 animate-in slide-in-from-bottom-2">
-                <div className="w-full max-w-4xl mx-auto flex items-center justify-between">
-                  <div className="flex items-center gap-3 bg-white px-3 py-1.5 rounded-lg border border-neutral-300 max-w-md shadow-xs">
-                    {isImageFile(attachment.name) ? (
-                      <img 
-                        src={URL.createObjectURL(attachment)} 
-                        alt="preview" 
-                        className="w-9 h-9 object-cover rounded"
-                      />
-                    ) : (
-                      <div className="w-9 h-9 rounded bg-[#00a884] text-white flex items-center justify-center">
-                        <FileText size={18} />
-                      </div>
-                    )}
-                    <span className="text-xs font-medium text-[#111b21] truncate flex-1">
-                      {attachment.name}
-                    </span>
-                    <button 
-                      onClick={() => setAttachment(null)}
-                      className="text-[#667781] hover:text-[#111b21] p-1"
+            {/* WhatsApp-style Multi-Image & Attachment Preview Strip */}
+            {attachments.length > 0 && (
+              <div className="bg-[#f0f2f5] px-4 sm:px-8 md:px-12 lg:px-16 py-2.5 border-t border-[#d1d7db] z-10 animate-in slide-in-from-bottom-2">
+                <div className="w-full max-w-4xl mx-auto flex items-center gap-2.5 overflow-x-auto whatsapp-scroll pb-1">
+                  {attachments.map((att) => (
+                    <div
+                      key={att.id}
+                      className="relative flex-shrink-0 group rounded-xl border border-neutral-300 bg-white shadow-xs overflow-hidden"
                     >
-                      <X size={16} />
+                      {att.isImage && att.previewUrl ? (
+                        <img
+                          src={att.previewUrl}
+                          alt={att.file.name}
+                          className="w-20 h-20 object-cover block"
+                        />
+                      ) : (
+                        <div className="w-36 h-20 p-2.5 flex flex-col justify-between bg-white">
+                          <div className="w-7 h-7 rounded bg-[#00a884] text-white flex items-center justify-center">
+                            <FileText size={15} />
+                          </div>
+                          <span className="text-[11px] font-medium text-[#111b21] truncate">
+                            {att.file.name}
+                          </span>
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => removeAttachment(att.id)}
+                        className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/65 hover:bg-black text-white flex items-center justify-center shadow cursor-pointer"
+                        title={_t('Remove')}
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => photoInputRef.current?.click()}
+                    className="w-20 h-20 flex-shrink-0 rounded-xl border-2 border-dashed border-neutral-300 hover:border-[#00a884] bg-white/80 hover:bg-white text-neutral-500 hover:text-[#008069] flex flex-col items-center justify-center gap-1 transition cursor-pointer"
+                    title={_t('Add more photos')}
+                  >
+                    <Plus size={18} />
+                    <span className="text-[10px] font-semibold">{_t('Add')}</span>
+                  </button>
+                  {attachments.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={clearAttachments}
+                      className="text-[11px] font-semibold text-red-600 hover:underline px-2 flex-shrink-0 cursor-pointer"
+                    >
+                      {_t('Clear all')}
                     </button>
-                  </div>
+                  )}
                 </div>
               </div>
             )}
@@ -1101,7 +1320,34 @@ const GlobalChatPage = () => {
                   <Paperclip size={22} />
                 </button>
 
-                {/* Input Form with Rounded Box */}
+                {/* Input Form with Rounded Box (or active Voice Recording Bar) */}
+                {isRecordingVoice ? (
+                  <div className="flex-1 flex items-center justify-between bg-white rounded-lg px-4 py-2 shadow-xs border border-red-200">
+                    <div className="flex items-center gap-2.5">
+                      <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse" />
+                      <span className="text-sm font-semibold text-neutral-800">
+                        {_t('Recording voice note')}... {Math.floor(recordingSeconds / 60)}:{String(recordingSeconds % 60).padStart(2, '0')}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => stopVoiceRecording(false)}
+                        className="px-3 py-1.5 rounded-lg text-xs font-semibold text-neutral-600 hover:bg-neutral-100 cursor-pointer"
+                      >
+                        {_t('Cancel')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => stopVoiceRecording(true)}
+                        className="px-3.5 py-1.5 rounded-full bg-[#00a884] hover:bg-[#008f6f] text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm cursor-pointer"
+                      >
+                        <Send size={13} />
+                        <span>{_t('Send')}</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
                 <form 
                   onSubmit={handleSendMessage}
                   className="flex-1 flex items-center gap-2"
@@ -1110,25 +1356,25 @@ const GlobalChatPage = () => {
                     ref={textareaRef}
                     id="chat-textarea"
                     rows={1}
-                    placeholder={attachment ? "Add a caption..." : "Type a message"}
+                    placeholder={attachments.length > 0 ? "Add a caption..." : "Type a message"}
                     value={messageText}
                     onChange={handleTextareaChange}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) {
+                      if (e.key === 'Enter' && !e.shiftKey && !e.repeat) {
                         e.preventDefault();
                         handleSendMessage(e);
                       }
                     }}
                     onPaste={(e) => {
                       if (e.clipboardData.files && e.clipboardData.files.length > 0) {
-                        setAttachment(e.clipboardData.files[0]);
+                        addSelectedFiles(e.clipboardData.files);
                       }
                     }}
                     className="flex-1 bg-white rounded-lg px-4 py-2.5 text-[15px] text-[#111b21] placeholder-[#667781] outline-none shadow-xs border border-transparent focus:border-neutral-300 resize-none max-h-32 whatsapp-scroll font-normal"
                   />
 
                   {/* Send Button or Mic Button */}
-                  {messageText.trim() || attachment ? (
+                  {messageText.trim() || attachments.length > 0 ? (
                     <button 
                       type="submit"
                       className="w-10 h-10 rounded-full bg-[#00a884] hover:bg-[#008f6f] text-white flex items-center justify-center flex-shrink-0 shadow-md transition active:scale-95 cursor-pointer"
@@ -1140,15 +1386,14 @@ const GlobalChatPage = () => {
                     <button 
                       type="button"
                       className="w-10 h-10 rounded-full text-[#54656f] hover:text-[#111b21] hover:bg-[#00000010] flex items-center justify-center flex-shrink-0 transition cursor-pointer"
-                      title={_t("Voice message")}
-                      onClick={() => {
-                        setMessageText('🎤 [Voice note]');
-                      }}
+                      title={_t("Record voice message")}
+                      onClick={startVoiceRecording}
                     >
                       <Mic size={22} />
                     </button>
                   )}
                 </form>
+                )}
               </div>
             </div>
           </>

@@ -15,6 +15,7 @@
     "expo-linking": "~58.0.17",
     "expo-local-authentication": "~58.0.3",
     "expo-location": "~58.0.24",
+    "expo-notifications": "~58.1.12",
     "expo-router": "~58.0.34",
     "expo-secure-store": "~58.0.3",
     "expo-speech-recognition": "^58.2.0",
@@ -39,7 +40,8 @@
     "start": "expo start",
     "android": "expo run:android",
     "ios": "expo run:ios",
-    "web": "expo start --web"
+    "web": "expo start --web",
+    "bump:apk": "node scripts/bump-apk-version.cjs"
   },
   "private": true
 }

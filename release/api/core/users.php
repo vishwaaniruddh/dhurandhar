@@ -3,6 +3,7 @@
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/mailer.php';
 require_once __DIR__ . '/sync_helper.php';
+require_once __DIR__ . '/crm_team_helper.php';
 require_once __DIR__ . '/../modules/hrms/offices_helper.php';
 
 header('Content-Type: application/json');
@@ -18,11 +19,13 @@ switch ($method) {
             try {
                 $stmt = $pdo->prepare("
                     SELECT u.id, u.first_name, u.last_name, u.email, u.contact, u.gender, u.address, u.profile_photo,
-                           u.role, COALESCE(u.is_active, 1) as is_active, u.tenant_id, u.created_at,
+                           u.role, COALESCE(u.is_active, 1) as is_active, u.tenant_id, u.reports_to_user_id, u.created_at,
                            t.name as tenant_name, t.currency_name, t.currency_symbol,
+                           CONCAT(TRIM(COALESCE(mgr_u.first_name, '')), ' ', TRIM(COALESCE(mgr_u.last_name, ''))) as reports_to_name,
                            e.id as employee_id, e.emp_code, e.office_id, o.name as office_name
                     FROM users u
                     LEFT JOIN tenants t ON u.tenant_id = t.id
+                    LEFT JOIN users mgr_u ON u.reports_to_user_id = mgr_u.id
                     LEFT JOIN hrms_employees e ON e.id = (
                         SELECT he.id FROM hrms_employees he WHERE he.user_id = u.id ORDER BY he.id ASC LIMIT 1
                     )
@@ -58,11 +61,13 @@ switch ($method) {
                 backfillEmployeeUserLinks($pdo, null);
                 $stmt = $pdo->query("
                     SELECT u.id, u.first_name, u.last_name, u.email, u.contact, u.gender, u.address, u.profile_photo,
-                           u.role, COALESCE(u.is_active, 1) as is_active, u.tenant_id, u.created_at,
+                           u.role, COALESCE(u.is_active, 1) as is_active, u.tenant_id, u.reports_to_user_id, u.created_at,
                            t.name as tenant_name,
+                           CONCAT(TRIM(COALESCE(mgr_u.first_name, '')), ' ', TRIM(COALESCE(mgr_u.last_name, ''))) as reports_to_name,
                            e.id as employee_id, e.emp_code, e.office_id, o.name as office_name
                     FROM users u
                     LEFT JOIN tenants t ON u.tenant_id = t.id
+                    LEFT JOIN users mgr_u ON u.reports_to_user_id = mgr_u.id
                     LEFT JOIN hrms_employees e ON e.id = (
                         SELECT he.id FROM hrms_employees he WHERE he.user_id = u.id ORDER BY he.id ASC LIMIT 1
                     )
@@ -75,9 +80,11 @@ switch ($method) {
                 backfillEmployeeUserLinks($pdo, $tenant_id);
                 $stmt = $pdo->prepare("
                     SELECT u.id, u.first_name, u.last_name, u.email, u.contact, u.gender, u.address, u.profile_photo,
-                           u.role, COALESCE(u.is_active, 1) as is_active, u.created_at,
+                           u.role, COALESCE(u.is_active, 1) as is_active, u.reports_to_user_id, u.created_at,
+                           CONCAT(TRIM(COALESCE(mgr_u.first_name, '')), ' ', TRIM(COALESCE(mgr_u.last_name, ''))) as reports_to_name,
                            e.id as employee_id, e.emp_code, e.office_id, o.name as office_name
                     FROM users u
+                    LEFT JOIN users mgr_u ON u.reports_to_user_id = mgr_u.id
                     LEFT JOIN hrms_employees e ON e.id = (
                         SELECT he.id FROM hrms_employees he WHERE he.user_id = u.id ORDER BY he.id ASC LIMIT 1
                     )
@@ -222,6 +229,10 @@ switch ($method) {
         }
         $has_is_active_param = array_key_exists('is_active', $src);
         $is_active_val = $has_is_active_param ? ((!empty($src['is_active']) && $src['is_active'] !== 'false' && $src['is_active'] !== '0') ? 1 : 0) : 1;
+        $has_reports_to_param = array_key_exists('reports_to_user_id', $src);
+        $reports_to_user_id = (isset($src['reports_to_user_id']) && $src['reports_to_user_id'] !== '' && $src['reports_to_user_id'] !== 'null' && $src['reports_to_user_id'] !== null)
+            ? intval($src['reports_to_user_id'])
+            : null;
 
         $rawApps = $src['assigned_apps'] ?? [];
         if (is_string($rawApps)) {
@@ -323,6 +334,17 @@ switch ($method) {
                     if ($has_is_active_param && intval($id) !== $callerId) {
                         $fields[] = "`is_active` = ?";
                         $params[] = $is_active_val;
+                    }
+                    if ($has_reports_to_param) {
+                        $chkSupTid = getTenantId();
+                        $repChk = validateUserReportingAssignment($pdo, intval($chkSupTid), intval($id), $reports_to_user_id);
+                        if (!$repChk['success']) {
+                            http_response_code(400);
+                            echo json_encode(["success" => false, "error" => $repChk['error']]);
+                            exit();
+                        }
+                        $fields[] = "`reports_to_user_id` = ?";
+                        $params[] = $repChk['supervisor_user_id'];
                     }
                 } else {
                     // Self-service profile update cannot escalate role
@@ -427,8 +449,14 @@ switch ($method) {
 
                 if ($actual_tenant_id) {
                     syncUserToHRMS($pdo, $actual_tenant_id, $email, $first_name, $last_name, $contact, $gender, $assigned_apps, $id, $sync_to_hrms, $office_id);
+                    if ($is_caller_manager && $has_reports_to_param) {
+                        syncEmployeeReportingManagerFromUser($pdo, $actual_tenant_id, intval($id), $reports_to_user_id);
+                    }
                 } elseif (isset($tenant_id) && $tenant_id && !$is_caller_superadmin) {
                     syncUserToHRMS($pdo, $tenant_id, $email, $first_name, $last_name, $contact, $gender, $assigned_apps, $id, $sync_to_hrms, $office_id);
+                    if ($is_caller_manager && $has_reports_to_param) {
+                        syncEmployeeReportingManagerFromUser($pdo, intval($tenant_id), intval($id), $reports_to_user_id);
+                    }
                 }
 
                 echo json_encode([
@@ -466,8 +494,8 @@ switch ($method) {
                     $tenant_id = getTenantId();
                 }
 
-                $stmt = $pdo->prepare("INSERT INTO users (first_name, last_name, email, contact, gender, address, profile_photo, password, role, is_active, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-                $stmt->execute([$first_name, $last_name, $email, $contact, $gender, $address, $profile_photo_path, $hashed_password, $role, $is_active_val, $tenant_id]);
+                $stmt = $pdo->prepare("INSERT INTO users (first_name, last_name, email, contact, gender, address, profile_photo, password, role, is_active, tenant_id, reports_to_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+                $stmt->execute([$first_name, $last_name, $email, $contact, $gender, $address, $profile_photo_path, $hashed_password, $role, $is_active_val, $tenant_id, $reports_to_user_id]);
                 $newId = $pdo->lastInsertId();
                 
                 if (is_array($assigned_apps) && !empty($assigned_apps) && $tenant_id) {
@@ -480,6 +508,9 @@ switch ($method) {
                 $linkedEmployeeId = null;
                 if ($tenant_id) {
                     $linkedEmployeeId = syncUserToHRMS($pdo, $tenant_id, $email, $first_name, $last_name, $contact, $gender, $assigned_apps, $newId, $sync_to_hrms, $office_id);
+                    if ($has_reports_to_param && $reports_to_user_id) {
+                        syncEmployeeReportingManagerFromUser($pdo, intval($tenant_id), intval($newId), $reports_to_user_id);
+                    }
                 }
                 
                 // --- Send Welcome Email ---

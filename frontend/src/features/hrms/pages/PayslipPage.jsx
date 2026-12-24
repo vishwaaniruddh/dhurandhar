@@ -365,8 +365,21 @@ const PayslipPage = ({ standalone = false }) => {
                     <td className="py-1.5 px-3 font-semibold text-neutral-500 uppercase text-[10px]">{_t("Payment Mode")}</td>
                     <td className="py-1.5 px-3 text-neutral-800">{_t("Direct Bank Transfer (NEFT/RTGS)")}</td>
                     <td className="py-1.5 px-3 font-semibold text-neutral-500 uppercase text-[10px]">{_t("Payment Status")}</td>
-                    <td className="py-1.5 px-3 font-bold text-emerald-700 uppercase">{_t("SETTLED & DISBURSED")}</td>
+                    <td className="py-1.5 px-3 font-bold text-emerald-700 uppercase">{_t(payslip.status === 'Paid' ? "SETTLED & DISBURSED" : "PROCESSED")}</td>
                   </tr>
+                  {Number(payslip.total_days || 0) > 0 && (
+                    <tr className="divide-x divide-neutral-200 bg-neutral-50">
+                      <td className="py-1.5 px-3 font-semibold text-neutral-500 uppercase text-[10px]">{_t("Payable Days")}</td>
+                      <td className="py-1.5 px-3 font-mono font-bold text-neutral-900">
+                        {Number(payslip.paid_days || 0)} / {Number(payslip.total_days || 0)} {_t("days")}
+                      </td>
+                      <td className="py-1.5 px-3 font-semibold text-neutral-500 uppercase text-[10px]">{_t("Attendance & LOP")}</td>
+                      <td className="py-1.5 px-3 text-neutral-800 font-mono">
+                        P: {Number(payslip.present_days || 0)} · PL: {Number(payslip.paid_leave_days || 0)} · Hol: {Number(payslip.holiday_days || 0)}
+                        {Number(payslip.lop_days || 0) > 0 ? ` · LOP: ${Number(payslip.lop_days)}d` : ''}
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -481,6 +494,25 @@ const PayslipPage = ({ standalone = false }) => {
                 {formatCurrency(payslip.net_salary)}
               </div>
             </div>
+
+            {(Number(payslip.pf_employer || 0) > 0 || Number(payslip.esi_employer || 0) > 0 || payslip.tax_regime_used) && (
+              <div className="mt-3 px-4 py-2.5 rounded border border-neutral-200 bg-neutral-50 flex flex-wrap items-center justify-between gap-2 text-[11px] text-neutral-700">
+                <div className="flex items-center gap-3 flex-wrap">
+                  <span className="font-semibold text-neutral-800">{_t("Employer Statutory Contributions:")}</span>
+                  {Number(payslip.pf_employer || 0) > 0 && (
+                    <span>EPF Employer: <strong className="font-mono">{formatCurrency(payslip.pf_employer)}</strong></span>
+                  )}
+                  {Number(payslip.esi_employer || 0) > 0 && (
+                    <span>ESIC Employer: <strong className="font-mono">{formatCurrency(payslip.esi_employer)}</strong></span>
+                  )}
+                </div>
+                {payslip.tax_regime_used && (
+                  <span className="font-mono uppercase text-[10px] px-2 py-0.5 rounded bg-neutral-200 text-neutral-800">
+                    {_t("Tax Regime:")} {payslip.tax_regime_used}
+                  </span>
+                )}
+              </div>
+            )}
 
             {/* Signatures & Verification Section */}
             <div className="mt-16 pt-6 border-t border-neutral-300 grid grid-cols-2 gap-8 items-end text-neutral-700">

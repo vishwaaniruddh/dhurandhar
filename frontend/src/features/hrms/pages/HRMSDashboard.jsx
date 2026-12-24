@@ -8,7 +8,8 @@ import {
   AlertCircle, CheckCircle2, XCircle, ChevronRight, Building,
   CalendarDays, UserCheck, Cake, ArrowUpRight, ArrowDownRight,
   Sparkles, TrendingUp, Download, RefreshCw, Wallet, Timer,
-  Layers, BarChart3, PieChart, ShieldCheck, DollarSign, Activity, ClipboardCheck
+  Layers, BarChart3, PieChart, ShieldCheck, DollarSign, Activity, ClipboardCheck,
+  MapPin, Laptop, Receipt
 } from 'lucide-react';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../../../components/ui/card';
 import { Badge } from '../../../components/ui/badge';
@@ -365,38 +366,122 @@ const HRMSDashboard = () => {
 
   // ESS (Employee Self-Service) view
   if (data.is_ess) {
+    const profile = data.my_profile || {};
+    const fullName = [profile.first_name, profile.last_name].filter(Boolean).join(' ').trim();
+    const myAtt = data.my_attendance || null;
+    const monthAtt = data.my_month_attendance || {};
+    const recentAtt = Array.isArray(data.my_recent_attendance) ? data.my_recent_attendance : [];
+    const myShift = data.my_shift || null;
+    const myOffice = data.my_office || null;
+    const leavesList = Array.isArray(data.my_leaves) ? data.my_leaves : [];
+    const leaveRequests = Array.isArray(data.my_leave_requests) ? data.my_leave_requests : [];
+    const workUpdate = data.my_work_update || null;
+    const myExpenses = Array.isArray(data.my_expenses) ? data.my_expenses : [];
+    const expSum = data.my_expense_summary || {};
+    const myPayslips = Array.isArray(data.my_payslips) ? data.my_payslips : [];
+    const holidays = Array.isArray(data.upcoming_holidays) ? data.upcoming_holidays : [];
+    const myAssets = Array.isArray(data.my_assets) ? data.my_assets : [];
+
+    const totalRemainingLeaves = leavesList.reduce((acc, lb) => {
+      const isPaid = lb.is_paid !== 0 && !String(lb.leave_type_name || '').toLowerCase().includes('unpaid');
+      if (!isPaid) return acc;
+      const val = Number(lb.remaining ?? lb.remaining_days ?? 0);
+      return acc + (Number.isFinite(val) ? val : 0);
+    }, 0);
+    const pendingLeaveReqCount = leaveRequests.filter(r => r.status === 'Pending').length;
+    const presentDaysThisMonth = (monthAtt.present || 0) + (monthAtt.late || 0);
+    const monthNames = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+    const shiftRange = myShift?.shift_start && myShift?.shift_end
+      ? `${String(myShift.shift_start).slice(0, 5)} – ${String(myShift.shift_end).slice(0, 5)}`
+      : null;
+
+    const getDaysUntil = (dateStr) => {
+      if (!dateStr) return null;
+      const target = new Date(dateStr + 'T00:00:00');
+      const now = new Date();
+      now.setHours(0, 0, 0, 0);
+      const diff = Math.round((target - now) / 86400000);
+      if (diff === 0) return _t('Today');
+      if (diff === 1) return _t('Tomorrow');
+      if (diff > 1) return `${_t('In')} ${diff}d`;
+      return null;
+    };
+
+    const getStatusPillClass = (status) => {
+      if (status === 'Present' || status === 'Approved' || status === 'Paid') return 'text-emerald-700 border-emerald-200 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800';
+      if (status === 'Late' || status === 'Pending' || status === 'Half-Day') return 'text-amber-700 border-amber-200 bg-amber-50 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800';
+      if (status === 'Absent' || status === 'Rejected') return 'text-rose-700 border-rose-200 bg-rose-50 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800';
+      return 'text-neutral-700 border-neutral-200 bg-neutral-50 dark:bg-neutral-800 dark:text-neutral-300 dark:border-neutral-700';
+    };
+
     return (
-      <div className="space-y-6 pb-12">
+      <div className="space-y-5 pb-12">
         {/* ESS Header Bar */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-neutral-200/80 dark:border-neutral-800 pb-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-neutral-200/80 dark:border-neutral-800 pb-4">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-neutral-900 dark:text-neutral-100">
-              {_t("My HR Workspace")}
-            </h1>
-            <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
-              {_t("Daily attendance, leave balances, company holidays, and personal records.")}
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-neutral-900 dark:text-neutral-100">
+                {fullName ? `${_t("Welcome back")}, ${fullName}` : _t("My HR Workspace")}
+              </h1>
+              {profile.emp_code && (
+                <Badge variant="outline" className="font-mono text-[11px] bg-neutral-50 dark:bg-neutral-900">
+                  {profile.emp_code}
+                </Badge>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-neutral-500 dark:text-neutral-400 mt-1.5">
+              {(profile.designation_name || profile.department_name) && (
+                <span className="inline-flex items-center gap-1">
+                  <Briefcase className="h-3.5 w-3.5 text-neutral-400" />
+                  {[profile.designation_name, profile.department_name].filter(Boolean).join(' · ')}
+                </span>
+              )}
+              {myOffice?.name && (
+                <span className="inline-flex items-center gap-1">
+                  <MapPin className="h-3.5 w-3.5 text-neutral-400" />
+                  {myOffice.name}
+                  {myOffice.radius_meters ? ` (${myOffice.radius_meters}m)` : ''}
+                </span>
+              )}
+              {shiftRange && (
+                <span className="inline-flex items-center gap-1">
+                  <Timer className="h-3.5 w-3.5 text-neutral-400" />
+                  {myShift?.shift_name || _t("Shift")}: {shiftRange}
+                </span>
+              )}
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            <Button 
-              variant="outline" 
-              size="sm" 
-              className="h-8 text-xs gap-1.5 px-3 border-neutral-200/80 dark:border-neutral-800" 
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 text-xs gap-1.5 px-2.5 border-neutral-200/80 dark:border-neutral-800"
+              onClick={fetchDashboardData}
+              disabled={refreshing}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 text-neutral-500 ${refreshing ? 'animate-spin' : ''}`} /> {_t("Refresh")}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 text-xs gap-1.5 px-3 border-neutral-200/80 dark:border-neutral-800"
               onClick={() => navigate('/feature/hrms/attendance')}
             >
               <Clock className="h-3.5 w-3.5 text-neutral-500" /> {_t("Clock In / Out")}
             </Button>
-            <Button 
-              variant="outline" 
-              size="sm" 
-              className="h-8 text-xs gap-1.5 px-3 border-neutral-200/80 dark:border-neutral-800" 
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 text-xs gap-1.5 px-3 border-neutral-200/80 dark:border-neutral-800"
               onClick={() => navigate('/feature/hrms/work-updates')}
             >
               <ClipboardCheck className="h-3.5 w-3.5 text-blue-600" /> {_t("Work Updates")}
             </Button>
-            <Button 
-              size="sm" 
-              className="h-8 text-xs gap-1.5 px-3 bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 font-semibold shadow-xs" 
+            <Button
+              size="sm"
+              className="h-8 text-xs gap-1.5 px-3 bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 font-semibold shadow-xs"
               onClick={() => navigate('/feature/hrms/leaves')}
             >
               <CalendarDays className="h-3.5 w-3.5" /> {_t("Apply Leave")}
@@ -404,65 +489,469 @@ const HRMSDashboard = () => {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {/* My Attendance Today */}
-          <Card className="border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-xs">
-            <CardHeader className="p-4 pb-2 border-b border-neutral-100 dark:border-neutral-800/80">
-              <CardTitle className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 flex items-center gap-1.5">
-                <Clock className="h-3.5 w-3.5 text-neutral-500" /> {_t("Today's Attendance")}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-2 p-4 pt-3">
-              {data.my_attendance ? (
-                <div className="flex flex-col gap-2">
-                  <div className="flex justify-between items-center text-xs">
-                    <span className="text-neutral-500">{_t("Punch Status:")}</span>
-                    <div className="flex items-center gap-1.5">
-                      {data.my_attendance.work_mode && (
-                        <Badge variant="outline" className="text-[10px]">
-                          {data.my_attendance.work_mode === 'wfh' ? _t("WFH") : (data.my_attendance.office_name || _t("Office"))}
-                        </Badge>
-                      )}
-                      <Badge variant="outline" className="font-semibold text-emerald-600 border-emerald-200 bg-emerald-50">
-                        {data.my_attendance.status}
-                      </Badge>
-                    </div>
-                  </div>
-                  <div className="flex justify-between items-center text-xs">
-                    <span className="text-neutral-500">{_t("Clock In:")}</span>
-                    <span className="font-mono font-medium">{data.my_attendance.clock_in || '—'}</span>
-                  </div>
-                  <div className="flex justify-between items-center text-xs">
-                    <span className="text-neutral-500">{_t("Clock Out:")}</span>
-                    <span className="font-mono font-medium">{data.my_attendance.clock_out || '—'}</span>
-                  </div>
-                </div>
-              ) : (
-                <div className="text-center py-6 text-neutral-400 text-xs">{_t("No punch recorded yet today.")}</div>
-              )}
+        {/* ESS Quick KPI Strip */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+          {/* KPI 1: Today's Punch */}
+          <Card
+            onClick={() => navigate('/feature/hrms/attendance')}
+            className="border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-2xs hover:border-neutral-300 dark:hover:border-neutral-700 transition-colors cursor-pointer"
+          >
+            <CardContent className="p-4">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500">{_t("Today's Punch")}</span>
+                <Clock className="h-4 w-4 text-emerald-600" />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-lg font-bold text-neutral-900 dark:text-neutral-100">
+                  {myAtt?.status || _t("Not Clocked In")}
+                </span>
+                {myAtt?.work_mode && (
+                  <Badge variant="outline" className="text-[10px]">
+                    {myAtt.work_mode === 'wfh' ? 'WFH' : 'Office'}
+                  </Badge>
+                )}
+              </div>
+              <p className="text-[11px] text-neutral-500 mt-1.5 font-mono">
+                {myAtt?.clock_in
+                  ? `${_t("In:")} ${String(myAtt.clock_in).slice(0, 5)}${myAtt.clock_out ? ` · ${_t("Out:")} ${String(myAtt.clock_out).slice(0, 5)}` : ` · ${_t("Active")}`}`
+                  : (shiftRange ? `${_t("Shift starts")} ${shiftRange.split(' – ')[0]}` : _t("Tap to mark attendance"))}
+              </p>
             </CardContent>
           </Card>
 
-          {/* My Leave Balances */}
-          <Card className="border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-xs">
-            <CardHeader className="p-4 pb-2 border-b border-neutral-100 dark:border-neutral-800/80">
-              <CardTitle className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 flex items-center gap-1.5">
-                <CalendarDays className="h-3.5 w-3.5 text-neutral-500" /> {_t("Available Leave Balances")}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-4 pt-3">
-              <div className="grid grid-cols-2 gap-2">
-                {(data.my_leaves || []).map(lb => (
-                  <div key={lb.id} className="p-2.5 rounded-lg border border-neutral-200/80 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-950/40">
-                    <span className="text-[10px] text-neutral-500 block">{lb.leave_type_name}</span>
-                    <span className="text-lg font-bold font-mono text-neutral-900 dark:text-neutral-100">
-                      {lb.remaining_days} <span className="text-[10px] text-neutral-400 font-normal">{_t("days left")}</span>
-                    </span>
-                  </div>
-                ))}
+          {/* KPI 2: This Month Attendance */}
+          <Card
+            onClick={() => navigate('/feature/hrms/attendance?view=calendar')}
+            className="border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-2xs hover:border-neutral-300 dark:hover:border-neutral-700 transition-colors cursor-pointer"
+          >
+            <CardContent className="p-4">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500">{_t("This Month")}</span>
+                <UserCheck className="h-4 w-4 text-sky-600" />
               </div>
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-lg font-bold font-mono text-neutral-900 dark:text-neutral-100">{presentDaysThisMonth}</span>
+                <span className="text-xs text-neutral-500">{_t("days present")}</span>
+              </div>
+              <p className="text-[11px] text-neutral-500 mt-1.5">
+                {`${monthAtt.late || 0} ${_t("Late")} · ${monthAtt.wfh_days || 0} WFH · ${monthAtt.total_hours || 0}h ${_t("logged")}`}
+              </p>
             </CardContent>
           </Card>
+
+          {/* KPI 3: Work Updates */}
+          <Card
+            onClick={() => navigate('/feature/hrms/work-updates')}
+            className="border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-2xs hover:border-neutral-300 dark:hover:border-neutral-700 transition-colors cursor-pointer"
+          >
+            <CardContent className="p-4">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500">{_t("Work Updates")}</span>
+                <ClipboardCheck className="h-4 w-4 text-blue-600" />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-lg font-bold font-mono text-neutral-900 dark:text-neutral-100">
+                    {workUpdate?.today_count ?? 0}
+                  </span>
+                  <span className="text-xs text-neutral-500">{_t("posted today")}</span>
+                </div>
+                {workUpdate?.status_code && (
+                  <Badge
+                    variant="outline"
+                    className={`text-[10px] ${
+                      workUpdate.status_code === 'overdue'
+                        ? 'text-rose-700 border-rose-200 bg-rose-50'
+                        : workUpdate.status_code === 'up_to_date'
+                          ? 'text-emerald-700 border-emerald-200 bg-emerald-50'
+                          : 'text-neutral-600 border-neutral-200 bg-neutral-50'
+                    }`}
+                  >
+                    {workUpdate.status_code === 'overdue'
+                      ? `${workUpdate.minutes_overdue}m overdue`
+                      : workUpdate.status_code === 'up_to_date'
+                        ? _t('On Track')
+                        : workUpdate.status_code === 'upcoming' && workUpdate.minutes_remaining != null
+                          ? `Due in ${workUpdate.minutes_remaining}m`
+                          : _t('Open Log')}
+                  </Badge>
+                )}
+              </div>
+              <p className="text-[11px] text-neutral-500 mt-1.5 truncate">
+                {workUpdate?.interval_label ? `${workUpdate.interval_label}` : _t("Post hourly/shift work progress")}
+              </p>
+            </CardContent>
+          </Card>
+
+          {/* KPI 4: Leave Balance & Claims */}
+          <Card
+            onClick={() => navigate('/feature/hrms/leaves')}
+            className="border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-2xs hover:border-neutral-300 dark:hover:border-neutral-700 transition-colors cursor-pointer"
+          >
+            <CardContent className="p-4">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500">{_t("Paid Leave Balance")}</span>
+                <CalendarDays className="h-4 w-4 text-violet-600" />
+              </div>
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-lg font-bold font-mono text-neutral-900 dark:text-neutral-100">{totalRemainingLeaves}</span>
+                <span className="text-xs text-neutral-500">{_t("days available")}</span>
+              </div>
+              <p className="text-[11px] text-neutral-500 mt-1.5">
+                {pendingLeaveReqCount > 0
+                  ? `${pendingLeaveReqCount} ${_t("pending approval")}`
+                  : (expSum.pending_count > 0
+                      ? `${expSum.pending_count} ${_t("pending expense claim(s)")}`
+                      : _t("No pending leave approvals"))}
+              </p>
+            </CardContent>
+          </Card>
+        </div>
+
+        {/* Main Two-Column Grid */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          {/* LEFT COLUMN (7 cols): Attendance Details, Recent Logs, Payslips, Assets */}
+          <div className="lg:col-span-7 space-y-4">
+            {/* Today's Attendance & Office/Shift Details */}
+            <Card className="border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-xs">
+              <CardHeader className="p-4 pb-2.5 border-b border-neutral-100 dark:border-neutral-800/80 flex flex-row items-center justify-between">
+                <CardTitle className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 flex items-center gap-1.5">
+                  <Clock className="h-3.5 w-3.5 text-neutral-500" /> {_t("Today's Attendance & Shift")}
+                </CardTitle>
+                <button
+                  onClick={() => navigate('/feature/hrms/attendance')}
+                  className="text-[11px] font-semibold text-blue-600 hover:underline flex items-center gap-0.5 cursor-pointer"
+                >
+                  {_t("Attendance & Punch")} <ChevronRight className="h-3 w-3" />
+                </button>
+              </CardHeader>
+              <CardContent className="p-4 space-y-3">
+                {myAtt ? (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="p-2.5 rounded-lg bg-neutral-50 dark:bg-neutral-950/40 border border-neutral-200/70 dark:border-neutral-800">
+                      <span className="text-[10px] text-neutral-500 block">{_t("Status")}</span>
+                      <Badge variant="outline" className={`mt-1 font-semibold ${getStatusPillClass(myAtt.status)}`}>
+                        {myAtt.status}
+                      </Badge>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-neutral-50 dark:bg-neutral-950/40 border border-neutral-200/70 dark:border-neutral-800">
+                      <span className="text-[10px] text-neutral-500 block">{_t("Work Mode")}</span>
+                      <span className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 mt-1 block">
+                        {myAtt.work_mode === 'wfh'
+                          ? _t('Work From Home')
+                          : `${myAtt.office_name || myOffice?.name || _t('Office')}${myAtt.clock_in_distance_m != null ? ` (${myAtt.clock_in_distance_m}m)` : ''}`}
+                      </span>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-neutral-50 dark:bg-neutral-950/40 border border-neutral-200/70 dark:border-neutral-800">
+                      <span className="text-[10px] text-neutral-500 block">{_t("Clock In")}</span>
+                      <span className="text-sm font-bold font-mono text-neutral-900 dark:text-neutral-100 mt-1 block">
+                        {myAtt.clock_in || '—'}
+                      </span>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-neutral-50 dark:bg-neutral-950/40 border border-neutral-200/70 dark:border-neutral-800">
+                      <span className="text-[10px] text-neutral-500 block">{_t("Clock Out")}</span>
+                      <span className="text-sm font-bold font-mono text-neutral-900 dark:text-neutral-100 mt-1 block">
+                        {myAtt.clock_out || '—'}
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-lg border border-dashed border-neutral-200 dark:border-neutral-800 bg-neutral-50/60 dark:bg-neutral-950/30">
+                    <div>
+                      <p className="text-xs font-semibold text-neutral-800 dark:text-neutral-200">{_t("No punch recorded yet today")}</p>
+                      <p className="text-[11px] text-neutral-500 mt-0.5">
+                        {myOffice?.name ? `${_t("Assigned Office:")} ${myOffice.name}` : _t("Ready for Office or WFH clock-in")}
+                        {shiftRange ? ` · ${_t("Shift:")} ${shiftRange}` : ''}
+                      </p>
+                    </div>
+                    <Button size="sm" className="h-8 text-xs shrink-0" onClick={() => navigate('/feature/hrms/attendance')}>
+                      {_t("Clock In Now")}
+                    </Button>
+                  </div>
+                )}
+
+                {/* Recent 7-Day Attendance Strip */}
+                <div className="pt-1">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500">{_t("Recent Attendance Log")}</span>
+                    <button
+                      onClick={() => navigate('/feature/hrms/attendance?view=calendar')}
+                      className="text-[11px] text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-200 cursor-pointer"
+                    >
+                      {_t("Monthly Calendar")} →
+                    </button>
+                  </div>
+                  {recentAtt.length === 0 ? (
+                    <p className="text-xs text-neutral-400 py-2">{_t("No recent attendance records found.")}</p>
+                  ) : (
+                    <div className="divide-y divide-neutral-100 dark:divide-neutral-800/80 border border-neutral-200/70 dark:border-neutral-800 rounded-lg overflow-hidden">
+                      {recentAtt.map((row, idx) => (
+                        <div key={idx} className="px-3 py-2 flex items-center justify-between gap-2 text-xs bg-white dark:bg-neutral-900/50">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="font-mono text-[11px] text-neutral-700 dark:text-neutral-300 font-medium w-22 shrink-0">
+                              {row.date}
+                            </span>
+                            <Badge variant="outline" className={`text-[10px] ${getStatusPillClass(row.status)}`}>
+                              {row.status}
+                            </Badge>
+                            {row.work_mode && (
+                              <span className="text-[10px] uppercase text-neutral-400 font-medium">
+                                {row.work_mode === 'wfh' ? 'WFH' : 'Office'}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-3 font-mono text-[11px] text-neutral-600 dark:text-neutral-400 shrink-0">
+                            <span>{row.clock_in ? String(row.clock_in).slice(0, 5) : '—'} → {row.clock_out ? String(row.clock_out).slice(0, 5) : '—'}</span>
+                            {row.working_hours != null && Number(row.working_hours) > 0 && (
+                              <span className="text-neutral-400">{Number(row.working_hours).toFixed(1)}h</span>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Recent Payslips & Assigned Assets */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <Card className="border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-xs">
+                <CardHeader className="p-4 pb-2.5 border-b border-neutral-100 dark:border-neutral-800/80 flex flex-row items-center justify-between">
+                  <CardTitle className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 flex items-center gap-1.5">
+                    <Wallet className="h-3.5 w-3.5 text-neutral-500" /> {_t("My Recent Payslips")}
+                  </CardTitle>
+                  <button
+                    onClick={() => navigate('/feature/hrms/payroll')}
+                    className="text-[11px] font-semibold text-blue-600 hover:underline cursor-pointer"
+                  >
+                    {_t("View All")}
+                  </button>
+                </CardHeader>
+                <CardContent className="p-3.5">
+                  {myPayslips.length === 0 ? (
+                    <div className="text-center py-6 text-xs text-neutral-400">{_t("No payslips generated yet.")}</div>
+                  ) : (
+                    <div className="space-y-2">
+                      {myPayslips.map((ps, idx) => (
+                        <div
+                          key={ps.id || idx}
+                          onClick={() => navigate('/feature/hrms/payroll')}
+                          className="p-2.5 rounded-lg border border-neutral-200/70 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-950/40 flex items-center justify-between gap-2 cursor-pointer hover:border-neutral-300"
+                        >
+                          <div>
+                            <span className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 block">
+                              {monthNames[Number(ps.month)] || ps.month} {ps.year}
+                            </span>
+                            <Badge variant="outline" className={`mt-1 text-[10px] ${getStatusPillClass(ps.status)}`}>
+                              {ps.status || 'Generated'}
+                            </Badge>
+                          </div>
+                          <span className="text-sm font-bold font-mono text-neutral-900 dark:text-neutral-100">
+                            {formatCurrency(ps.net_salary)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+
+              <Card className="border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-xs">
+                <CardHeader className="p-4 pb-2.5 border-b border-neutral-100 dark:border-neutral-800/80 flex flex-row items-center justify-between">
+                  <CardTitle className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 flex items-center gap-1.5">
+                    <Laptop className="h-3.5 w-3.5 text-neutral-500" /> {_t("Assigned IT Assets")}
+                  </CardTitle>
+                  <button
+                    onClick={() => navigate('/feature/hrms/assets')}
+                    className="text-[11px] font-semibold text-blue-600 hover:underline cursor-pointer"
+                  >
+                    {_t("View All")}
+                  </button>
+                </CardHeader>
+                <CardContent className="p-3.5">
+                  {myAssets.length === 0 ? (
+                    <div className="text-center py-6 text-xs text-neutral-400">{_t("No IT assets currently assigned.")}</div>
+                  ) : (
+                    <div className="space-y-2">
+                      {myAssets.map((as, idx) => (
+                        <div key={as.id || idx} className="p-2.5 rounded-lg border border-neutral-200/70 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-950/40 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 block truncate">
+                              {as.brand_model || as.category}
+                            </span>
+                            <span className="text-[10px] font-mono text-neutral-500">
+                              {as.asset_code} · {as.category}
+                            </span>
+                          </div>
+                          <Badge variant="outline" className="text-[10px] shrink-0">
+                            {as.ack_status || 'Assigned'}
+                          </Badge>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            </div>
+          </div>
+
+          {/* RIGHT COLUMN (5 cols): Leave Balances, Leave/Expense Activity, Upcoming Holidays */}
+          <div className="lg:col-span-5 space-y-4">
+            {/* Available Leave Balances (fixed + deduplicated + progress bar) */}
+            <Card className="border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-xs">
+              <CardHeader className="p-4 pb-2.5 border-b border-neutral-100 dark:border-neutral-800/80 flex flex-row items-center justify-between">
+                <CardTitle className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 flex items-center gap-1.5">
+                  <CalendarDays className="h-3.5 w-3.5 text-neutral-500" /> {_t("Available Leave Balances")}
+                </CardTitle>
+                <button
+                  onClick={() => navigate('/feature/hrms/leaves')}
+                  className="text-[11px] font-semibold text-blue-600 hover:underline cursor-pointer"
+                >
+                  {_t("Apply Leave")}
+                </button>
+              </CardHeader>
+              <CardContent className="p-4 pt-3">
+                {leavesList.length === 0 ? (
+                  <div className="text-center py-6 text-xs text-neutral-400">{_t("No leave balances allocated for this year.")}</div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {leavesList.map((lb, idx) => {
+                      const rem = Number(lb.remaining ?? lb.remaining_days ?? 0);
+                      const alloc = Number(lb.allocated ?? 0);
+                      const used = Number(lb.used ?? 0);
+                      const isUnpaid = lb.is_paid === 0 || String(lb.leave_type_name || '').toLowerCase().includes('unpaid');
+                      const pct = alloc > 0 ? Math.min(100, Math.max(0, Math.round((rem / alloc) * 100))) : 0;
+
+                      return (
+                        <div key={lb.leave_type_id || lb.id || idx} className="p-3 rounded-lg border border-neutral-200/80 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-950/40">
+                          <span className="text-[11px] font-medium text-neutral-600 dark:text-neutral-400 block truncate">
+                            {lb.leave_type_name}
+                          </span>
+                          {isUnpaid && alloc === 0 ? (
+                            <div className="mt-1">
+                              <span className="text-sm font-bold text-neutral-800 dark:text-neutral-200">{_t("As Needed")}</span>
+                              <span className="text-[10px] text-neutral-400 block mt-0.5">{used} {_t("days used")}</span>
+                            </div>
+                          ) : (
+                            <>
+                              <div className="mt-1 flex items-baseline gap-1">
+                                <span className="text-xl font-bold font-mono text-neutral-900 dark:text-neutral-100">
+                                  {Number.isInteger(rem) ? rem : rem.toFixed(1)}
+                                </span>
+                                <span className="text-[10px] text-neutral-400 font-normal">
+                                  / {Number.isInteger(alloc) ? alloc : alloc.toFixed(1)} {_t("left")}
+                                </span>
+                              </div>
+                              <div className="w-full h-1.5 bg-neutral-200 dark:bg-neutral-800 rounded-full overflow-hidden mt-2">
+                                <div className="h-full bg-emerald-500 rounded-full transition-all" style={{ width: `${pct}%` }} />
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+
+            {/* Recent Leave Requests & Expense Claims */}
+            <Card className="border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-xs">
+              <CardHeader className="p-4 pb-2.5 border-b border-neutral-100 dark:border-neutral-800/80 flex flex-row items-center justify-between">
+                <CardTitle className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 flex items-center gap-1.5">
+                  <Receipt className="h-3.5 w-3.5 text-neutral-500" /> {_t("My Requests & Claims")}
+                </CardTitle>
+                <button
+                  onClick={() => navigate('/feature/hrms/expenses')}
+                  className="text-[11px] font-semibold text-blue-600 hover:underline cursor-pointer"
+                >
+                  {_t("Expenses")}
+                </button>
+              </CardHeader>
+              <CardContent className="p-4 space-y-3">
+                {leaveRequests.length === 0 && myExpenses.length === 0 ? (
+                  <div className="text-center py-5 text-xs text-neutral-400">{_t("No recent leave or expense requests.")}</div>
+                ) : (
+                  <div className="space-y-2">
+                    {leaveRequests.slice(0, 3).map((lr) => (
+                      <div key={`lr-${lr.id}`} className="p-2.5 rounded-lg border border-neutral-200/70 dark:border-neutral-800 flex items-center justify-between gap-2 text-xs">
+                        <div className="min-w-0">
+                          <span className="font-semibold text-neutral-900 dark:text-neutral-100 block truncate">
+                            {lr.leave_type_name} ({lr.days}d)
+                          </span>
+                          <span className="text-[10px] font-mono text-neutral-500">
+                            {lr.from_date} → {lr.to_date}
+                          </span>
+                        </div>
+                        <Badge variant="outline" className={`text-[10px] shrink-0 ${getStatusPillClass(lr.status)}`}>
+                          {lr.status}
+                        </Badge>
+                      </div>
+                    ))}
+                    {myExpenses.slice(0, 3).map((ex) => (
+                      <div key={`ex-${ex.id}`} className="p-2.5 rounded-lg border border-neutral-200/70 dark:border-neutral-800 flex items-center justify-between gap-2 text-xs">
+                        <div className="min-w-0">
+                          <span className="font-semibold text-neutral-900 dark:text-neutral-100 block truncate">
+                            {ex.title}
+                          </span>
+                          <span className="text-[10px] font-mono text-neutral-500">
+                            {ex.expense_date} · {formatCurrency(ex.amount)}
+                          </span>
+                        </div>
+                        <Badge variant="outline" className={`text-[10px] shrink-0 ${getStatusPillClass(ex.status)}`}>
+                          {ex.status}
+                        </Badge>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+
+            {/* Upcoming Company Holidays */}
+            <Card className="border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-xs">
+              <CardHeader className="p-4 pb-2.5 border-b border-neutral-100 dark:border-neutral-800/80 flex flex-row items-center justify-between">
+                <CardTitle className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 flex items-center gap-1.5">
+                  <Calendar className="h-3.5 w-3.5 text-neutral-500" /> {_t("Upcoming Holidays")}
+                </CardTitle>
+                <button
+                  onClick={() => navigate('/feature/hrms/holidays')}
+                  className="text-[11px] font-semibold text-blue-600 hover:underline cursor-pointer"
+                >
+                  {_t("Calendar")}
+                </button>
+              </CardHeader>
+              <CardContent className="p-4 pt-3">
+                {holidays.length === 0 ? (
+                  <div className="text-center py-5 text-xs text-neutral-400">{_t("No upcoming holidays scheduled.")}</div>
+                ) : (
+                  <div className="space-y-2">
+                    {holidays.map((hol, idx) => {
+                      const countdown = getDaysUntil(hol.from_date);
+                      return (
+                        <div key={idx} className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-neutral-200/70 dark:border-neutral-800 bg-neutral-50/60 dark:bg-neutral-950/30">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="px-2 py-1 rounded bg-neutral-900 dark:bg-neutral-800 text-white text-[10px] font-mono font-bold shrink-0">
+                              {formatDate(hol.from_date)}
+                            </div>
+                            <span className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 truncate">
+                              {hol.title}
+                            </span>
+                          </div>
+                          {countdown && (
+                            <Badge variant="outline" className="text-[10px] shrink-0">
+                              {countdown}
+                            </Badge>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </div>
         </div>
       </div>
     );

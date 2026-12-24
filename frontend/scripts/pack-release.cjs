@@ -17,15 +17,20 @@ try {
   process.exit(1);
 }
 
-// Helper: Copy directory recursively
-function copyDirSync(src, dest) {
+// Helper: Copy directory recursively (with optional relative path filter)
+function copyDirSync(src, dest, shouldInclude = null, relBase = '') {
   if (!fs.existsSync(dest)) fs.mkdirSync(dest, { recursive: true });
   const entries = fs.readdirSync(src, { withFileTypes: true });
   for (const entry of entries) {
+    const relPath = relBase ? `${relBase}/${entry.name}` : entry.name;
+    const isDir = entry.isDirectory();
+    if (shouldInclude && !shouldInclude(relPath, entry.name, isDir)) {
+      continue;
+    }
     const srcPath = path.join(src, entry.name);
     const destPath = path.join(dest, entry.name);
-    if (entry.isDirectory()) {
-      copyDirSync(srcPath, destPath);
+    if (isDir) {
+      copyDirSync(srcPath, destPath, shouldInclude, relPath);
     } else {
       fs.copyFileSync(srcPath, destPath);
     }
@@ -159,11 +164,20 @@ fs.writeFileSync(releaseIndexHtmlPath, htmlContent, 'utf8');
 console.log('✅ Dynamic asset loader injected successfully!');
 
 
-// 4. Copy backend API folder to release/api
-console.log('📂 Copying API backend files...');
+// 4. Copy backend API folder to release/api (excluding secrets, logs, and user uploads)
+console.log('📂 Copying API backend files (excluding secrets, logs & runtime uploads)...');
 const apiSrc = path.join(projectRoot, 'api');
 const apiDest = path.join(releaseDir, 'api');
-copyDirSync(apiSrc, apiDest);
+copyDirSync(apiSrc, apiDest, (relPath, name, isDir) => {
+  const norm = relPath.replace(/\\/g, '/');
+  if (norm === 'config/firebase-service-account.json') return false;
+  if (norm === 'api_log.txt' || name.endsWith('.log')) return false;
+  if (norm === 'uploads' || norm.startsWith('uploads/')) {
+    if (isDir) return norm === 'uploads' || norm === 'uploads/releases';
+    return name === '.htaccess' || name === '.gitkeep';
+  }
+  return true;
+});
 
 console.log('✅ Success! Everything is packed into the "release" folder.');
 console.log(`Location: ${releaseDir}`);

@@ -5,6 +5,9 @@ import {
   ScrollView,
   RefreshControl,
   TouchableOpacity,
+  Modal,
+  TextInput,
+  Linking,
 } from 'react-native';
 import {
   Server,
@@ -24,6 +27,8 @@ import {
   Copy,
   Users,
   Clock,
+  MessageSquare,
+  X,
 } from 'lucide-react-native';
 import { apiFetch, getDefaultApiBaseUrl } from '../../../src/api/client';
 import { useTheme } from '../../../src/context/ThemeContext';
@@ -44,8 +49,9 @@ import {
 import { confirmAction, notify, shareTextOrCopy } from '../../../src/utils/feedback';
 import { useI18n } from '../../../src/i18n/I18nContext';
 import { PunchModal, PunchOfficeInfo, PunchPolicyInfo } from '../../../src/components/hrms/PunchModal';
+import { RegularizationRequestsTab } from '../../../src/components/hrms/RegularizationRequestsTab';
 
-type MainTab = 'roster' | 'calendar' | 'biometric' | 'punches' | 'cloud';
+type MainTab = 'roster' | 'calendar' | 'requests' | 'biometric' | 'punches' | 'cloud';
 
 interface RowAttEntry {
   status: string;
@@ -56,6 +62,32 @@ interface RowAttEntry {
   clock_in_distance_m?: number | null;
   working_hours?: number | null;
   remarks: string;
+  source?: string;
+  marked_by_name?: string;
+  marked_at?: string;
+  punch_device?: string;
+}
+
+const MOBILE_SOURCE_LABELS: Record<string, string> = {
+  mobile_app: 'Mobile App',
+  web_self_punch: 'Web Self-Punch',
+  mobile_roster: 'Mobile Roster',
+  web_roster: 'Web Roster',
+  excel_import: 'Excel Import',
+  biometric_sync: 'Biometric',
+  biometric_sim: 'Bio Sim',
+  regularization: 'Regularized',
+  notification_validate: 'Alert Validate',
+};
+
+function formatMobileSourceSummary(entry: RowAttEntry): string | null {
+  if (!entry?.status) return null;
+  const key = String(entry.source || '').trim().toLowerCase();
+  const label = key && MOBILE_SOURCE_LABELS[key] ? MOBILE_SOURCE_LABELS[key] : 'Manual';
+  const parts = [label];
+  if (entry.marked_by_name) parts.push(`by ${entry.marked_by_name}`);
+  if (entry.punch_device && entry.punch_device !== 'Web Browser') parts.push(entry.punch_device);
+  return parts.join(' · ');
 }
 
 export default function HRMSAttendanceScreen() {
@@ -73,10 +105,14 @@ export default function HRMSAttendanceScreen() {
   const [employees, setEmployees] = useState<any[]>([]);
   const [departments, setDepartments] = useState<any[]>([]);
   const [attMap, setAttMap] = useState<Record<number, RowAttEntry>>({});
+  const [savedAttMap, setSavedAttMap] = useState<Record<number, RowAttEntry>>({});
   const [myTodayRecord, setMyTodayRecord] = useState<any>(null);
   const [myEmpId, setMyEmpId] = useState<number | null>(null);
   const [myOffice, setMyOffice] = useState<PunchOfficeInfo | null>(null);
   const [attPolicy, setAttPolicy] = useState<PunchPolicyInfo | null>(null);
+  const [myWfhApprovedToday, setMyWfhApprovedToday] = useState(false);
+  const [pendingReqCount, setPendingReqCount] = useState(0);
+  const [prefillRequest, setPrefillRequest] = useState<{ key: number; request_type: 'Regularization' | 'WFH' } | null>(null);
   const [punchModalOpen, setPunchModalOpen] = useState(false);
   const [punchKind, setPunchKind] = useState<'in' | 'out'>('in');
 
@@ -85,6 +121,7 @@ export default function HRMSAttendanceScreen() {
   const [calYear, setCalYear] = useState(new Date().getFullYear());
   const [calEmpId, setCalEmpId] = useState<string>('me');
   const [calRecords, setCalRecords] = useState<any[]>([]);
+  const [selectedCalDay, setSelectedCalDay] = useState<string | null>(null);
 
   // Biometric Hub & Logs
   const [devices, setDevices] = useState<any[]>([]);
@@ -96,6 +133,27 @@ export default function HRMSAttendanceScreen() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [expandedEmpId, setExpandedEmpId] = useState<number | null>(null);
+  const [waReportOpen, setWaReportOpen] = useState(false);
+  const [waReportLoading, setWaReportLoading] = useState(false);
+  const [waReportText, setWaReportText] = useState('');
+
+  const handleOpenWaReport = async () => {
+    setWaReportOpen(true);
+    setWaReportLoading(true);
+    try {
+      const res = await apiFetch(`/hrms/attendance?action=daily_report&date=${encodeURIComponent(selectedDate)}`);
+      if (res?.success && res?.data?.whatsapp_text) {
+        setWaReportText(String(res.data.whatsapp_text));
+      } else {
+        setWaReportText('');
+        notify(_t('Error'), res?.error || _t('Could not load daily HR report.'));
+      }
+    } catch {
+      notify(_t('Error'), _t('Network error loading daily HR report.'));
+    } finally {
+      setWaReportLoading(false);
+    }
+  };
 
   const shiftSelectedDate = (deltaDays: number) => {
     const parts = selectedDate.split('-').map((n) => parseInt(n, 10));
@@ -149,9 +207,14 @@ export default function HRMSAttendanceScreen() {
             clock_in_distance_m: a.clock_in_distance_m ?? null,
             working_hours: a.working_hours ?? null,
             remarks: a.remarks || '',
+            source: a.source || '',
+            marked_by_name: a.marked_by_name || '',
+            marked_at: a.marked_at || a.updated_at || a.created_at || '',
+            punch_device: a.punch_device || '',
           };
         });
         setAttMap(m);
+        setSavedAttMap(m);
         if (!isAdmin) {
           setMyTodayRecord(attRes.data[0] || null);
         }
@@ -163,7 +226,16 @@ export default function HRMSAttendanceScreen() {
           if (dRes?.success && dRes.data) {
             if (dRes.data.my_office !== undefined) setMyOffice(dRes.data.my_office || null);
             if (dRes.data.attendance_policy) setAttPolicy(dRes.data.attendance_policy);
+            if (dRes.data.my_wfh_approved_today !== undefined) setMyWfhApprovedToday(Boolean(dRes.data.my_wfh_approved_today));
             if (!isAdmin && dRes.data.my_attendance) setMyTodayRecord(dRes.data.my_attendance);
+          }
+        })
+        .catch(() => {});
+
+      apiFetch(`/hrms/attendance/regularizations${isAdmin ? '' : '?ess=1'}`)
+        .then((rRes) => {
+          if (rRes?.success && rRes.summary) {
+            setPendingReqCount(Number(rRes.summary.pending_count || 0));
           }
         })
         .catch(() => {});
@@ -278,9 +350,21 @@ export default function HRMSAttendanceScreen() {
   };
 
   const handleSaveAttendance = async () => {
-    // Only save employees that already exist in attMap so unmarked employees are not silently marked Present!
+    const normTime = (v?: string) => String(v || '').trim().slice(0, 5);
+    // Only save employees that have an explicit status AND actually changed (preserve App/Biometric rows!)
     const entries = employees
-      .filter((emp) => Boolean(attMap[emp.id]?.status))
+      .filter((emp) => {
+        const cur = attMap[emp.id];
+        if (!cur || !String(cur.status || '').trim()) return false;
+        const prev = savedAttMap[emp.id];
+        if (!prev) return true;
+        return (
+          String(prev.status || '') !== String(cur.status || '') ||
+          normTime(prev.clock_in) !== normTime(cur.clock_in) ||
+          normTime(prev.clock_out) !== normTime(cur.clock_out) ||
+          String(prev.remarks || '').trim() !== String(cur.remarks || '').trim()
+        );
+      })
       .map((emp) => ({
         employee_id: emp.id,
         status: attMap[emp.id].status,
@@ -291,7 +375,7 @@ export default function HRMSAttendanceScreen() {
       }));
 
     if (entries.length === 0) {
-      notify(_t("Nothing to Save"), _t("Mark at least one employee before saving."));
+      notify(_t("Nothing to Save"), _t("No attendance changes to save."));
       return;
     }
 
@@ -299,7 +383,7 @@ export default function HRMSAttendanceScreen() {
     try {
       const res = await apiFetch('/hrms/attendance', {
         method: 'POST',
-        body: JSON.stringify({ entries, date: selectedDate }),
+        body: JSON.stringify({ entries, date: selectedDate, source: 'mobile_roster' }),
       });
       if (res.success) {
         notify(_t("Saved"), res.message || 'Attendance saved.');
@@ -379,10 +463,16 @@ export default function HRMSAttendanceScreen() {
             onPress={() => setSubTab('roster')}
           />
           <Button
-            title={isAdmin ? _t("Timesheet Calendar") : _t("History")}
+            title={isAdmin ? _t("Timesheet Calendar") : _t("Calendar")}
             variant={subTab === 'calendar' ? 'primary' : 'outline'}
             style={{ height: 32, paddingHorizontal: 12 }}
             onPress={() => setSubTab('calendar')}
+          />
+          <Button
+            title={pendingReqCount > 0 ? `${_t("Requests / WFH")} (${pendingReqCount})` : _t("Requests / WFH")}
+            variant={subTab === 'requests' ? 'primary' : 'outline'}
+            style={{ height: 32, paddingHorizontal: 12 }}
+            onPress={() => setSubTab('requests')}
           />
           {isAdmin ? (
             <>
@@ -432,29 +522,48 @@ export default function HRMSAttendanceScreen() {
                   </Text>
                 </View>
 
-                <View
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 4,
-                    backgroundColor: colors.card,
-                    borderWidth: 1,
-                    borderColor: colors.border,
-                    borderRadius: 999,
-                    paddingHorizontal: 6,
-                    paddingVertical: 5,
-                  }}
-                >
-                  <TouchableOpacity onPress={() => shiftSelectedDate(-1)} style={{ padding: 4 }}>
-                    <ChevronLeft size={15} color={colors.textMuted} />
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <TouchableOpacity
+                    onPress={handleOpenWaReport}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 4,
+                      backgroundColor: colors.successBg,
+                      borderWidth: 1,
+                      borderColor: colors.successBorder,
+                      borderRadius: 999,
+                      paddingHorizontal: 10,
+                      paddingVertical: 6,
+                    }}
+                  >
+                    <MessageSquare size={13} color={colors.success} />
+                    <Text style={{ fontSize: 11.5, fontWeight: '800', color: colors.success }}>{_t("WA Report")}</Text>
                   </TouchableOpacity>
-                  <Calendar size={13} color={colors.accent} />
-                  <Text style={{ fontSize: 12, fontWeight: '800', color: colors.text, fontVariant: ['tabular-nums'], paddingHorizontal: 2 }}>
-                    {selectedDate}
-                  </Text>
-                  <TouchableOpacity onPress={() => shiftSelectedDate(1)} style={{ padding: 4 }}>
-                    <ChevronRight size={15} color={colors.textMuted} />
-                  </TouchableOpacity>
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 4,
+                      backgroundColor: colors.card,
+                      borderWidth: 1,
+                      borderColor: colors.border,
+                      borderRadius: 999,
+                      paddingHorizontal: 6,
+                      paddingVertical: 5,
+                    }}
+                  >
+                    <TouchableOpacity onPress={() => shiftSelectedDate(-1)} style={{ padding: 4 }}>
+                      <ChevronLeft size={15} color={colors.textMuted} />
+                    </TouchableOpacity>
+                    <Calendar size={13} color={colors.accent} />
+                    <Text style={{ fontSize: 12, fontWeight: '800', color: colors.text, fontVariant: ['tabular-nums'], paddingHorizontal: 2 }}>
+                      {selectedDate}
+                    </Text>
+                    <TouchableOpacity onPress={() => shiftSelectedDate(1)} style={{ padding: 4 }}>
+                      <ChevronRight size={15} color={colors.textMuted} />
+                    </TouchableOpacity>
+                  </View>
                 </View>
               </View>
 
@@ -479,11 +588,20 @@ export default function HRMSAttendanceScreen() {
                     </Text>
                   </View>
                   {myEmpId === null && !loading ? null : !myTodayRecord?.clock_in ? (
-                    <Button
-                      title={_t("Clock In")}
-                      style={{ height: 34, paddingHorizontal: 14, backgroundColor: colors.accent }}
-                      onPress={() => openPunchModal('in')}
-                    />
+                    <View style={{ flexDirection: 'row', gap: 6 }}>
+                      <Button
+                        title={_t("Clock In")}
+                        style={{ height: 34, paddingHorizontal: 14, backgroundColor: colors.accent }}
+                        onPress={() => openPunchModal('in')}
+                      />
+                      {myTodayRecord?.status && ['Present', 'Late', 'Half Day', 'Half-Day'].includes(myTodayRecord.status) && !myTodayRecord?.clock_out ? (
+                        <Button
+                          title={_t("Clock Out")}
+                          style={{ height: 34, paddingHorizontal: 14, backgroundColor: colors.text }}
+                          onPress={() => openPunchModal('out')}
+                        />
+                      ) : null}
+                    </View>
                   ) : !myTodayRecord?.clock_out ? (
                     <Button
                       title={_t("Clock Out")}
@@ -656,6 +774,12 @@ export default function HRMSAttendanceScreen() {
                         <Text style={{ fontSize: 11.5, color: colors.textMuted, marginTop: 1 }} numberOfLines={1}>
                           {emp.emp_code} • {emp.department_name || 'General'}
                         </Text>
+                        {formatMobileSourceSummary(entry) ? (
+                          <Text style={{ fontSize: 10.5, color: colors.textSubtle, marginTop: 2 }} numberOfLines={1}>
+                            {formatMobileSourceSummary(entry)}
+                            {['Present', 'Late', 'Half-Day', 'Half Day'].includes(st) && !entry.clock_in ? ' • Missing Clock-In' : ''}
+                          </Text>
+                        ) : null}
                       </View>
                       <Badge
                         label={st}
@@ -798,12 +922,26 @@ export default function HRMSAttendanceScreen() {
                 ) : null}
                 {myTodayRecord?.remarks ? <Text style={{ fontSize: 12, color: colors.textSubtle }}>{myTodayRecord.remarks}</Text> : null}
                 {!myTodayRecord?.clock_in ? (
-                  <Button title={_t("Clock in now")} onPress={() => openPunchModal('in')} />
+                  <View style={{ gap: 8 }}>
+                    <Button title={_t("Clock in now")} onPress={() => openPunchModal('in')} />
+                    {myTodayRecord?.status && ['Present', 'Late', 'Half Day', 'Half-Day'].includes(myTodayRecord.status) && !myTodayRecord?.clock_out ? (
+                      <Button title={_t("Clock out now")} variant="outline" onPress={() => openPunchModal('out')} />
+                    ) : null}
+                  </View>
                 ) : !myTodayRecord?.clock_out ? (
                   <Button title={_t("Clock out now")} onPress={() => openPunchModal('out')} />
                 ) : (
                   <Text style={{ fontSize: 12, fontWeight: '700', color: colors.success }}>{_t("Your shift is complete for today.")}</Text>
                 )}
+                <Button
+                  title={_t("Regularize / Request WFH")}
+                  variant="outline"
+                  style={{ height: 34 }}
+                  onPress={() => {
+                    setSubTab('requests');
+                    setPrefillRequest({ key: Date.now(), request_type: 'Regularization' });
+                  }}
+                />
               </Card>
 
               <View style={{ gap: 8 }}>
@@ -901,6 +1039,113 @@ export default function HRMSAttendanceScreen() {
               />
             </Card>
 
+            {(() => {
+              const daysInMonth = new Date(calYear, calMonth, 0).getDate();
+              const firstWeekday = new Date(calYear, calMonth - 1, 1).getDay();
+              const byDate: Record<string, any> = {};
+              calRecords.forEach((r) => {
+                if (r?.date) byDate[String(r.date).slice(0, 10)] = r;
+              });
+
+              const getDayPalette = (status?: string) => {
+                const s = (status || '').toLowerCase();
+                if (s === 'present') return { bg: colors.successBg, border: colors.successBorder, fg: colors.success, short: 'P' };
+                if (s === 'late') return { bg: colors.warningBg, border: colors.warningBorder, fg: colors.warning, short: 'L' };
+                if (s === 'half-day' || s === 'half day') return { bg: colors.warningBg, border: colors.warningBorder, fg: colors.warning, short: 'HD' };
+                if (s === 'absent') return { bg: colors.dangerBg, border: colors.dangerBorder, fg: colors.danger, short: 'A' };
+                if (s === 'on leave' || s === 'leave') return { bg: colors.infoBg, border: colors.infoBorder, fg: colors.info, short: 'LV' };
+                return { bg: colors.cardMuted, border: colors.borderSubtle, fg: colors.textSubtle, short: '' };
+              };
+
+              const cells: (number | null)[] = [];
+              for (let i = 0; i < firstWeekday; i++) cells.push(null);
+              for (let d = 1; d <= daysInMonth; d++) cells.push(d);
+              while (cells.length % 7 !== 0) cells.push(null);
+
+              const weeks: (number | null)[][] = [];
+              for (let i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7));
+
+              const selectedRec = selectedCalDay ? byDate[selectedCalDay] : null;
+
+              return (
+                <View style={{ gap: 10 }}>
+                  <Card style={{ gap: 8, padding: 12 }}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, marginBottom: 2 }}>
+                      {[
+                        { label: 'P · Present', fg: colors.success, bg: colors.successBg },
+                        { label: 'L · Late', fg: colors.warning, bg: colors.warningBg },
+                        { label: 'HD · Half Day', fg: colors.warning, bg: colors.warningBg },
+                        { label: 'A · Absent', fg: colors.danger, bg: colors.dangerBg },
+                        { label: 'LV · Leave', fg: colors.info, bg: colors.infoBg },
+                      ].map((lg) => (
+                        <View key={lg.label} style={{ paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6, backgroundColor: lg.bg }}>
+                          <Text style={{ fontSize: 10, fontWeight: '700', color: lg.fg }}>{lg.label}</Text>
+                        </View>
+                      ))}
+                    </View>
+
+                    <View style={{ flexDirection: 'row', gap: 4 }}>
+                      {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((wd) => (
+                        <Text key={wd} style={{ flex: 1, textAlign: 'center', fontSize: 10.5, fontWeight: '700', color: colors.textSubtle }}>
+                          {wd}
+                        </Text>
+                      ))}
+                    </View>
+
+                    {weeks.map((wk, wi) => (
+                      <View key={wi} style={{ flexDirection: 'row', gap: 4 }}>
+                        {wk.map((d, di) => {
+                          if (!d) return <View key={`e-${di}`} style={{ flex: 1, height: 42 }} />;
+                          const dateKey = `${calYear}-${String(calMonth).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+                          const rec = byDate[dateKey];
+                          const pal = getDayPalette(rec?.status);
+                          const isSelected = selectedCalDay === dateKey;
+                          return (
+                            <TouchableOpacity
+                              key={dateKey}
+                              activeOpacity={0.78}
+                              onPress={() => setSelectedCalDay(isSelected ? null : dateKey)}
+                              style={{
+                                flex: 1,
+                                height: 44,
+                                borderRadius: 8,
+                                backgroundColor: pal.bg,
+                                borderWidth: isSelected ? 2 : 1,
+                                borderColor: isSelected ? colors.accent : pal.border,
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                              }}
+                            >
+                              <Text style={{ fontSize: 12, fontWeight: '800', color: colors.text }}>{d}</Text>
+                              {pal.short ? (
+                                <Text style={{ fontSize: 9.5, fontWeight: '800', color: pal.fg }}>{pal.short}</Text>
+                              ) : null}
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    ))}
+                  </Card>
+
+                  {selectedCalDay ? (
+                    <Card accentColor={colors.accent} style={{ gap: 4 }}>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <Text style={{ fontSize: 13.5, fontWeight: '800', color: colors.text }}>{selectedCalDay}</Text>
+                        <Badge label={selectedRec?.status || _t('Not Marked')} tone={getStatusTone(selectedRec?.status)} />
+                      </View>
+                      <Text style={{ fontSize: 12, color: colors.textMuted }}>
+                        {_t('In:')} {selectedRec?.clock_in || '—'} · {_t('Out:')} {selectedRec?.clock_out || '—'}
+                        {selectedRec?.working_hours ? ` · ${selectedRec.working_hours}h` : ''}
+                      </Text>
+                      {selectedRec?.remarks ? (
+                        <Text style={{ fontSize: 11.5, color: colors.textSubtle }}>{selectedRec.remarks}</Text>
+                      ) : null}
+                    </Card>
+                  ) : null}
+                </View>
+              );
+            })()}
+
             {calRecords.length === 0 ? (
               <Card>
                 <Text style={{ textAlign: 'center', fontSize: 13, color: colors.textMuted, paddingVertical: 18 }}>
@@ -922,6 +1167,23 @@ export default function HRMSAttendanceScreen() {
               ))
             )}
           </>
+        ) : null}
+
+        {/* REGULARIZATION & WFH REQUESTS */}
+        {subTab === 'requests' ? (
+          <RegularizationRequestsTab
+            isAdmin={isAdmin}
+            myEmpId={myEmpId}
+            employees={employees}
+            allowWfh={attPolicy?.allow_wfh === undefined ? true : Boolean(Number(attPolicy.allow_wfh))}
+            wfhRequiresApproval={Boolean(Number(attPolicy?.wfh_requires_approval ?? 0))}
+            prefillRequest={prefillRequest}
+            onSummaryChange={(cnt) => setPendingReqCount(cnt)}
+            onApprovedRefresh={() => {
+              void loadData();
+              void loadCalendar();
+            }}
+          />
         ) : null}
 
         {/* BIOMETRIC HUB */}
@@ -1114,6 +1376,11 @@ export default function HRMSAttendanceScreen() {
         todayRecord={myTodayRecord}
         office={myOffice}
         policy={attPolicy}
+        wfhApprovedToday={myWfhApprovedToday}
+        onRequestWfh={() => {
+          setSubTab('requests');
+          setPrefillRequest({ key: Date.now(), request_type: 'WFH' });
+        }}
         onClose={() => setPunchModalOpen(false)}
         onSuccess={() => {
           setPunchModalOpen(false);
@@ -1121,6 +1388,80 @@ export default function HRMSAttendanceScreen() {
           void loadCalendar();
         }}
       />
+
+      {/* Daily HR WhatsApp Report Modal */}
+      <Modal
+        visible={waReportOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setWaReportOpen(false)}
+      >
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'flex-end' }}>
+          <View
+            style={{
+              backgroundColor: colors.card,
+              borderTopLeftRadius: 20,
+              borderTopRightRadius: 20,
+              padding: 16,
+              maxHeight: '86%',
+              gap: 12,
+              borderTopWidth: 1,
+              borderColor: colors.border,
+            }}
+          >
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <View>
+                <Text style={{ fontSize: 16, fontWeight: '800', color: colors.text }}>
+                  {_t('Daily HR WhatsApp Report')}
+                </Text>
+                <Text style={{ fontSize: 11.5, color: colors.textMuted }}>{selectedDate}</Text>
+              </View>
+              <TouchableOpacity onPress={() => setWaReportOpen(false)} style={{ padding: 6 }}>
+                <X size={20} color={colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+
+            <TextInput
+              multiline
+              value={waReportLoading ? _t('Generating daily report...') : waReportText}
+              onChangeText={setWaReportText}
+              style={{
+                minHeight: 260,
+                maxHeight: 380,
+                borderRadius: 12,
+                borderWidth: 1,
+                borderColor: colors.border,
+                backgroundColor: colors.bg,
+                color: colors.text,
+                padding: 12,
+                fontSize: 12.5,
+                textAlignVertical: 'top',
+              }}
+            />
+
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Button
+                title={_t('Copy / Share')}
+                variant="outline"
+                disabled={waReportLoading || !waReportText}
+                style={{ flex: 1, height: 42 }}
+                icon={<Copy size={14} color={colors.text} />}
+                onPress={() => void shareTextOrCopy(`Daily HR Report (${selectedDate})`, waReportText)}
+              />
+              <Button
+                title={_t('Send on WhatsApp')}
+                disabled={waReportLoading || !waReportText}
+                style={{ flex: 1, height: 42, backgroundColor: '#16a34a' }}
+                icon={<MessageSquare size={14} color="#ffffff" />}
+                onPress={() => {
+                  const url = `https://wa.me/?text=${encodeURIComponent(waReportText)}`;
+                  void Linking.openURL(url).catch(() => notify(_t('Error'), _t('Could not open WhatsApp.')));
+                }}
+              />
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }

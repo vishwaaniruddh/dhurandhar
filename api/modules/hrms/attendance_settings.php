@@ -77,14 +77,15 @@ switch ($method) {
         $geofence_enabled = !empty($input['geofence_enabled']) ? 1 : 0;
         $geofence_radius_meters = max(10, min(50000, intval($input['geofence_radius_meters'] ?? 100)));
         $allow_wfh = array_key_exists('allow_wfh', $input) ? (!empty($input['allow_wfh']) ? 1 : 0) : 1;
+        $wfh_requires_approval = !empty($input['wfh_requires_approval']) ? 1 : 0;
 
         if (empty($webhook_secret)) {
             $webhook_secret = 'bio_' . bin2hex(random_bytes(12));
         }
 
         $stmt = $pdo->prepare("INSERT INTO hrms_attendance_settings 
-            (tenant_id, shift_start, shift_end, grace_minutes, half_day_hours, full_day_hours, overtime_threshold, biometric_device_brand, biometric_device_ip, biometric_device_port, biometric_device_key, auto_sync_enabled, webhook_secret, geofence_enabled, geofence_radius_meters, allow_wfh)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (tenant_id, shift_start, shift_end, grace_minutes, half_day_hours, full_day_hours, overtime_threshold, biometric_device_brand, biometric_device_ip, biometric_device_port, biometric_device_key, auto_sync_enabled, webhook_secret, geofence_enabled, geofence_radius_meters, allow_wfh, wfh_requires_approval)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON DUPLICATE KEY UPDATE 
                 shift_start = VALUES(shift_start),
                 shift_end = VALUES(shift_end),
@@ -100,14 +101,15 @@ switch ($method) {
                 webhook_secret = VALUES(webhook_secret),
                 geofence_enabled = VALUES(geofence_enabled),
                 geofence_radius_meters = VALUES(geofence_radius_meters),
-                allow_wfh = VALUES(allow_wfh)");
+                allow_wfh = VALUES(allow_wfh),
+                wfh_requires_approval = VALUES(wfh_requires_approval)");
 
         $stmt->execute([
             $tenant_id, $shift_start, $shift_end, $grace_minutes,
             $half_day_hours, $full_day_hours, $overtime_threshold,
             $biometric_device_brand, $biometric_device_ip, $biometric_device_port,
             $biometric_device_key, $auto_sync_enabled, $webhook_secret,
-            $geofence_enabled, $geofence_radius_meters, $allow_wfh
+            $geofence_enabled, $geofence_radius_meters, $allow_wfh, $wfh_requires_approval
         ]);
 
         echo json_encode(["success" => true, "message" => "Attendance & biometric configuration updated successfully."]);

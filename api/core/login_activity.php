@@ -24,6 +24,7 @@ if (!$payload || !isset($payload['user_id'])) {
 
 $userId = intval($payload['user_id']);
 $tenantId = isset($payload['tenant_id']) ? intval($payload['tenant_id']) : null;
+$isImpersonating = !empty($payload['impersonator']);
 
 // Read client session ID if provided by frontend
 $headers = function_exists('getallheaders') ? getallheaders() : [];
@@ -39,43 +40,45 @@ $method = $_SERVER['REQUEST_METHOD'];
 switch ($method) {
     case 'GET':
         try {
-            // Check if user has any existing records
-            $countStmt = $pdo->prepare("SELECT COUNT(*) FROM login_activities WHERE user_id = ?");
-            $countStmt->execute([$userId]);
-            $totalCount = (int)$countStmt->fetchColumn();
+            // Never record or update login_activities when a Superadmin/Admin impersonates another user
+            if (!$isImpersonating) {
+                $countStmt = $pdo->prepare("SELECT COUNT(*) FROM login_activities WHERE user_id = ?");
+                $countStmt->execute([$userId]);
+                $totalCount = (int)$countStmt->fetchColumn();
 
-            // Auto-seed current session if table is empty for this user or session is new
-            if ($totalCount === 0 || ($currentSessionId && $totalCount > 0)) {
-                $sessionExists = false;
-                if ($currentSessionId) {
-                    $chk = $pdo->prepare("SELECT id FROM login_activities WHERE user_id = ? AND session_id = ?");
-                    $chk->execute([$userId, $currentSessionId]);
-                    $sessionExists = (bool)$chk->fetchColumn();
-                }
-
-                if (!$sessionExists) {
-                    if (!$currentSessionId) {
-                        $currentSessionId = bin2hex(random_bytes(16));
+                // Auto-seed current session if table is empty for this user or session is new
+                if ($totalCount === 0 || ($currentSessionId && $totalCount > 0)) {
+                    $sessionExists = false;
+                    if ($currentSessionId) {
+                        $chk = $pdo->prepare("SELECT id FROM login_activities WHERE user_id = ? AND session_id = ?");
+                        $chk->execute([$userId, $currentSessionId]);
+                        $sessionExists = (bool)$chk->fetchColumn();
                     }
-                    $seed = $pdo->prepare("
-                        INSERT INTO login_activities (user_id, tenant_id, session_id, ip_address, user_agent, browser, os, device_type, location, status, login_time, last_active_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', NOW(), NOW())
-                    ");
-                    $seed->execute([
-                        $userId,
-                        $tenantId,
-                        $currentSessionId,
-                        $clientIp,
-                        $_SERVER['HTTP_USER_AGENT'] ?? '',
-                        $parsedUA['browser'],
-                        $parsedUA['os'],
-                        $parsedUA['device_type'],
-                        $location
-                    ]);
-                } else {
-                    // Update last active
-                    $upd = $pdo->prepare("UPDATE login_activities SET last_active_at = NOW(), ip_address = ? WHERE user_id = ? AND session_id = ?");
-                    $upd->execute([$clientIp, $userId, $currentSessionId]);
+
+                    if (!$sessionExists) {
+                        if (!$currentSessionId) {
+                            $currentSessionId = bin2hex(random_bytes(16));
+                        }
+                        $seed = $pdo->prepare("
+                            INSERT INTO login_activities (user_id, tenant_id, session_id, ip_address, user_agent, browser, os, device_type, location, status, login_time, last_active_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', NOW(), NOW())
+                        ");
+                        $seed->execute([
+                            $userId,
+                            $tenantId,
+                            $currentSessionId,
+                            $clientIp,
+                            $_SERVER['HTTP_USER_AGENT'] ?? '',
+                            $parsedUA['browser'],
+                            $parsedUA['os'],
+                            $parsedUA['device_type'],
+                            $location
+                        ]);
+                    } else {
+                        // Update last active
+                        $upd = $pdo->prepare("UPDATE login_activities SET last_active_at = NOW(), ip_address = ? WHERE user_id = ? AND session_id = ?");
+                        $upd->execute([$clientIp, $userId, $currentSessionId]);
+                    }
                 }
             }
 
@@ -96,7 +99,7 @@ switch ($method) {
 
             foreach ($rows as $row) {
                 $isCurrent = false;
-                if ($currentSessionId && $row['session_id'] === $currentSessionId) {
+                if (!$isImpersonating && $currentSessionId && $row['session_id'] === $currentSessionId) {
                     $isCurrent = true;
                     $foundCurrent = true;
                 }
@@ -122,8 +125,8 @@ switch ($method) {
                 $activities[] = $item;
             }
 
-            // If currentSessionId was not matched but we have items, designate the first active as current
-            if (!$foundCurrent && !empty($activities)) {
+            // If currentSessionId was not matched (and not impersonating), designate the first active as current
+            if (!$isImpersonating && !$foundCurrent && !empty($activities)) {
                 $activities[0]['is_current'] = true;
                 $currentSessionData = $activities[0];
             }
@@ -133,9 +136,10 @@ switch ($method) {
 
             echo json_encode([
                 "success" => true,
+                "is_impersonating" => $isImpersonating,
                 "activities" => $activities,
                 "current_session" => $currentSessionData,
-                "current_session_id" => $currentSessionId,
+                "current_session_id" => $isImpersonating ? null : $currentSessionId,
                 "total_active" => $activeCount,
                 "client_meta" => [
                     "ip" => $clientIp,

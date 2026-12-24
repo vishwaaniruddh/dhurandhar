@@ -25,7 +25,9 @@ import {
   Flame,
   Calendar,
   StickyNote,
+  MapPin,
 } from 'lucide-react-native';
+import * as Location from 'expo-location';
 import { apiFetch, getDefaultApiBaseUrl } from '../../api/client';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
@@ -53,7 +55,7 @@ import {
 import { confirmAction, notify } from '../../utils/feedback';
 import { useI18n } from '../../i18n/I18nContext';
 
-const TIMELINE_FILTERS = ['All', 'Note', 'Call', 'Email', 'Meeting', 'Status', 'Proposal'];
+const TIMELINE_FILTERS = ['All', 'Note', 'Call', 'Visit', 'Email', 'Meeting', 'Status', 'Proposal'];
 const DOC_TYPES = ['General', 'Proposal', 'Contract', 'Invoice', 'KYC / Scope'];
 
 interface Props {
@@ -93,8 +95,9 @@ export const LeadDetailSheetModal: React.FC<Props> = ({
   const [timelineSearch, setTimelineSearch] = useState('');
 
   // Quick activity composer
-  const [actType, setActType] = useState<'Note' | 'Call' | 'Meeting' | 'Email'>('Note');
+  const [actType, setActType] = useState<'Note' | 'Call' | 'Visit' | 'Meeting' | 'Email'>('Note');
   const [callOutcome, setCallOutcome] = useState('Answered');
+  const [visitOutcome, setVisitOutcome] = useState('Interested');
   const [details, setDetails] = useState('');
   const [sendEmailClient, setSendEmailClient] = useState(false);
   const [postingAct, setPostingAct] = useState(false);
@@ -153,14 +156,46 @@ export const LeadDetailSheetModal: React.FC<Props> = ({
     try {
       const finalDetails =
         actType === 'Call' ? `[Outcome: ${callOutcome}] ${details.trim()}` : details.trim();
-      const res = await apiFetch('/lead-activities', {
-        method: 'POST',
-        body: JSON.stringify({
-          lead_id: lead.id,
-          activity_type: actType,
-          details: finalDetails,
-        }),
-      });
+      let res: any;
+      if (actType === 'Visit') {
+        let lat: number | null = null;
+        let lng: number | null = null;
+        let addr: string | null = null;
+        try {
+          const perm = await Location.getForegroundPermissionsAsync();
+          if (perm.status === 'granted') {
+            const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+            lat = Number(pos.coords.latitude.toFixed(7));
+            lng = Number(pos.coords.longitude.toFixed(7));
+            addr = `GPS ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+          }
+        } catch {
+          // GPS optional inside inline sheet
+        }
+        res = await apiFetch('/crm-visits', {
+          method: 'POST',
+          body: JSON.stringify({
+            action: 'log_visit',
+            lead_id: lead.id,
+            visit_type: 'Site Visit',
+            visit_status: 'Completed',
+            outcome: visitOutcome,
+            summary: finalDetails,
+            checkin_lat: lat,
+            checkin_lng: lng,
+            checkin_address: addr,
+          }),
+        });
+      } else {
+        res = await apiFetch('/lead-activities', {
+          method: 'POST',
+          body: JSON.stringify({
+            lead_id: lead.id,
+            activity_type: actType,
+            details: finalDetails,
+          }),
+        });
+      }
       if (res.success) {
         if (sendEmailClient && lead.email) {
           await apiFetch('/send-lead-email', {
@@ -283,6 +318,7 @@ export const LeadDetailSheetModal: React.FC<Props> = ({
 
   const renderTimelineIcon = (rawType?: string) => {
     const t = String(rawType || '').toLowerCase();
+    if (t.includes('visit')) return { Icon: MapPin, accent: colors.accent, tintBg: colors.accentBg, tintFg: colors.accent };
     if (t.includes('call')) return { Icon: Phone, accent: undefined, tintBg: colors.cardMuted, tintFg: colors.text };
     if (t.includes('proposal') || t.includes('quote') || t.includes('doc')) {
       return { Icon: FileText, accent: colors.accent, tintBg: colors.accentBg, tintFg: colors.accent };
@@ -641,7 +677,7 @@ export const LeadDetailSheetModal: React.FC<Props> = ({
               {/* Stitch 08 White Inline Activity Composer Card */}
               <Card style={{ gap: 12, padding: 14, borderRadius: 16, backgroundColor: colors.card }}>
                 <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-                  {(['Note', 'Call', 'Meeting', 'Email'] as const).map((t) => {
+                  {(['Note', 'Call', 'Visit', 'Meeting', 'Email'] as const).map((t) => {
                     const active = actType === t;
                     return (
                       <TouchableOpacity
@@ -673,6 +709,33 @@ export const LeadDetailSheetModal: React.FC<Props> = ({
                         <TouchableOpacity
                           key={oc}
                           onPress={() => setCallOutcome(oc)}
+                          activeOpacity={0.8}
+                          style={{
+                            paddingHorizontal: 10,
+                            paddingVertical: 5,
+                            borderRadius: 999,
+                            backgroundColor: active ? colors.primary : colors.cardMuted,
+                            borderWidth: 1,
+                            borderColor: active ? colors.primary : colors.borderSubtle,
+                          }}
+                        >
+                          <Text style={{ fontSize: 11.5, fontWeight: '600', color: active ? colors.primaryText : colors.textMuted }}>
+                            {_t(oc)}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+                ) : null}
+
+                {actType === 'Visit' ? (
+                  <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                    {['Interested', 'Proposal Requested', 'Follow-up Required', 'Order Closed', 'Not Available'].map((oc) => {
+                      const active = visitOutcome === oc;
+                      return (
+                        <TouchableOpacity
+                          key={oc}
+                          onPress={() => setVisitOutcome(oc)}
                           activeOpacity={0.8}
                           style={{
                             paddingHorizontal: 10,

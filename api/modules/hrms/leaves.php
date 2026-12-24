@@ -10,6 +10,57 @@ $user_context = getCurrentUserContext();
 $is_admin_or_manager = $user_context && in_array($user_context['role'], ['Admin', 'Manager', 'Superadmin']);
 $current_emp_id = getCurrentEmployeeId($pdo, $tenant_id);
 
+try {
+    $colPaid = $pdo->query("SHOW COLUMNS FROM hrms_leave_types LIKE 'is_paid'")->fetch();
+    if (!$colPaid) {
+        $pdo->exec("ALTER TABLE hrms_leave_types ADD COLUMN is_paid TINYINT(1) NOT NULL DEFAULT 1 AFTER default_days");
+    }
+    $pdo->exec("UPDATE hrms_leave_types SET is_paid = 0 WHERE LOWER(TRIM(name)) IN ('unpaid leave', 'lwp', 'lop', 'leave without pay', 'loss of pay')");
+} catch (\Throwable $e) {}
+
+if (!function_exists('getTenantLeaveWorkingDays')) {
+    function getTenantLeaveWorkingDays($pdo, $tenant_id) {
+        $default = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+        try {
+            $stmt = $pdo->prepare("SELECT working_days FROM hrms_work_update_settings WHERE tenant_id = ? LIMIT 1");
+            $stmt->execute([$tenant_id]);
+            $raw = trim((string)($stmt->fetchColumn() ?: ''));
+            if ($raw !== '') {
+                $parts = array_values(array_filter(array_map(function ($d) {
+                    return substr(ucfirst(strtolower(trim($d))), 0, 3);
+                }, explode(',', $raw))));
+                if (!empty($parts)) return $parts;
+            }
+        } catch (\Throwable $e) {}
+        return $default;
+    }
+}
+
+if (!function_exists('computeWorkingLeaveDates')) {
+    function computeWorkingLeaveDates($pdo, $tenant_id, $from_date, $to_date) {
+        $holStmt = $pdo->prepare("SELECT date FROM hrms_holidays WHERE tenant_id = ? AND date BETWEEN ? AND ?");
+        $holStmt->execute([$tenant_id, $from_date, $to_date]);
+        $holMap = [];
+        foreach ($holStmt->fetchAll(PDO::FETCH_COLUMN) as $hd) {
+            $holMap[$hd] = true;
+        }
+        $workingDays = getTenantLeaveWorkingDays($pdo, $tenant_id);
+
+        $dates = [];
+        $cur = strtotime($from_date);
+        $end = strtotime($to_date);
+        while ($cur !== false && $end !== false && $cur <= $end) {
+            $d = date('Y-m-d', $cur);
+            $dayName = date('D', $cur);
+            if (!isset($holMap[$d]) && in_array($dayName, $workingDays, true)) {
+                $dates[] = $d;
+            }
+            $cur = strtotime('+1 day', $cur);
+        }
+        return $dates;
+    }
+}
+
 switch ($method) {
     case 'GET':
         if ($action === 'types') {
@@ -103,16 +154,19 @@ switch ($method) {
                 exit;
             }
             // Create leave type
-            $name = $input['name'] ?? '';
-            $default_days = $input['default_days'] ?? 12;
+            $name = trim((string)($input['name'] ?? ''));
+            $default_days = intval($input['default_days'] ?? 12);
+            $is_paid = array_key_exists('is_paid', $input)
+                ? (!empty($input['is_paid']) ? 1 : 0)
+                : ((stripos($name, 'unpaid') !== false || strcasecmp($name, 'LOP') === 0 || strcasecmp($name, 'LWP') === 0) ? 0 : 1);
             
             if (empty($name)) {
                 echo json_encode(["success" => false, "error" => "Leave type name is required."]);
                 exit;
             }
             
-            $stmt = $pdo->prepare("INSERT INTO hrms_leave_types (name, default_days, tenant_id) VALUES (?, ?, ?)");
-            $stmt->execute([$name, $default_days, $tenant_id]);
+            $stmt = $pdo->prepare("INSERT INTO hrms_leave_types (name, default_days, is_paid, tenant_id) VALUES (?, ?, ?, ?)");
+            $stmt->execute([$name, $default_days, $is_paid, $tenant_id]);
             echo json_encode(["success" => true, "message" => "Leave type created.", "id" => $pdo->lastInsertId()]);
             
         } else {
@@ -137,10 +191,9 @@ switch ($method) {
                 exit;
             }
             
-            // Calculate days
-            $d1 = new DateTime($from_date);
-            $d2 = new DateTime($to_date);
-            $days = $d1->diff($d2)->days + 1;
+            // Calculate working days excluding holidays and weekly offs
+            $workingDates = computeWorkingLeaveDates($pdo, $tenant_id, $from_date, $to_date);
+            $days = count($workingDates) > 0 ? count($workingDates) : ((new DateTime($from_date))->diff(new DateTime($to_date))->days + 1);
             
             // Check leave balance
             $year = date('Y', strtotime($from_date));
@@ -148,12 +201,15 @@ switch ($method) {
             $balance->execute([$employee_id, $leave_type_id, $year, $tenant_id]);
             $bal = $balance->fetch();
             
-            // For Unpaid Leave, skip balance check
-            $lt_check = $pdo->prepare("SELECT name FROM hrms_leave_types WHERE id = ? AND tenant_id = ?");
+            // For Unpaid Leave / LOP, skip balance check
+            $lt_check = $pdo->prepare("SELECT name, COALESCE(is_paid, 1) as is_paid FROM hrms_leave_types WHERE id = ? AND tenant_id = ?");
             $lt_check->execute([$leave_type_id, $tenant_id]);
-            $lt_name = $lt_check->fetch()['name'] ?? '';
+            $ltRow = $lt_check->fetch();
+            $lt_name = $ltRow['name'] ?? '';
+            $isPaidType = !isset($ltRow['is_paid']) || intval($ltRow['is_paid']) === 1;
+            $isUnpaid = !$isPaidType || stripos($lt_name, 'unpaid') !== false || strcasecmp(trim($lt_name), 'LOP') === 0 || strcasecmp(trim($lt_name), 'LWP') === 0;
             
-            if ($lt_name !== 'Unpaid Leave' && $bal && $bal['remaining'] < $days) {
+            if (!$isUnpaid && $bal && floatval($bal['remaining']) < $days) {
                 echo json_encode(["success" => false, "error" => "Insufficient leave balance. Available: {$bal['remaining']} days, Requested: $days days."]);
                 exit;
             }
@@ -175,11 +231,14 @@ switch ($method) {
         if ($action === 'types') {
             // Update leave type
             $id = $input['id'] ?? null;
-            $name = $input['name'] ?? '';
-            $default_days = $input['default_days'] ?? 12;
+            $name = trim((string)($input['name'] ?? ''));
+            $default_days = intval($input['default_days'] ?? 12);
+            $is_paid = array_key_exists('is_paid', $input)
+                ? (!empty($input['is_paid']) ? 1 : 0)
+                : ((stripos($name, 'unpaid') !== false || strcasecmp($name, 'LOP') === 0 || strcasecmp($name, 'LWP') === 0) ? 0 : 1);
             
-            $stmt = $pdo->prepare("UPDATE hrms_leave_types SET name = ?, default_days = ? WHERE id = ? AND tenant_id = ?");
-            $stmt->execute([$name, $default_days, $id, $tenant_id]);
+            $stmt = $pdo->prepare("UPDATE hrms_leave_types SET name = ?, default_days = ?, is_paid = ? WHERE id = ? AND tenant_id = ?");
+            $stmt->execute([$name, $default_days, $is_paid, $id, $tenant_id]);
             echo json_encode(["success" => true, "message" => "Leave type updated."]);
             
         } else {
@@ -203,15 +262,51 @@ switch ($method) {
                 exit;
             }
             
+            $prevStatus = (string)($leave['status'] ?? '');
+            if ($prevStatus === $status) {
+                echo json_encode(["success" => true, "message" => "Leave request is already $status."]);
+                exit;
+            }
+
             // Update status
             $stmt = $pdo->prepare("UPDATE hrms_leave_requests SET status = ?, approved_by = ? WHERE id = ? AND tenant_id = ?");
             $stmt->execute([$status, $approved_by, $id, $tenant_id]);
             
-            // If approved, deduct from balance
-            if ($status === 'Approved') {
-                $year = date('Y', strtotime($leave['from_date']));
+            $year = date('Y', strtotime($leave['from_date']));
+            $workingDates = computeWorkingLeaveDates($pdo, $tenant_id, $leave['from_date'], $leave['to_date']);
+            if (empty($workingDates)) {
+                $cur = strtotime($leave['from_date']);
+                $end = strtotime($leave['to_date']);
+                while ($cur !== false && $end !== false && $cur <= $end) {
+                    $workingDates[] = date('Y-m-d', $cur);
+                    $cur = strtotime('+1 day', $cur);
+                }
+            }
+
+            // Deduct or restore balance + sync hrms_attendance with 'On Leave'
+            if ($status === 'Approved' && $prevStatus !== 'Approved') {
                 $pdo->prepare("UPDATE hrms_leave_balances SET used = used + ?, remaining = remaining - ? WHERE employee_id = ? AND leave_type_id = ? AND year = ? AND tenant_id = ?")
                     ->execute([$leave['days'], $leave['days'], $leave['employee_id'], $leave['leave_type_id'], $year, $tenant_id]);
+
+                $chkAtt = $pdo->prepare("SELECT id, status FROM hrms_attendance WHERE employee_id = ? AND date = ? AND tenant_id = ? LIMIT 1");
+                $insAtt = $pdo->prepare("INSERT INTO hrms_attendance (employee_id, date, status, remarks, tenant_id) VALUES (?, ?, 'On Leave', ?, ?)");
+                $updAtt = $pdo->prepare("UPDATE hrms_attendance SET status = 'On Leave', remarks = ? WHERE id = ?");
+                foreach ($workingDates as $wd) {
+                    $chkAtt->execute([$leave['employee_id'], $wd, $tenant_id]);
+                    $attRow = $chkAtt->fetch();
+                    if (!$attRow) {
+                        $insAtt->execute([$leave['employee_id'], $wd, 'Approved leave', $tenant_id]);
+                    } elseif (in_array(strtolower((string)$attRow['status']), ['absent', ''], true)) {
+                        $updAtt->execute(['Approved leave', $attRow['id']]);
+                    }
+                }
+            } elseif ($status === 'Rejected' && $prevStatus === 'Approved') {
+                $pdo->prepare("UPDATE hrms_leave_balances SET used = GREATEST(0, used - ?), remaining = remaining + ? WHERE employee_id = ? AND leave_type_id = ? AND year = ? AND tenant_id = ?")
+                    ->execute([$leave['days'], $leave['days'], $leave['employee_id'], $leave['leave_type_id'], $year, $tenant_id]);
+                foreach ($workingDates as $wd) {
+                    $pdo->prepare("DELETE FROM hrms_attendance WHERE employee_id = ? AND date = ? AND tenant_id = ? AND status = 'On Leave' AND clock_in IS NULL")
+                        ->execute([$leave['employee_id'], $wd, $tenant_id]);
+                }
             }
             
             echo json_encode(["success" => true, "message" => "Leave request $status."]);

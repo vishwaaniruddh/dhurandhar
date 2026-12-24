@@ -42,7 +42,7 @@ type AuthStep = 'login' | 'otp' | 'forgot';
 
 export default function LoginScreen() {
   const router = useRouter();
-  const { login, user } = useAuth();
+  const { login, user, triggerPostLoginReveal } = useAuth();
   const { colors } = useTheme();
   const { t } = useI18n();
 
@@ -150,6 +150,7 @@ export default function LoginScreen() {
         setStep('otp');
       } else if (res.success && res.token) {
         await login(res.token, res.session_id || null);
+        triggerPostLoginReveal();
         router.replace('/');
       } else if ((res.error_code || res.code) === 'DEVICE_LOCKED' || (res.error_code || res.code) === 'DEVICE_BLOCKED') {
         setLockAlert({
@@ -229,6 +230,7 @@ export default function LoginScreen() {
 
       if (res.success && res.token) {
         await login(res.token, res.session_id || null);
+        triggerPostLoginReveal();
         router.replace('/');
       } else if ((res.error_code || res.code) === 'DEVICE_LOCKED' || (res.error_code || res.code) === 'DEVICE_BLOCKED') {
         setLockAlert({

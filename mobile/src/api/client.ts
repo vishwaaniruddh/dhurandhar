@@ -2,7 +2,7 @@ import { Platform } from 'react-native';
 import { getStorageItem } from '../utils/storage';
 
 const PROD_API_URL = 'https://workforce.sarsspl.com/api';
-const PROD_SOCKET_URL = 'https://workforce.sarsspl.com';
+const PROD_SOCKET_URL = 'https://dhurandhar-socket.sarsspl.com';
 
 export function getDefaultApiBaseUrl(): string {
   if (process.env.EXPO_PUBLIC_API_URL) {

@@ -2,6 +2,8 @@
 // api/modules/chat/chat.php
 require_once __DIR__ . '/../../core/db.php';
 require_once __DIR__ . '/../../core/jwt.php'; // ensure authentication functions are loaded
+require_once __DIR__ . '/../../core/socket_helper.php';
+require_once __DIR__ . '/../../core/fcm_helper.php';
 
 header('Content-Type: application/json');
 
@@ -29,17 +31,7 @@ if (!$user) {
 }
 
 function trigger_socket_webhook($endpoint, $payload) {
-    $webhook_url = 'http://localhost:3001/api/webhook/' . $endpoint;
-    $payload['secret'] = 'dhurandhar_webhook_secret_handshake_2026!';
-    
-    $ch = curl_init($webhook_url);
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-    curl_setopt($ch, CURLOPT_POST, true);
-    curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($payload));
-    curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
-    curl_setopt($ch, CURLOPT_TIMEOUT, 1); // Fast timeout so it doesn't block PHP if Node is down
-    curl_exec($ch);
-    curl_close($ch);
+    triggerSocketWebhook((string)$endpoint, is_array($payload) ? $payload : []);
 }
 
 $action = $_GET['action'] ?? '';
@@ -161,7 +153,28 @@ try {
         
         // Trigger socket webhook for real-time delivery
         trigger_socket_webhook('new-message', ['message' => $new_msg]);
-        
+
+        // Trigger FCM push notification so locked/closed mobile devices wake up cleanly
+        if ($receiver_id && intval($receiver_id) !== intval($user['id'])) {
+            $senderName = trim(($user['first_name'] ?? '') . ' ' . ($user['last_name'] ?? ''));
+            if ($senderName === '') {
+                $senderName = $user['email'] ?? ('User #' . $user['id']);
+            }
+            $trimmedText = trim((string)$message);
+            $isCallMsg = ($trimmedText === '📞 Voice call initiated' || $trimmedText === '📹 Video call initiated');
+            $pushBody = $trimmedText !== ''
+                ? $trimmedText
+                : ($attachment_name ? ('📎 ' . $attachment_name) : 'New message');
+
+            sendFcmPushToUsers($pdo, [intval($receiver_id)], [
+                'type' => $isCallMsg ? 'incoming_call' : 'chat',
+                'title' => $isCallMsg ? ('Incoming Call · ' . $senderName) : $senderName,
+                'body' => $pushBody,
+                'sender_id' => (string)$user['id'],
+                'route' => 'shared/chat?userId=' . $user['id'],
+            ]);
+        }
+
         echo json_encode(["success" => true, "data" => $new_msg]);
     }
     

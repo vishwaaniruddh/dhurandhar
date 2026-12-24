@@ -88,6 +88,19 @@ export const DOC_CATEGORIES = [
 
 export const ATTENDANCE_STATUSES = ['Present', 'Late', 'Half-Day', 'Absent', 'On Leave'] as const;
 export const OT_STATUSES = ['All', 'Pending', 'Approved', 'Paid', 'Rejected'] as const;
+export const EXPENSE_STATUSES = ['All', 'Pending', 'Approved', 'Paid', 'Rejected'] as const;
+export const EXPENSE_CATEGORIES = [
+  'Travel',
+  'Mileage',
+  'Accommodation',
+  'Meals & Per Diem',
+  'Client Entertainment',
+  'Office Supplies',
+  'Internet & Phone',
+  'Training & Events',
+  'General',
+  'Other',
+] as const;
 export const LEAVE_STATUSES = ['All', 'Pending', 'Approved', 'Rejected'] as const;
 
 export const CANDIDATE_STAGES = [

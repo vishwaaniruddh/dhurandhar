@@ -13,18 +13,21 @@ import {
   RefreshCw,
   Edit3,
   Phone,
+  Mail,
   ChevronRight,
+  ChevronDown,
   Building2,
   MapPin,
   UserCheck,
   GitMerge,
+  ShieldCheck,
   X,
 } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { apiFetch } from '../../../src/api/client';
 import { useAuth } from '../../../src/context/AuthContext';
 import { useTheme } from '../../../src/context/ThemeContext';
-import { Card, Badge, Button, SearchBar, KeyboardModal } from '../../../src/components/ui/Primitives';
+import { Card, Badge, Button, SearchBar, KeyboardModal, SegmentedControl } from '../../../src/components/ui/Primitives';
 import { EMPLOYMENT_TYPES, getStatusTone } from '../../../src/constants/hrms';
 import { EmployeeFormModal } from '../../../src/components/hrms/EmployeeFormModal';
 import { EmployeeDetailModal } from '../../../src/components/hrms/EmployeeDetailModal';
@@ -33,6 +36,7 @@ import { getStorageItem, setStorageItem } from '../../../src/utils/storage';
 import { useI18n } from '../../../src/i18n/I18nContext';
 
 type StatusTab = 'All' | 'Active' | 'Probation' | 'Offboarded';
+type EmployeeScopeTab = 'all' | 'dept' | 'office';
 
 export default function HRMSEmployeesScreen() {
   const { t: _t } = useI18n();
@@ -53,6 +57,8 @@ export default function HRMSEmployeesScreen() {
   const [deptFilter, setDeptFilter] = useState('All');
   const [officeFilter, setOfficeFilter] = useState('All');
   const [typeFilter, setTypeFilter] = useState('All');
+  const [empScopeTab, setEmpScopeTab] = useState<EmployeeScopeTab>('all');
+  const [filterDrawerOpen, setFilterDrawerOpen] = useState<'office' | 'dept' | 'type' | null>(null);
   const [search, setSearch] = useState('');
 
   const [formOpen, setFormOpen] = useState(false);
@@ -269,22 +275,79 @@ export default function HRMSEmployeesScreen() {
     return { all: employees.length, active, probation, offboarded, fullTime, contract, unassignedOffice };
   }, [employees]);
 
+  const myEmployeeRecord = useMemo(() => {
+    if (!user?.id) return null;
+    return (
+      employees.find((e) => Number(e.user_id) === Number(user.id)) ||
+      employees.find((e) => user.email && String(e.email || '').toLowerCase() === String(user.email).toLowerCase()) ||
+      null
+    );
+  }, [employees, user?.id, user?.email]);
+
+  const myManagerRecord = useMemo(() => {
+    if (!myEmployeeRecord?.reporting_manager_id) return null;
+    return employees.find((e) => Number(e.id) === Number(myEmployeeRecord.reporting_manager_id)) || null;
+  }, [employees, myEmployeeRecord?.reporting_manager_id]);
+
+  const employeeScopeCounts = useMemo(() => {
+    const activePeers = employees.filter((e) => !['Resigned', 'Terminated'].includes(e.status));
+    const myDeptId = myEmployeeRecord?.department_id ? String(myEmployeeRecord.department_id) : null;
+    const myOfficeId = myEmployeeRecord?.office_id ? String(myEmployeeRecord.office_id) : null;
+    return {
+      all: activePeers.length,
+      dept: myDeptId ? activePeers.filter((e) => String(e.department_id) === myDeptId).length : 0,
+      office: myOfficeId ? activePeers.filter((e) => String(e.office_id) === myOfficeId).length : 0,
+    };
+  }, [employees, myEmployeeRecord]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return employees.filter((e) => {
-      if (statusTab === 'Active' && e.status !== 'Active') return false;
-      if (statusTab === 'Probation' && e.status !== 'Probation' && e.status !== 'On Probation') return false;
-      if (statusTab === 'Offboarded' && !['Resigned', 'Terminated'].includes(e.status)) return false;
-      if (deptFilter !== 'All' && String(e.department_id) !== deptFilter) return false;
-      if (officeFilter === 'Unassigned' && e.office_id) return false;
-      if (officeFilter !== 'All' && officeFilter !== 'Unassigned' && String(e.office_id) !== officeFilter) return false;
-      if (typeFilter !== 'All' && (e.employment_type || 'Full-time') !== typeFilter) return false;
+      if (!isAdmin) {
+        if (['Resigned', 'Terminated'].includes(e.status)) return false;
+        if (empScopeTab === 'dept') {
+          if (!myEmployeeRecord?.department_id || String(e.department_id) !== String(myEmployeeRecord.department_id)) {
+            return false;
+          }
+        }
+        if (empScopeTab === 'office') {
+          if (!myEmployeeRecord?.office_id || String(e.office_id) !== String(myEmployeeRecord.office_id)) {
+            return false;
+          }
+        }
+      } else {
+        if (statusTab === 'Active' && e.status !== 'Active') return false;
+        if (statusTab === 'Probation' && e.status !== 'Probation' && e.status !== 'On Probation') return false;
+        if (statusTab === 'Offboarded' && !['Resigned', 'Terminated'].includes(e.status)) return false;
+        if (deptFilter !== 'All' && String(e.department_id) !== deptFilter) return false;
+        if (officeFilter === 'Unassigned' && e.office_id) return false;
+        if (officeFilter !== 'All' && officeFilter !== 'Unassigned' && String(e.office_id) !== officeFilter) return false;
+        if (typeFilter !== 'All' && (e.employment_type || 'Full-time') !== typeFilter) return false;
+      }
       if (!q) return true;
       return `${e.first_name || ''} ${e.last_name || ''} ${e.emp_code || ''} ${e.email || ''} ${e.department_name || ''} ${e.designation_name || ''} ${e.office_name || ''}`
         .toLowerCase()
         .includes(q);
     });
-  }, [employees, statusTab, deptFilter, officeFilter, typeFilter, search]);
+  }, [employees, isAdmin, empScopeTab, myEmployeeRecord, statusTab, deptFilter, officeFilter, typeFilter, search]);
+
+  const activeOfficeName =
+    officeFilter === 'All'
+      ? _t('Offices')
+      : officeFilter === 'Unassigned'
+        ? _t('Unassigned')
+        : offices.find((o) => String(o.id) === officeFilter)?.name || _t('Offices');
+  const activeDeptName =
+    deptFilter === 'All' ? _t('Departments') : departments.find((d) => String(d.id) === deptFilter)?.name || _t('Departments');
+
+  const hasAdminFilters = statusTab !== 'All' || deptFilter !== 'All' || officeFilter !== 'All' || typeFilter !== 'All';
+
+  const resetAdminFilters = () => {
+    setStatusTab('All');
+    setDeptFilter('All');
+    setOfficeFilter('All');
+    setTypeFilter('All');
+  };
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -294,48 +357,240 @@ export default function HRMSEmployeesScreen() {
         refreshControl={<RefreshControl refreshing={loading} onRefresh={loadAll} />}
         contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: 32 }}
         ListHeaderComponent={
-          <View style={{ gap: 12 }}>
-            {/* Stitch #21 Header: HRMS Directory / Team + Add Employee CTA */}
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', gap: 8 }}>
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 10.5, fontWeight: '800', letterSpacing: 0.8, textTransform: 'uppercase', color: colors.textSubtle }}>
-                  {_t("HRMS Directory")}
-                </Text>
-                <Text style={{ fontSize: 22, fontWeight: '800', color: colors.text, letterSpacing: -0.5, marginTop: 2 }}>
-                  {_t("Team")}
-                </Text>
-              </View>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                {isAdmin && employees.length >= 2 ? (
+          isAdmin ? (
+            <View style={{ gap: 12 }}>
+              {/* Stitch #ef75698a: HRMS Admin Team Directory Header */}
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', gap: 8 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 10.5, fontWeight: '800', letterSpacing: 0.8, textTransform: 'uppercase', color: colors.textSubtle }}>
+                    {_t("HRMS Directory")}
+                  </Text>
+                  <Text style={{ fontSize: 22, fontWeight: '800', color: colors.text, letterSpacing: -0.5, marginTop: 2 }}>
+                    {_t("Team")}
+                  </Text>
+                </View>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  {employees.length >= 2 ? (
+                    <TouchableOpacity
+                      activeOpacity={0.78}
+                      onPress={() => openMergeModal()}
+                      accessibilityLabel={_t("Merge Duplicates")}
+                      style={{
+                        height: 36,
+                        paddingHorizontal: 10,
+                        borderRadius: 10,
+                        backgroundColor: duplicateGroups.length > 0 ? colors.warningBg : colors.card,
+                        borderWidth: 1,
+                        borderColor: duplicateGroups.length > 0 ? colors.warning : colors.border,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                    >
+                      <GitMerge size={14} color={duplicateGroups.length > 0 ? colors.warning : colors.text} />
+                      {duplicateGroups.length > 0 ? (
+                        <Text style={{ fontSize: 11, fontWeight: '800', color: colors.warning }}>
+                          {duplicateGroups.length}
+                        </Text>
+                      ) : null}
+                    </TouchableOpacity>
+                  ) : null}
                   <TouchableOpacity
                     activeOpacity={0.78}
-                    onPress={() => openMergeModal()}
-                    accessibilityLabel={_t("Merge Duplicates")}
+                    onPress={handleSyncAndRefresh}
+                    disabled={syncing}
+                    accessibilityLabel={_t("Sync")}
                     style={{
+                      width: 36,
                       height: 36,
-                      paddingHorizontal: 10,
                       borderRadius: 10,
-                      backgroundColor: duplicateGroups.length > 0 ? colors.warningBg : colors.card,
+                      backgroundColor: colors.card,
                       borderWidth: 1,
-                      borderColor: duplicateGroups.length > 0 ? colors.warning : colors.border,
+                      borderColor: colors.border,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <RefreshCw size={15} color={colors.text} />
+                  </TouchableOpacity>
+                  <Button
+                    title={_t("Add Employee")}
+                    style={{ height: 36, paddingHorizontal: 13, backgroundColor: colors.accent }}
+                    icon={<UserPlus size={14} color="#ffffff" />}
+                    onPress={() => {
+                      setEditingEmp(null);
+                      setFormOpen(true);
+                    }}
+                  />
+                </View>
+              </View>
+
+              {/* 2x2 Bauhaus KPI Grid (Total, Active, Unassigned Office, Probation) */}
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                <TouchableOpacity activeOpacity={0.8} onPress={resetAdminFilters} style={{ width: '48.7%' }}>
+                  <Card accentColor={colors.text} style={{ paddingVertical: 11, paddingHorizontal: 12, gap: 2 }}>
+                    <Text style={{ fontSize: 10.5, fontWeight: '700', color: colors.textMuted, textTransform: 'uppercase' }}>{_t("Total Staff")}</Text>
+                    <Text style={{ fontSize: 21, fontWeight: '800', color: colors.text, fontVariant: ['tabular-nums'] }}>{counts.all}</Text>
+                  </Card>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  onPress={() => setStatusTab((p) => (p === 'Active' ? 'All' : 'Active'))}
+                  style={{ width: '48.7%' }}
+                >
+                  <Card accentColor={colors.success} style={{ paddingVertical: 11, paddingHorizontal: 12, gap: 2 }}>
+                    <Text style={{ fontSize: 10.5, fontWeight: '700', color: colors.textMuted, textTransform: 'uppercase' }}>{_t("Active")}</Text>
+                    <Text style={{ fontSize: 21, fontWeight: '800', color: colors.success, fontVariant: ['tabular-nums'] }}>{counts.active}</Text>
+                  </Card>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  onPress={() => setOfficeFilter((p) => (p === 'Unassigned' ? 'All' : 'Unassigned'))}
+                  style={{ width: '48.7%' }}
+                >
+                  <Card accentColor={counts.unassignedOffice > 0 ? colors.warning : colors.accent} style={{ paddingVertical: 11, paddingHorizontal: 12, gap: 2 }}>
+                    <Text style={{ fontSize: 10.5, fontWeight: '700', color: colors.textMuted, textTransform: 'uppercase' }}>{_t("No Office")}</Text>
+                    <Text
+                      style={{
+                        fontSize: 21,
+                        fontWeight: '800',
+                        color: counts.unassignedOffice > 0 ? colors.warning : colors.accent,
+                        fontVariant: ['tabular-nums'],
+                      }}
+                    >
+                      {counts.unassignedOffice}
+                    </Text>
+                  </Card>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  onPress={() => setStatusTab((p) => (p === 'Probation' ? 'All' : 'Probation'))}
+                  style={{ width: '48.7%' }}
+                >
+                  <Card accentColor={colors.accent} style={{ paddingVertical: 11, paddingHorizontal: 12, gap: 2 }}>
+                    <Text style={{ fontSize: 10.5, fontWeight: '700', color: colors.textMuted, textTransform: 'uppercase' }}>{_t("Probation")}</Text>
+                    <Text style={{ fontSize: 21, fontWeight: '800', color: colors.accent, fontVariant: ['tabular-nums'] }}>{counts.probation}</Text>
+                  </Card>
+                </TouchableOpacity>
+              </View>
+
+              {/* Voice-Enabled Search Bar */}
+              <SearchBar
+                value={search}
+                onChangeText={setSearch}
+                placeholder={_t("Search name, ID, office, or role...")}
+                speechFieldId="team-dir-search"
+              />
+
+              {/* Unified Single Compact Horizontal Filter Strip */}
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7, alignItems: 'center' }}>
+                {(['All', 'Active', 'Probation', 'Offboarded'] as StatusTab[]).map((tabId) => {
+                  const active = statusTab === tabId;
+                  return (
+                    <TouchableOpacity
+                      key={tabId}
+                      activeOpacity={0.8}
+                      onPress={() => setStatusTab(tabId)}
+                      style={{
+                        paddingHorizontal: 12,
+                        paddingVertical: 7,
+                        borderRadius: 999,
+                        backgroundColor: active ? colors.text : colors.card,
+                        borderWidth: 1,
+                        borderColor: active ? colors.text : colors.border,
+                      }}
+                    >
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: active ? colors.bg : colors.textMuted }}>
+                        {_t(tabId)}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+
+                {offices.length > 0 || counts.unassignedOffice > 0 ? (
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    onPress={() => setFilterDrawerOpen('office')}
+                    style={{
                       flexDirection: 'row',
                       alignItems: 'center',
                       gap: 4,
+                      paddingHorizontal: 11,
+                      paddingVertical: 7,
+                      borderRadius: 999,
+                      backgroundColor: officeFilter !== 'All' ? colors.accentBg : colors.card,
+                      borderWidth: 1,
+                      borderColor: officeFilter !== 'All' ? colors.accent : colors.border,
                     }}
                   >
-                    <GitMerge size={14} color={duplicateGroups.length > 0 ? colors.warning : colors.text} />
-                    {duplicateGroups.length > 0 ? (
-                      <Text style={{ fontSize: 11, fontWeight: '800', color: colors.warning }}>
-                        {duplicateGroups.length}
-                      </Text>
-                    ) : null}
+                    <MapPin size={12} color={officeFilter !== 'All' ? colors.accent : colors.textMuted} />
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: officeFilter !== 'All' ? colors.accent : colors.textMuted }}>
+                      {activeOfficeName}
+                    </Text>
+                    <ChevronDown size={12} color={officeFilter !== 'All' ? colors.accent : colors.textMuted} />
                   </TouchableOpacity>
                 ) : null}
+
+                {departments.length > 0 ? (
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    onPress={() => setFilterDrawerOpen('dept')}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 4,
+                      paddingHorizontal: 11,
+                      paddingVertical: 7,
+                      borderRadius: 999,
+                      backgroundColor: deptFilter !== 'All' ? colors.accentBg : colors.card,
+                      borderWidth: 1,
+                      borderColor: deptFilter !== 'All' ? colors.accent : colors.border,
+                    }}
+                  >
+                    <Building2 size={12} color={deptFilter !== 'All' ? colors.accent : colors.textMuted} />
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: deptFilter !== 'All' ? colors.accent : colors.textMuted }}>
+                      {activeDeptName}
+                    </Text>
+                    <ChevronDown size={12} color={deptFilter !== 'All' ? colors.accent : colors.textMuted} />
+                  </TouchableOpacity>
+                ) : null}
+
+                {hasAdminFilters ? (
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    onPress={resetAdminFilters}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 3,
+                      paddingHorizontal: 10,
+                      paddingVertical: 7,
+                      borderRadius: 999,
+                      backgroundColor: colors.dangerBg,
+                    }}
+                  >
+                    <X size={12} color={colors.danger} />
+                    <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.danger }}>{_t("Reset")}</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </ScrollView>
+            </View>
+          ) : (
+            <View style={{ gap: 12 }}>
+              {/* Stitch #3cabab98: Employee Self-Service Team Header */}
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', gap: 8 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 10.5, fontWeight: '800', letterSpacing: 0.8, textTransform: 'uppercase', color: colors.textSubtle }}>
+                    {_t("My Workspace")}
+                  </Text>
+                  <Text style={{ fontSize: 22, fontWeight: '800', color: colors.text, letterSpacing: -0.5, marginTop: 2 }}>
+                    {_t("Team Directory")}
+                  </Text>
+                </View>
                 <TouchableOpacity
                   activeOpacity={0.78}
                   onPress={handleSyncAndRefresh}
-                  disabled={syncing}
-                  accessibilityLabel={_t("Sync")}
+                  accessibilityLabel={_t("Refresh")}
                   style={{
                     width: 36,
                     height: 36,
@@ -349,139 +604,130 @@ export default function HRMSEmployeesScreen() {
                 >
                   <RefreshCw size={15} color={colors.text} />
                 </TouchableOpacity>
-                {isAdmin ? (
-                  <Button
-                    title={_t("Add Employee")}
-                    style={{ height: 36, paddingHorizontal: 13, backgroundColor: colors.accent }}
-                    icon={<UserPlus size={14} color="#ffffff" />}
-                    onPress={() => {
-                      setEditingEmp(null);
-                      setFormOpen(true);
-                    }}
-                  />
-                ) : null}
               </View>
+
+              {/* Hero "My Team & Reporting" Card */}
+              {myEmployeeRecord ? (
+                <Card accentColor={colors.accent} style={{ padding: 14, gap: 10 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 11 }}>
+                    <View
+                      style={{
+                        width: 46,
+                        height: 46,
+                        borderRadius: 12,
+                        backgroundColor: colors.accentBg,
+                        borderWidth: 1,
+                        borderColor: colors.accentBorder,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <Text style={{ fontSize: 15, fontWeight: '900', color: colors.accent }}>
+                        {`${(myEmployeeRecord.first_name || '').charAt(0)}${(myEmployeeRecord.last_name || '').charAt(0)}`.toUpperCase() || 'E'}
+                      </Text>
+                    </View>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text }} numberOfLines={1}>
+                          {myEmployeeRecord.first_name} {myEmployeeRecord.last_name}
+                        </Text>
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: colors.accent, fontVariant: ['tabular-nums'] }}>
+                          {myEmployeeRecord.emp_code}
+                        </Text>
+                      </View>
+                      <Text style={{ fontSize: 12, color: colors.textMuted }} numberOfLines={1}>
+                        {myEmployeeRecord.department_name || _t('Team')} • {myEmployeeRecord.designation_name || _t('Employee')}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 5,
+                        paddingHorizontal: 9,
+                        paddingVertical: 5,
+                        borderRadius: 8,
+                        backgroundColor: colors.cardMuted,
+                        borderWidth: 1,
+                        borderColor: colors.borderSubtle,
+                      }}
+                    >
+                      <MapPin size={12} color={colors.accent} />
+                      <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.text }}>
+                        {myEmployeeRecord.office_name
+                          ? `${myEmployeeRecord.office_name}${myEmployeeRecord.office_radius_meters ? ` (${myEmployeeRecord.office_radius_meters}m)` : ''}`
+                          : _t('No Office Assigned')}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {myManagerRecord ? (
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                        paddingTop: 9,
+                        borderTopWidth: 1,
+                        borderTopColor: colors.borderSubtle,
+                      }}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                        <ShieldCheck size={15} color={colors.success} />
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontSize: 10.5, fontWeight: '700', color: colors.textSubtle, textTransform: 'uppercase' }}>
+                            {_t("Reports To")}
+                          </Text>
+                          <Text style={{ fontSize: 13, fontWeight: '800', color: colors.text }} numberOfLines={1}>
+                            {myManagerRecord.first_name} {myManagerRecord.last_name}
+                            {myManagerRecord.designation_name ? ` • ${myManagerRecord.designation_name}` : ''}
+                          </Text>
+                        </View>
+                      </View>
+                      {myManagerRecord.phone ? (
+                        <TouchableOpacity
+                          onPress={() => Linking.openURL(`tel:${myManagerRecord.phone}`).catch(() => {})}
+                          style={{
+                            width: 34,
+                            height: 34,
+                            borderRadius: 17,
+                            backgroundColor: colors.accentBg,
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          <Phone size={15} color={colors.accent} />
+                        </TouchableOpacity>
+                      ) : null}
+                    </View>
+                  ) : null}
+                </Card>
+              ) : null}
+
+              {/* Voice-Enabled Search Bar */}
+              <SearchBar
+                value={search}
+                onChangeText={setSearch}
+                placeholder={_t("Search colleagues, department, or office...")}
+                speechFieldId="team-dir-search"
+              />
+
+              {/* 3-Option Segmented Scope Control */}
+              <SegmentedControl
+                value={empScopeTab}
+                onChange={(val) => setEmpScopeTab(val as EmployeeScopeTab)}
+                options={[
+                  { key: 'all', label: `All Team (${employeeScopeCounts.all})` },
+                  { key: 'dept', label: `My Dept (${employeeScopeCounts.dept})` },
+                  { key: 'office', label: `My Office (${employeeScopeCounts.office})` },
+                ]}
+              />
             </View>
-
-            {/* 3-Column Headcount Summary Strip with Bauhaus Accent Bars */}
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              <Card accentColor={colors.text} style={{ flex: 1, paddingVertical: 11, paddingHorizontal: 10, gap: 2 }}>
-                <Text style={{ fontSize: 10.5, fontWeight: '700', color: colors.textMuted, textTransform: 'uppercase' }}>{_t("Total")}</Text>
-                <Text style={{ fontSize: 21, fontWeight: '800', color: colors.text, fontVariant: ['tabular-nums'] }}>{counts.all}</Text>
-              </Card>
-              <Card accentColor={colors.accent} style={{ flex: 1, paddingVertical: 11, paddingHorizontal: 10, gap: 2 }}>
-                <Text style={{ fontSize: 10.5, fontWeight: '700', color: colors.textMuted, textTransform: 'uppercase' }}>{_t("Full-Time")}</Text>
-                <Text style={{ fontSize: 21, fontWeight: '800', color: colors.accent, fontVariant: ['tabular-nums'] }}>{counts.fullTime}</Text>
-              </Card>
-              <Card accentColor={colors.danger} style={{ flex: 1, paddingVertical: 11, paddingHorizontal: 10, gap: 2 }}>
-                <Text style={{ fontSize: 10.5, fontWeight: '700', color: colors.textMuted, textTransform: 'uppercase' }}>{_t("Contract")}</Text>
-                <Text style={{ fontSize: 21, fontWeight: '800', color: colors.danger, fontVariant: ['tabular-nums'] }}>{counts.contract}</Text>
-              </Card>
-            </View>
-
-            {/* Voice-Enabled Search Bar */}
-            <SearchBar
-              value={search}
-              onChangeText={setSearch}
-              placeholder={_t("Search name, ID, or role...")}
-              speechFieldId="team-dir-search"
-            />
-
-            {/* Filter Chips Row 1: Status */}
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7 }}>
-              {(
-                [
-                  { id: 'All', label: `${_t("All")} (${counts.all})` },
-                  { id: 'Active', label: `${_t("Active")} (${counts.active})` },
-                  { id: 'Probation', label: `${_t("Probation")} (${counts.probation})` },
-                  { id: 'Offboarded', label: `${_t("Offboarded")} (${counts.offboarded})` },
-                ] as { id: StatusTab; label: string }[]
-              ).map((tab) => {
-                const active = statusTab === tab.id;
-                return (
-                  <TouchableOpacity
-                    key={tab.id}
-                    activeOpacity={0.8}
-                    onPress={() => setStatusTab(tab.id)}
-                    style={{
-                      paddingHorizontal: 13,
-                      paddingVertical: 7,
-                      borderRadius: 999,
-                      backgroundColor: active ? colors.text : colors.card,
-                      borderWidth: 1,
-                      borderColor: active ? colors.text : colors.border,
-                    }}
-                  >
-                    <Text style={{ fontSize: 12, fontWeight: '700', color: active ? colors.bg : colors.textMuted }}>
-                      {tab.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-
-            {/* Office Filters */}
-            {offices.length > 0 || counts.unassignedOffice > 0 ? (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-                <Button
-                  title={_t("All Offices")}
-                  variant={officeFilter === 'All' ? 'primary' : 'outline'}
-                  style={{ height: 28, paddingHorizontal: 10 }}
-                  onPress={() => setOfficeFilter('All')}
-                />
-                {counts.unassignedOffice > 0 ? (
-                  <Button
-                    title={`${_t("Unassigned")} (${counts.unassignedOffice})`}
-                    variant={officeFilter === 'Unassigned' ? 'primary' : 'outline'}
-                    style={{ height: 28, paddingHorizontal: 10 }}
-                    onPress={() => setOfficeFilter('Unassigned')}
-                  />
-                ) : null}
-                {offices.map((o) => (
-                  <Button
-                    key={`off-${o.id}`}
-                    title={o.name}
-                    variant={officeFilter === String(o.id) ? 'primary' : 'outline'}
-                    style={{ height: 28, paddingHorizontal: 10 }}
-                    onPress={() => setOfficeFilter(String(o.id))}
-                  />
-                ))}
-              </ScrollView>
-            ) : null}
-
-            {/* Department & Employment Type Filters */}
-            {departments.length > 0 ? (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-                <Button
-                  title={_t("All Depts")}
-                  variant={deptFilter === 'All' ? 'primary' : 'outline'}
-                  style={{ height: 28, paddingHorizontal: 10 }}
-                  onPress={() => setDeptFilter('All')}
-                />
-                {departments.map((d) => (
-                  <Button
-                    key={d.id}
-                    title={d.name}
-                    variant={deptFilter === String(d.id) ? 'primary' : 'outline'}
-                    style={{ height: 28, paddingHorizontal: 10 }}
-                    onPress={() => setDeptFilter(String(d.id))}
-                  />
-                ))}
-              </ScrollView>
-            ) : null}
-
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-              {['All', ...EMPLOYMENT_TYPES].map((et) => (
-                <Button
-                  key={et}
-                  title={et === 'All' ? _t("All Types") : et}
-                  variant={typeFilter === et ? 'primary' : 'outline'}
-                  style={{ height: 28, paddingHorizontal: 10 }}
-                  onPress={() => setTypeFilter(et)}
-                />
-              ))}
-            </ScrollView>
-          </View>
+          )
         }
         ListEmptyComponent={
           <Card>
@@ -490,8 +736,123 @@ export default function HRMSEmployeesScreen() {
             </Text>
           </Card>
         }
-        renderItem={({ item }) => (
-          <Card style={{ gap: 10, padding: 14 }}>
+        renderItem={({ item }) => {
+          if (!isAdmin) {
+            const initials = `${(item.first_name || '').charAt(0)}${(item.last_name || '').charAt(0)}`.toUpperCase() || 'E';
+            const isSelf = Number(item.user_id) === Number(user?.id);
+            return (
+              <Card
+                accentColor={isSelf ? colors.accent : undefined}
+                style={{ padding: 13, gap: 8 }}
+              >
+                <TouchableOpacity
+                  onPress={() => setDetailEmp(item)}
+                  activeOpacity={0.82}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}
+                >
+                  <View
+                    style={{
+                      width: 44,
+                      height: 44,
+                      borderRadius: 11,
+                      backgroundColor: isSelf ? colors.accentBg : colors.cardMuted,
+                      borderWidth: 1,
+                      borderColor: isSelf ? colors.accentBorder : colors.border,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <Text style={{ fontSize: 14, fontWeight: '800', color: isSelf ? colors.accent : colors.text }}>
+                      {initials}
+                    </Text>
+                  </View>
+
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <Text style={{ fontSize: 14.5, fontWeight: '800', color: colors.text }} numberOfLines={1}>
+                        {item.first_name} {item.last_name}
+                      </Text>
+                      {isSelf ? <Badge label={_t("You")} tone="info" /> : null}
+                    </View>
+                    <Text style={{ fontSize: 12, color: colors.textMuted }} numberOfLines={1}>
+                      {item.designation_name || item.user_role || _t('Staff')}
+                    </Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 3, flexWrap: 'wrap' }}>
+                      {item.department_name ? (
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                          <Building2 size={11} color={colors.textSubtle} />
+                          <Text style={{ fontSize: 11, color: colors.textMuted }}>{item.department_name}</Text>
+                        </View>
+                      ) : null}
+                      {item.office_name ? (
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                          <MapPin size={11} color={colors.accent} />
+                          <Text style={{ fontSize: 11, fontWeight: '600', color: colors.accent }}>{item.office_name}</Text>
+                        </View>
+                      ) : null}
+                    </View>
+                  </View>
+
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    {item.phone ? (
+                      <TouchableOpacity
+                        activeOpacity={0.78}
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          Linking.openURL(`tel:${item.phone}`).catch(() => {});
+                        }}
+                        accessibilityLabel={_t("Call")}
+                        style={{
+                          width: 34,
+                          height: 34,
+                          borderRadius: 17,
+                          backgroundColor: colors.accentBg,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <Phone size={15} color={colors.accent} />
+                      </TouchableOpacity>
+                    ) : null}
+                    {item.email ? (
+                      <TouchableOpacity
+                        activeOpacity={0.78}
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          Linking.openURL(`mailto:${item.email}`).catch(() => {});
+                        }}
+                        accessibilityLabel={_t("Email")}
+                        style={{
+                          width: 34,
+                          height: 34,
+                          borderRadius: 17,
+                          backgroundColor: colors.cardMuted,
+                          borderWidth: 1,
+                          borderColor: colors.border,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <Mail size={15} color={colors.text} />
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                </TouchableOpacity>
+              </Card>
+            );
+          }
+
+          const cardAccent =
+            ['Resigned', 'Terminated'].includes(item.status)
+              ? colors.danger
+              : !item.office_id && offices.length > 0
+                ? colors.warning
+                : item.status === 'Active'
+                  ? colors.success
+                  : colors.accent;
+
+          return (
+          <Card accentColor={cardAccent} style={{ gap: 10, padding: 14 }}>
             <TouchableOpacity onPress={() => setDetailEmp(item)} activeOpacity={0.82} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
               <View
                 style={{
@@ -659,7 +1020,8 @@ export default function HRMSEmployeesScreen() {
               </View>
             </View>
           </Card>
-        )}
+          );
+        }}
       />
 
       <EmployeeFormModal
@@ -890,6 +1252,124 @@ export default function HRMSEmployeesScreen() {
               onPress={() => officePickEmp && handleQuickAssignOffice(officePickEmp, null)}
             />
           ) : null}
+        </Card>
+      </KeyboardModal>
+      <KeyboardModal visible={Boolean(filterDrawerOpen)} onRequestClose={() => setFilterDrawerOpen(null)}>
+        <Card style={{ borderBottomLeftRadius: 0, borderBottomRightRadius: 0, maxHeight: '72%', paddingBottom: 20, gap: 12 }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Text style={{ fontSize: 16, fontWeight: '800', color: colors.text }}>
+              {filterDrawerOpen === 'office'
+                ? _t('Filter by Office')
+                : filterDrawerOpen === 'dept'
+                  ? _t('Filter by Department')
+                  : _t('Filter by Employment Type')}
+            </Text>
+            <TouchableOpacity onPress={() => setFilterDrawerOpen(null)}>
+              <X size={20} color={colors.textMuted} />
+            </TouchableOpacity>
+          </View>
+          <ScrollView contentContainerStyle={{ gap: 8 }}>
+            {filterDrawerOpen === 'office' ? (
+              <>
+                <TouchableOpacity
+                  onPress={() => {
+                    setOfficeFilter('All');
+                    setFilterDrawerOpen(null);
+                  }}
+                  style={{
+                    padding: 12,
+                    borderRadius: 10,
+                    borderWidth: 1,
+                    borderColor: officeFilter === 'All' ? colors.accent : colors.border,
+                    backgroundColor: officeFilter === 'All' ? colors.accentBg : colors.card,
+                  }}
+                >
+                  <Text style={{ fontSize: 13.5, fontWeight: '700', color: colors.text }}>{_t('All Offices')}</Text>
+                </TouchableOpacity>
+                {counts.unassignedOffice > 0 ? (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setOfficeFilter('Unassigned');
+                      setFilterDrawerOpen(null);
+                    }}
+                    style={{
+                      padding: 12,
+                      borderRadius: 10,
+                      borderWidth: 1,
+                      borderColor: officeFilter === 'Unassigned' ? colors.warning : colors.border,
+                      backgroundColor: officeFilter === 'Unassigned' ? colors.warningBg : colors.card,
+                    }}
+                  >
+                    <Text style={{ fontSize: 13.5, fontWeight: '700', color: colors.warning }}>
+                      {_t('Unassigned Only')} ({counts.unassignedOffice})
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
+                {offices.map((o) => {
+                  const sel = officeFilter === String(o.id);
+                  return (
+                    <TouchableOpacity
+                      key={`f-off-${o.id}`}
+                      onPress={() => {
+                        setOfficeFilter(String(o.id));
+                        setFilterDrawerOpen(null);
+                      }}
+                      style={{
+                        padding: 12,
+                        borderRadius: 10,
+                        borderWidth: 1,
+                        borderColor: sel ? colors.accent : colors.border,
+                        backgroundColor: sel ? colors.accentBg : colors.card,
+                      }}
+                    >
+                      <Text style={{ fontSize: 13.5, fontWeight: '700', color: colors.text }}>{o.name}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </>
+            ) : null}
+
+            {filterDrawerOpen === 'dept' ? (
+              <>
+                <TouchableOpacity
+                  onPress={() => {
+                    setDeptFilter('All');
+                    setFilterDrawerOpen(null);
+                  }}
+                  style={{
+                    padding: 12,
+                    borderRadius: 10,
+                    borderWidth: 1,
+                    borderColor: deptFilter === 'All' ? colors.accent : colors.border,
+                    backgroundColor: deptFilter === 'All' ? colors.accentBg : colors.card,
+                  }}
+                >
+                  <Text style={{ fontSize: 13.5, fontWeight: '700', color: colors.text }}>{_t('All Departments')}</Text>
+                </TouchableOpacity>
+                {departments.map((d) => {
+                  const sel = deptFilter === String(d.id);
+                  return (
+                    <TouchableOpacity
+                      key={`f-dept-${d.id}`}
+                      onPress={() => {
+                        setDeptFilter(String(d.id));
+                        setFilterDrawerOpen(null);
+                      }}
+                      style={{
+                        padding: 12,
+                        borderRadius: 10,
+                        borderWidth: 1,
+                        borderColor: sel ? colors.accent : colors.border,
+                        backgroundColor: sel ? colors.accentBg : colors.card,
+                      }}
+                    >
+                      <Text style={{ fontSize: 13.5, fontWeight: '700', color: colors.text }}>{d.name}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </>
+            ) : null}
+          </ScrollView>
         </Card>
       </KeyboardModal>
     </View>

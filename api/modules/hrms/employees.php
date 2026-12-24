@@ -157,6 +157,16 @@ switch ($method) {
                 $params[] = $status;
             }
 
+            if (!empty($_GET['ess'])) {
+                $essEmpId = getCurrentEmployeeId($pdo, $tenant_id);
+                if ($essEmpId) {
+                    $sql .= " AND e.id = ?";
+                    $params[] = $essEmpId;
+                } else {
+                    $sql .= " AND 1 = 0";
+                }
+            }
+
             $sql .= " ORDER BY e.first_name ASC";
 
             $stmt = $pdo->prepare($sql);
@@ -535,6 +545,16 @@ switch ($method) {
             ]
         );
 
+        if (!empty($userAccount['user_id']) && !empty($reporting_manager_id)) {
+            $mUidStmt = $pdo->prepare("SELECT user_id FROM hrms_employees WHERE id = ? AND tenant_id = ? LIMIT 1");
+            $mUidStmt->execute([intval($reporting_manager_id), $tenant_id]);
+            $mgrUid = $mUidStmt->fetchColumn();
+            if ($mgrUid && intval($mgrUid) !== intval($userAccount['user_id'])) {
+                $pdo->prepare("UPDATE users SET reports_to_user_id = ? WHERE id = ? AND tenant_id = ?")
+                    ->execute([intval($mgrUid), intval($userAccount['user_id']), $tenant_id]);
+            }
+        }
+
         echo json_encode([
             "success" => true,
             "message" => "Employee created.",
@@ -717,6 +737,26 @@ switch ($method) {
 
             if ($explicitIsActive === false) {
                 setEmployeeLinkedUserActiveState($pdo, $tenant_id, $emp['id'], false);
+            }
+
+            // Keep users.reports_to_user_id synchronized with hrms_employees.reporting_manager_id
+            if (array_key_exists('reporting_manager_id', $input)) {
+                $uidRow = $pdo->prepare("SELECT user_id, reporting_manager_id FROM hrms_employees WHERE id = ? AND tenant_id = ? LIMIT 1");
+                $uidRow->execute([$emp['id'], $tenant_id]);
+                $empMgr = $uidRow->fetch(PDO::FETCH_ASSOC);
+                if ($empMgr && !empty($empMgr['user_id'])) {
+                    $mgrUid = null;
+                    if (!empty($empMgr['reporting_manager_id'])) {
+                        $mUidStmt = $pdo->prepare("SELECT user_id FROM hrms_employees WHERE id = ? AND tenant_id = ? LIMIT 1");
+                        $mUidStmt->execute([intval($empMgr['reporting_manager_id']), $tenant_id]);
+                        $foundMUid = $mUidStmt->fetchColumn();
+                        if ($foundMUid && intval($foundMUid) !== intval($empMgr['user_id'])) {
+                            $mgrUid = intval($foundMUid);
+                        }
+                    }
+                    $pdo->prepare("UPDATE users SET reports_to_user_id = ? WHERE id = ? AND tenant_id = ?")
+                        ->execute([$mgrUid, intval($empMgr['user_id']), $tenant_id]);
+                }
             }
         }
 

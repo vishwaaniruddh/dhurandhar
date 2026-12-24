@@ -9,6 +9,7 @@ import {
   AppState,
   Linking,
   ScrollView,
+  NativeModules,
 } from 'react-native';
 import Constants from 'expo-constants';
 import * as Application from 'expo-application';
@@ -151,6 +152,7 @@ export const AppUpdateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [downloadProgress, setDownloadProgress] = useState(0);
   const [downloadedBytes, setDownloadedBytes] = useState(0);
   const [totalBytes, setTotalBytes] = useState(0);
+  const [cachedApkUri, setCachedApkUri] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [rawNotices, setRawNotices] = useState<BackendNoticeItem[]>([]);
   const [dismissedNoticeIds, setDismissedNoticeIds] = useState<number[]>([]);
@@ -406,13 +408,67 @@ export const AppUpdateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const triggerAndroidInstall = async (localUri: string) => {
     const contentUri = await FileSystem.getContentUriAsync(localUri);
-    await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
-      data: contentUri,
-      // FLAG_GRANT_READ_URI_PERMISSION (1) | FLAG_ACTIVITY_NEW_TASK (268435456)
-      flags: 1 | 268435456,
-      type: 'application/vnd.android.package-archive',
-    });
+    const nativeInstaller = (NativeModules as any)?.DhurandharApkInstaller;
+
+    if (nativeInstaller && typeof nativeInstaller.installApk === 'function') {
+      const res = await nativeInstaller.installApk(contentUri);
+      if (res?.needsPermission) {
+        throw new Error(
+          t('Please enable "Install unknown apps" for Dhurandhar ERP in the Settings screen just opened, then tap Update Now again.')
+        );
+      }
+      return;
+    }
+
+    try {
+      // Omit FLAG_ACTIVITY_NEW_TASK (268435456) because startActivityForResult + NEW_TASK can strand ExpoIntentLauncher's pendingPromise
+      await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
+        data: contentUri,
+        flags: 1, // FLAG_GRANT_READ_URI_PERMISSION
+        type: 'application/vnd.android.package-archive',
+      });
+    } catch (intentErr: any) {
+      const rawMsg = String(intentErr?.message || '');
+      if (rawMsg.toLowerCase().includes('already started')) {
+        throw new Error(
+          t('Another Android installer or system screen is still open. Please complete/close it, or tap Browser Download below.')
+        );
+      }
+      throw intentErr;
+    }
   };
+
+  const getCachedApkIfValid = useCallback(async (release: AppReleaseInfo): Promise<string | null> => {
+    if (!FileSystem.cacheDirectory || !release?.version_code) return null;
+    const destUri = `${FileSystem.cacheDirectory}dhurandhar-v${release.version_code}.apk`;
+    try {
+      const info = await FileSystem.getInfoAsync(destUri);
+      if (!info.exists || typeof info.size !== 'number' || info.size < 102400) {
+        return null;
+      }
+      const expectedSize = Number(release.file_size_bytes || 0);
+      if (expectedSize > 0 && info.size < expectedSize * 0.98) {
+        return null;
+      }
+      return destUri;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (!latestRelease || !updateAvailable) {
+      setCachedApkUri(null);
+      return;
+    }
+    void getCachedApkIfValid(latestRelease).then((uri) => {
+      if (active) setCachedApkUri(uri);
+    });
+    return () => {
+      active = false;
+    };
+  }, [latestRelease, updateAvailable, getCachedApkIfValid]);
 
   const downloadApkFromUrl = async (url: string, destUri: string) => {
     await FileSystem.deleteAsync(destUri, { idempotent: true });
@@ -463,8 +519,23 @@ export const AppUpdateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       return;
     }
 
-    setDownloading(true);
     setErrorMessage(null);
+
+    // Reuse cached APK if already fully downloaded on disk (avoids re-downloading 95+ MB on permission/retry!)
+    const existingCachedUri = await getCachedApkIfValid(latestRelease);
+    if (existingCachedUri) {
+      setCachedApkUri(existingCachedUri);
+      setDownloadProgress(1);
+      try {
+        await triggerAndroidInstall(existingCachedUri);
+        return;
+      } catch (installErr: any) {
+        setErrorMessage(installErr?.message || t('Failed to launch Android installer.'));
+        return;
+      }
+    }
+
+    setDownloading(true);
     setDownloadProgress(0);
     setDownloadedBytes(0);
     setTotalBytes(Number(latestRelease.file_size_bytes || 0));
@@ -488,6 +559,7 @@ export const AppUpdateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         }
       }
 
+      setCachedApkUri(localUri);
       setDownloadProgress(1);
       await triggerAndroidInstall(localUri);
     } catch (err: any) {
@@ -497,7 +569,7 @@ export const AppUpdateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       downloadTaskRef.current = null;
       setDownloading(false);
     }
-  }, [downloading, latestRelease, openInBrowserFallback, t]);
+  }, [downloading, getCachedApkIfValid, latestRelease, openInBrowserFallback, t]);
 
   const pctLabel = Math.round(downloadProgress * 100);
 
@@ -692,7 +764,11 @@ export const AppUpdateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                       <RefreshCw size={16} color={colors.primaryText} />
                     )}
                     <Text style={{ fontSize: 14, fontWeight: '700', color: colors.primaryText }}>
-                      {downloading ? `${t('Downloading')} ${pctLabel}%` : t('Update Now')}
+                      {downloading
+                        ? `${t('Downloading')} ${pctLabel}%`
+                        : cachedApkUri
+                          ? t('Install Downloaded Update')
+                          : t('Update Now')}
                     </Text>
                   </TouchableOpacity>
 

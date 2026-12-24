@@ -294,6 +294,8 @@ export default function HRMSWorkUpdates() {
       applies_to: settings?.applies_to || 'everyone',
       notify_on_overdue: settings?.notify_on_overdue !== undefined ? Boolean(settings.notify_on_overdue) : true,
       grace_minutes: Number(settings?.grace_minutes || 0),
+      require_clockin: settings?.require_clockin !== undefined ? Boolean(settings.require_clockin) : true,
+      skip_on_leave_holiday: settings?.skip_on_leave_holiday !== undefined ? Boolean(settings.skip_on_leave_holiday) : true,
     });
     setShowSettingsModal(true);
   };
@@ -471,11 +473,21 @@ export default function HRMSWorkUpdates() {
                       : _t('Work Update Reminder Due')
                     : myStatus?.status_code === 'disabled'
                       ? _t('Periodic Reminders Currently Paused')
-                      : myStatus?.status_code === 'outside_hours' || myStatus?.status_code === 'non_working_day'
-                        ? _t('Outside Active Shift Window')
-                        : myStatus?.minutes_remaining != null
-                          ? `${_t('Next Work Update Due in')} ${myStatus.minutes_remaining}m`
-                          : _t('Work Updates Up To Date')}
+                      : myStatus?.status_code === 'on_leave'
+                        ? _t('On Approved Leave — Updates Paused')
+                        : myStatus?.status_code === 'holiday'
+                          ? _t('Company Holiday — Updates Paused')
+                          : myStatus?.status_code === 'not_clocked_in'
+                            ? _t('Clock In Required to Start Timer')
+                            : myStatus?.status_code === 'clocked_out'
+                              ? _t('Shift Completed — Clocked Out')
+                              : myStatus?.status_code === 'absent'
+                                ? _t('Marked Absent — Updates Paused')
+                                : myStatus?.status_code === 'outside_hours' || myStatus?.status_code === 'non_working_day'
+                                  ? _t('Outside Active Shift Window')
+                                  : myStatus?.minutes_remaining != null
+                                    ? `${_t('Next Work Update Due in')} ${myStatus.minutes_remaining}m`
+                                    : _t('Work Updates Up To Date')}
                 </span>
                 {isDue && myStatus?.minutes_overdue > 0 && (
                   <Badge className="bg-rose-600 text-white text-[10px]">
@@ -629,19 +641,39 @@ export default function HRMSWorkUpdates() {
                           <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300">
                             {_t('On Track')}
                           </Badge>
+                        ) : s.status_code === 'on_leave' ? (
+                          <Badge className="bg-sky-100 text-sky-800 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300">
+                            {_t('On Leave')}
+                          </Badge>
+                        ) : s.status_code === 'holiday' ? (
+                          <Badge className="bg-purple-100 text-purple-800 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300">
+                            {_t('Holiday')}
+                          </Badge>
+                        ) : s.status_code === 'not_clocked_in' ? (
+                          <Badge variant="outline" className="text-neutral-500">
+                            {_t('Not Clocked In')}
+                          </Badge>
+                        ) : s.status_code === 'clocked_out' ? (
+                          <Badge className="bg-neutral-100 text-neutral-700 border-neutral-200">
+                            {_t('Clocked Out')}
+                          </Badge>
                         ) : (
                           <Badge variant="outline">{_t(s.status_code === 'upcoming' ? 'Scheduled' : s.status_code)}</Badge>
                         )}
                       </td>
                       <td className="py-3 px-4 text-right">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-7 text-[11px]"
-                          onClick={() => handleNudge(s.user_id)}
-                        >
-                          <BellRing className="h-3 w-3 mr-1" /> {_t('Remind')}
-                        </Button>
+                        {!['on_leave', 'holiday', 'absent', 'clocked_out'].includes(s.status_code) ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 text-[11px]"
+                            onClick={() => handleNudge(s.user_id)}
+                          >
+                            <BellRing className="h-3 w-3 mr-1" /> {_t('Remind')}
+                          </Button>
+                        ) : (
+                          <span className="text-[11px] text-neutral-400">—</span>
+                        )}
                       </td>
                     </tr>
                   ))
@@ -1180,6 +1212,24 @@ export default function HRMSWorkUpdates() {
                     type="checkbox"
                     checked={policyDraft.notify_on_overdue}
                     onChange={(e) => setPolicyDraft({ ...policyDraft, notify_on_overdue: e.target.checked })}
+                    className="h-4 w-4 accent-blue-600"
+                  />
+                </label>
+                <label className="flex items-center justify-between py-1 cursor-pointer">
+                  <span>{_t('Require Clock-In first (pause before punch-in & after punch-out)')}</span>
+                  <input
+                    type="checkbox"
+                    checked={policyDraft.require_clockin !== false}
+                    onChange={(e) => setPolicyDraft({ ...policyDraft, require_clockin: e.target.checked })}
+                    className="h-4 w-4 accent-blue-600"
+                  />
+                </label>
+                <label className="flex items-center justify-between py-1 cursor-pointer">
+                  <span>{_t('Pause automatically when On Approved Leave or Holiday')}</span>
+                  <input
+                    type="checkbox"
+                    checked={policyDraft.skip_on_leave_holiday !== false}
+                    onChange={(e) => setPolicyDraft({ ...policyDraft, skip_on_leave_holiday: e.target.checked })}
                     className="h-4 w-4 accent-blue-600"
                   />
                 </label>

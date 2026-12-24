@@ -17,7 +17,9 @@ import {
   Check, 
   Eye, 
   Sparkles,
-  ChevronDown
+  ChevronDown,
+  MapPin,
+  Navigation
 } from 'lucide-react';
 import { apiBaseUrl, crmFetch } from '../../../utils/env.js';
 import { useCRM } from '../context/CRMContext';
@@ -83,8 +85,12 @@ export default function UnifiedLeadTimeline({ lead, leadId, currencySymbol: prop
   const [searchQuery, setSearchQuery] = useState('');
 
   // Quick Composer State
-  const [composerType, setComposerType] = useState('Note'); // 'Note', 'Call', 'Meeting', 'Email'
+  const [composerType, setComposerType] = useState('Note'); // 'Note', 'Call', 'Visit', 'Meeting', 'Email'
   const [callOutcome, setCallOutcome] = useState('Connected');
+  const [visitOutcome, setVisitOutcome] = useState('Interested');
+  const [visitFollowup, setVisitFollowup] = useState('');
+  const [visitAddress, setVisitAddress] = useState('');
+  const [visitCoords, setVisitCoords] = useState(null);
   const [composerText, setComposerText] = useState('');
   const [sendClientEmail, setSendClientEmail] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -128,20 +134,43 @@ export default function UnifiedLeadTimeline({ lead, leadId, currencySymbol: prop
         finalDetails = `[Call Outcome: ${callOutcome}] ` + finalDetails;
       }
 
-      const res = await crmFetch(`${apiBaseUrl}/lead-activities`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          lead_id: currentLeadId,
-          activity_type: composerType,
-          details: finalDetails
-        })
-      });
+      let res;
+      if (composerType === 'Visit') {
+        res = await crmFetch(`${apiBaseUrl}/crm-visits`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'log_visit',
+            lead_id: currentLeadId,
+            visit_type: 'Site Visit',
+            visit_status: 'Completed',
+            outcome: visitOutcome,
+            summary: finalDetails,
+            next_followup_date: visitFollowup || null,
+            checkin_lat: visitCoords?.lat ?? null,
+            checkin_lng: visitCoords?.lng ?? null,
+            checkin_address: visitAddress.trim() || null,
+          }),
+        });
+      } else {
+        res = await crmFetch(`${apiBaseUrl}/lead-activities`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            lead_id: currentLeadId,
+            activity_type: composerType,
+            details: finalDetails
+          })
+        });
+      }
       const data = await res.json();
 
       if (data.success) {
         toast.success(`${composerType} recorded in timeline.`);
         setComposerText('');
+        setVisitAddress('');
+        setVisitFollowup('');
+        setVisitCoords(null);
         setIsComposerExpanded(false);
 
         // Optionally send customer update email
@@ -183,7 +212,7 @@ export default function UnifiedLeadTimeline({ lead, leadId, currencySymbol: prop
   const filteredTimeline = timeline.filter(item => {
     // 1. Category Filter
     if (activeCategory !== 'ALL') {
-      if (activeCategory === 'activities' && !['note', 'call', 'meeting'].includes(item.category)) {
+      if (activeCategory === 'activities' && !['note', 'call', 'meeting', 'visit'].includes(item.category)) {
         return false;
       }
       if (activeCategory === 'stage_change' && item.category !== 'stage_change') {
@@ -228,7 +257,7 @@ export default function UnifiedLeadTimeline({ lead, leadId, currencySymbol: prop
   // Calculate category counts
   const counts = {
     all: timeline.length,
-    activities: timeline.filter(t => ['note', 'call', 'meeting'].includes(t.category)).length,
+    activities: timeline.filter(t => ['note', 'call', 'meeting', 'visit'].includes(t.category)).length,
     stage_change: timeline.filter(t => t.category === 'stage_change').length,
     payment: timeline.filter(t => t.category === 'payment').length,
     email: timeline.filter(t => t.category === 'email').length,
@@ -265,6 +294,13 @@ export default function UnifiedLeadTimeline({ lead, leadId, currencySymbol: prop
           bg: 'bg-teal-50 text-teal-700 border-teal-200',
           badgeBg: 'bg-teal-100/80 text-teal-800 border-teal-300',
           categoryLabel: 'Phone Call'
+        };
+      case 'visit':
+        return {
+          icon: MapPin,
+          bg: 'bg-blue-50 text-blue-700 border-blue-200',
+          badgeBg: 'bg-blue-100/80 text-blue-800 border-blue-300',
+          categoryLabel: 'Field Visit'
         };
       case 'meeting':
         return {
@@ -318,7 +354,7 @@ export default function UnifiedLeadTimeline({ lead, leadId, currencySymbol: prop
 
           {/* Quick activity switcher */}
           <div className="flex bg-neutral-200/80 p-0.5 rounded-lg text-[11px] font-medium">
-            {['Note', 'Call', 'Meeting', 'Email'].map((t) => (
+            {['Note', 'Call', 'Visit', 'Meeting', 'Email'].map((t) => (
               <button
                 key={t}
                 type="button"
@@ -357,6 +393,55 @@ export default function UnifiedLeadTimeline({ lead, leadId, currencySymbol: prop
             </div>
           )}
 
+          {composerType === 'Visit' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <select
+                value={visitOutcome}
+                onChange={(e) => setVisitOutcome(e.target.value)}
+                className="text-xs py-1 px-2 border border-neutral-300 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-500 font-medium"
+              >
+                <option>{_t("Interested")}</option>
+                <option>{_t("Proposal Requested")}</option>
+                <option>{_t("Follow-up Required")}</option>
+                <option>{_t("Order Closed")}</option>
+                <option>{_t("Not Available")}</option>
+                <option>{_t("Not Interested")}</option>
+              </select>
+              <input
+                type="date"
+                value={visitFollowup}
+                onChange={(e) => setVisitFollowup(e.target.value)}
+                title={_t("Next follow-up date")}
+                className="text-xs py-1 px-2 border border-neutral-300 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+              />
+              <div className="sm:col-span-2 flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={visitAddress}
+                  onChange={(e) => setVisitAddress(e.target.value)}
+                  placeholder={_t("Visit location / address")}
+                  className="flex-1 text-xs py-1 px-2 border border-neutral-300 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!navigator.geolocation) return;
+                    navigator.geolocation.getCurrentPosition((pos) => {
+                      const lat = Number(pos.coords.latitude.toFixed(7));
+                      const lng = Number(pos.coords.longitude.toFixed(7));
+                      setVisitCoords({ lat, lng });
+                      setVisitAddress((prev) => prev || `GPS ${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+                    });
+                  }}
+                  className="px-2 py-1 rounded-md border border-blue-200 bg-blue-50 text-blue-700 font-semibold text-[11px] inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                >
+                  <Navigation className="h-3 w-3" />
+                  {visitCoords ? _t("GPS Set") : _t("GPS")}
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="relative">
             <textarea
               rows={isComposerExpanded ? 3 : 2}
@@ -366,6 +451,8 @@ export default function UnifiedLeadTimeline({ lead, leadId, currencySymbol: prop
               placeholder={
                 composerType === 'Call' 
                   ? _t("Summarize phone discussion, customer sentiment, and next actions...")
+                  : composerType === 'Visit'
+                  ? _t("Summarize client visit, site feedback, and follow-up actions...")
                   : composerType === 'Meeting'
                   ? 'Key takeaways, agenda items discussed, and follow-up commitments...'
                   : composerType === 'Email'

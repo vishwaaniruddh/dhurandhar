@@ -2,6 +2,7 @@
 // app_notices.php - Server-pushed Mobile Header Banners, Urgent Notices & Quick Actions
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/auth_middleware.php';
+require_once __DIR__ . '/socket_helper.php';
 
 function ensureAppNoticesTable(PDO $pdo): void {
     static $ready = false;
@@ -33,28 +34,11 @@ function ensureAppNoticesTable(PDO $pdo): void {
 }
 
 function triggerAppSocketBroadcast(string $eventName, array $payload = []): void {
-    if (!function_exists('curl_init')) {
-        return;
-    }
-    try {
-        $ch = curl_init('http://localhost:3001/api/webhook/app-broadcast');
-        curl_setopt_array($ch, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_POST => true,
-            CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
-            CURLOPT_POSTFIELDS => json_encode([
-                'secret' => 'dhurandhar_webhook_secret_handshake_2026!',
-                'event' => $eventName,
-                'tenant_id' => $payload['tenant_id'] ?? 0,
-                'payload' => $payload,
-            ]),
-            CURLOPT_CONNECTTIMEOUT => 1,
-            CURLOPT_TIMEOUT => 1,
-        ]);
-        @curl_exec($ch);
-    } catch (Throwable $e) {
-        // Non-fatal if socket node process is stopped
-    }
+    triggerSocketWebhook('app-broadcast', [
+        'event' => $eventName,
+        'tenant_id' => $payload['tenant_id'] ?? 0,
+        'payload' => $payload,
+    ]);
 }
 
 function formatAppNoticeRow(array $row): array {

@@ -10,7 +10,9 @@ import { SpeechProvider } from '../src/context/SpeechContext';
 import { AppUpdateProvider } from '../src/context/AppUpdateContext';
 import { LocationTrackingProvider } from '../src/context/LocationTrackingContext';
 import { WorkUpdateProvider } from '../src/context/WorkUpdateContext';
+import { ChatProvider } from '../src/context/ChatContext';
 import { LocationRequiredGate } from '../src/components/location/LocationRequiredGate';
+import { LogoRevealOverlay } from '../src/components/ui/LogoRevealOverlay';
 
 function RootStack() {
   const { colors } = useTheme();
@@ -25,6 +27,7 @@ function RootStack() {
         }}
       />
       <LocationRequiredGate />
+      <LogoRevealOverlay />
     </View>
   );
 }
@@ -39,7 +42,9 @@ export default function RootLayout() {
               <SpeechProvider>
                 <LocationTrackingProvider>
                   <WorkUpdateProvider>
-                    <RootStack />
+                    <ChatProvider>
+                      <RootStack />
+                    </ChatProvider>
                   </WorkUpdateProvider>
                 </LocationTrackingProvider>
               </SpeechProvider>

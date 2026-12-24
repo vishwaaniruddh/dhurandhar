@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -6,6 +6,7 @@ import {
   Modal,
   Platform,
   TouchableOpacity,
+  BackHandler,
 } from 'react-native';
 import {
   MapPin,
@@ -56,6 +57,12 @@ export function LocationRequiredGate() {
     Platform.OS === 'ios' ? 'ios' : 'android'
   );
   const [checking, setChecking] = useState(false);
+
+  useEffect(() => {
+    if (!isGateBlocked || !user || Platform.OS !== 'android') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => true);
+    return () => sub.remove();
+  }, [isGateBlocked, user]);
 
   if (!isGateBlocked || !user) return null;
 
@@ -114,7 +121,7 @@ export function LocationRequiredGate() {
               {t('Location Access Required')}
             </Text>
             <Text style={{ fontSize: 12.5, color: colors.textMuted, textAlign: 'center', lineHeight: 18 }}>
-              {t('To continue using Dhurandhar ERP, please enable Device GPS and Location permissions below. Access unlocks automatically once enabled.')}
+              {t('Mandatory GPS policy is enabled by your administrator. You cannot use the app until Device GPS and Location permissions below are enabled.')}
             </Text>
           </Card>
 

@@ -1,6 +1,8 @@
 <?php
 // HRMS Biometric Cloud Webhook Endpoint
 require_once __DIR__ . '/../../core/db.php';
+require_once __DIR__ . '/offices_helper.php';
+ensureHrmsOfficesAndGeofenceSchema($pdo);
 
 $tenant_id = intval($_GET['tenant_id'] ?? 1);
 $secret = trim($_GET['secret'] ?? '');
@@ -44,10 +46,16 @@ if (empty($punches) || (count($punches) === 1 && empty($punches[0]))) {
     exit;
 }
 
+$bioTerminalName = trim((string)($device['device_name'] ?? ''));
+$bioSerial = trim((string)($device['serial_number'] ?? $serial));
+$bioPunchDevice = $bioTerminalName !== ''
+    ? ($bioSerial !== '' ? "{$bioTerminalName} ({$bioSerial})" : $bioTerminalName)
+    : ($bioSerial !== '' ? "Terminal {$bioSerial}" : 'Biometric Terminal');
+
 $findEmp = $pdo->prepare("SELECT id, emp_code FROM hrms_employees WHERE tenant_id = ? AND (biometric_id = ? OR emp_code = ?) LIMIT 1");
 $checkAtt = $pdo->prepare("SELECT id, clock_in, clock_out FROM hrms_attendance WHERE employee_id = ? AND date = ? AND tenant_id = ?");
-$insertAtt = $pdo->prepare("INSERT INTO hrms_attendance (employee_id, date, status, clock_in, clock_out, working_hours, remarks, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
-$updateAtt = $pdo->prepare("UPDATE hrms_attendance SET clock_out = ?, working_hours = ?, remarks = ? WHERE id = ?");
+$insertAtt = $pdo->prepare("INSERT INTO hrms_attendance (employee_id, date, status, clock_in, clock_out, working_hours, remarks, source, marked_by_name, marked_at, punch_device, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, 'biometric_sync', ?, NOW(), ?, ?)");
+$updateAtt = $pdo->prepare("UPDATE hrms_attendance SET clock_out = ?, working_hours = ?, remarks = ?, source = COALESCE(NULLIF(source, ''), 'biometric_sync'), marked_at = NOW(), punch_device = COALESCE(NULLIF(punch_device, ''), ?) WHERE id = ?");
 $insLog = $pdo->prepare("INSERT INTO hrms_biometric_punch_logs (tenant_id, device_id, device_serial, biometric_user_id, employee_id, punch_time, punch_state, verify_type, sync_status, raw_payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
 
 $shiftStart = $settings['shift_start'] ?? '09:30:00';
@@ -107,8 +115,8 @@ foreach ($punches as $p) {
                 $status = 'Late';
             }
             $remarks = "Biometric clock-in recorded at $time ({$verifyType})";
-            $upd = $pdo->prepare("UPDATE hrms_attendance SET clock_in = ?, status = ?, remarks = ? WHERE id = ?");
-            $upd->execute([$clockIn, $status, $remarks, $existing['id']]);
+            $upd = $pdo->prepare("UPDATE hrms_attendance SET clock_in = ?, status = ?, remarks = ?, source = 'biometric_sync', marked_by_name = ?, marked_at = NOW(), punch_device = ? WHERE id = ?");
+            $upd->execute([$clockIn, $status, $remarks, $bioPunchDevice, $bioPunchDevice, $existing['id']]);
         } else {
             // Checkout punch
             $clockIn = $existing['clock_in'];
@@ -120,8 +128,8 @@ foreach ($punches as $p) {
             $workingHours = round($diff->h + ($diff->i / 60), 2);
             
             $remarks = "Biometric clock-out auto-synced at $time ({$verifyType})";
-            $upd = $pdo->prepare("UPDATE hrms_attendance SET clock_out = ?, working_hours = ?, remarks = ? WHERE id = ?");
-            $upd->execute([$clockOut, $workingHours, $remarks, $existing['id']]);
+            $upd = $pdo->prepare("UPDATE hrms_attendance SET clock_out = ?, working_hours = ?, remarks = ?, source = COALESCE(NULLIF(source, ''), 'biometric_sync'), marked_at = NOW(), punch_device = COALESCE(NULLIF(punch_device, ''), ?) WHERE id = ?");
+            $upd->execute([$clockOut, $workingHours, $remarks, $bioPunchDevice, $existing['id']]);
         }
     } else {
         $clockIn = $time;
@@ -135,7 +143,7 @@ foreach ($punches as $p) {
         }
         
         $remarks = "Biometric clock-in recorded at $time ({$verifyType})";
-        $insertAtt->execute([$empId, $date, $status, $clockIn, null, null, $remarks, $tenant_id]);
+        $insertAtt->execute([$empId, $date, $status, $clockIn, null, null, $remarks, $bioPunchDevice, $bioPunchDevice, $tenant_id]);
     }
 
     $count++;

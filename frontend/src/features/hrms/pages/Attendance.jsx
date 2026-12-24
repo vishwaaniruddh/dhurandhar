@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
-import { apiBaseUrl } from '../../../utils/env.js';
+import { apiBaseUrl, crmFetch } from '../../../utils/env.js';
 import { useHRMS } from '../context/HRMSContext';
 import { useAuth } from '../../../context/AuthContext';
 import * as XLSX from 'xlsx';
@@ -12,8 +12,17 @@ import {
   Wifi, Sliders, Copy, CheckCheck,
   Server, Activity, Check, Plus, Edit2, Trash2,
   ShieldCheck, Zap, Terminal, Radio, HelpCircle, Eye,
-  MapPin, Home, Building2, Navigation
+  MapPin, Home, Building2, Navigation, FileCheck2, MessageSquare
 } from 'lucide-react';
+import RegularizationRequestsView from '../components/RegularizationRequestsView';
+import ShiftRosterView from '../components/ShiftRosterView';
+import DailyHrReportView from '../components/DailyHrReportView';
+import {
+  normalizeTimeHHMM,
+  isUnpunchedAttendance,
+  formatAuditTimestamp,
+  getAttendanceSourceMeta,
+} from '../utils/attendanceAudit';
 import { Card, CardContent } from '../../../components/ui/card';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
@@ -21,6 +30,12 @@ import { Input } from '../../../components/ui/input';
 import { Select } from '../../../components/ui/select';
 import { Dialog, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '../../../components/ui/dialog';
 import { useI18n } from '../../../i18n/I18nContext';
+
+const getLocalTodayStr = () => {
+  const d = new Date();
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
 
 const statusOptions = ['Present', 'Absent', 'Half-Day', 'Late', 'On Leave'];
 
@@ -69,19 +84,31 @@ const Attendance = () => {
   const { user } = useAuth();
   const isHRMSAdmin = ['Admin', 'Manager', 'Superadmin'].includes(user?.role);
 
-  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
+  const [selectedDate, setSelectedDate] = useState(() => getLocalTodayStr());
   const [employees, setEmployees] = useState([]);
   const [attendanceMap, setAttendanceMap] = useState({});
+  const [savedAttendanceMap, setSavedAttendanceMap] = useState({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const initialView = searchParams.get('view') || 'daily';
-  const [viewMode, setViewMode] = useState(initialView); // 'daily', 'calendar', or 'biometric'
+  const [viewMode, setViewMode] = useState(initialView); // 'daily', 'calendar', 'requests', or 'biometric'
+
+  const focusEmployeeId = searchParams.get('employee_id') ? Number(searchParams.get('employee_id')) : null;
+  const focusDate = searchParams.get('date') || '';
+  const focusHighlight = searchParams.get('highlight') || '';
+  const [focusValidating, setFocusValidating] = useState(false);
 
   useEffect(() => {
     const v = searchParams.get('view');
-    if (v && ['daily', 'calendar', 'biometric'].includes(v)) {
+    if (v && ['daily', 'daily_report', 'calendar', 'requests', 'biometric', 'shifts'].includes(v)) {
       setViewMode(v);
+    } else if (searchParams.get('employee_id')) {
+      setViewMode('daily');
+    }
+    const d = searchParams.get('date');
+    if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
+      setSelectedDate(d);
     }
   }, [searchParams]);
 
@@ -328,13 +355,17 @@ const Attendance = () => {
     webhook_secret: '',
     geofence_enabled: 0,
     geofence_radius_meters: 100,
-    allow_wfh: 1
+    allow_wfh: 1,
+    wfh_requires_approval: 0
   });
 
   // Self Check-In (Office vs WFH + GPS Geofence) states
   const [myEmpId, setMyEmpId] = useState(null);
   const [myTodayRecord, setMyTodayRecord] = useState(null);
   const [myOffice, setMyOffice] = useState(null);
+  const [myWfhApprovedToday, setMyWfhApprovedToday] = useState(false);
+  const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
+  const [prefillRequest, setPrefillRequest] = useState(null);
   const [punchModalOpen, setPunchModalOpen] = useState(false);
   const [punchKind, setPunchKind] = useState('in'); // 'in' | 'out'
   const [punchWorkMode, setPunchWorkMode] = useState('office'); // 'office' | 'wfh'
@@ -343,12 +374,13 @@ const Attendance = () => {
   const [punchLocError, setPunchLocError] = useState('');
   const [punchSubmitting, setPunchSubmitting] = useState(false);
 
-  // Fetch active employees
+  // Fetch active employees (Admin/Manager get team roster; Employee gets self-only record)
   const fetchEmployees = useCallback(() => {
-    fetch(`${apiBaseUrl}/hrms/employees?tenant_id=${tenantId}&status=Active`)
+    const q = isHRMSAdmin ? '&status=Active' : '&ess=1';
+    fetch(`${apiBaseUrl}/hrms/employees?tenant_id=${tenantId}${q}`)
       .then(r => r.json())
       .then(data => { if (data.success) setEmployees(data.data || []); });
-  }, [tenantId]);
+  }, [tenantId, isHRMSAdmin]);
 
   useEffect(() => {
     fetchEmployees();
@@ -371,10 +403,15 @@ const Attendance = () => {
               clock_out: a.clock_out || '',
               clock_in_distance_m: a.clock_in_distance_m ?? null,
               clock_out_distance_m: a.clock_out_distance_m ?? null,
-              remarks: a.remarks || ''
+              remarks: a.remarks || '',
+              source: a.source || '',
+              marked_by_name: a.marked_by_name || '',
+              marked_at: a.marked_at || a.updated_at || a.created_at || '',
+              punch_device: a.punch_device || ''
             };
           });
           setAttendanceMap(map);
+          setSavedAttendanceMap(map);
         }
       })
       .finally(() => setLoading(false));
@@ -383,6 +420,56 @@ const Attendance = () => {
   useEffect(() => {
     if (viewMode === 'daily') fetchDailyAttendance();
   }, [fetchDailyAttendance, viewMode]);
+
+  useEffect(() => {
+    if (!loading && focusEmployeeId && viewMode === 'daily') {
+      const timer = setTimeout(() => {
+        const el = document.getElementById(`attendance-emp-${focusEmployeeId}`);
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 150);
+      return () => clearTimeout(timer);
+    }
+  }, [loading, focusEmployeeId, viewMode, employees.length]);
+
+  const clearAttendanceFocus = () => {
+    setSearchParams(prev => {
+      const next = new URLSearchParams(prev);
+      next.delete('employee_id');
+      next.delete('date');
+      next.delete('highlight');
+      return next;
+    });
+  };
+
+  const handleQuickFocusValidate = async (empId, status) => {
+    if (!isHRMSAdmin || !empId) return;
+    setFocusValidating(true);
+    try {
+      const res = await crmFetch(`${apiBaseUrl}/notifications?action=validate_attendance`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          employee_id: empId,
+          date: selectedDate,
+          status,
+          tenant_id: tenantId,
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        updateEntry(empId, 'status', status);
+        toast.success(data.message || `Attendance validated as ${status}`);
+        fetchDailyAttendance();
+      } else {
+        toast.error(data.error || 'Failed to validate attendance');
+      }
+    } catch (err) {
+      console.error('Attendance validation error:', err);
+      toast.error('Network error validating attendance');
+    } finally {
+      setFocusValidating(false);
+    }
+  };
 
   // Fetch calendar data
   useEffect(() => {
@@ -415,7 +502,8 @@ const Attendance = () => {
             webhook_secret: data.data.webhook_secret || '',
             geofence_enabled: Number(data.data.geofence_enabled ?? 0),
             geofence_radius_meters: Number(data.data.geofence_radius_meters ?? 100),
-            allow_wfh: Number(data.data.allow_wfh ?? 1)
+            allow_wfh: Number(data.data.allow_wfh ?? 1),
+            wfh_requires_approval: Number(data.data.wfh_requires_approval ?? 0)
           });
         }
       })
@@ -423,7 +511,7 @@ const Attendance = () => {
   }, [tenantId]);
 
   const fetchMyPunchContext = useCallback(() => {
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = getLocalTodayStr();
     const q = isHRMSAdmin ? `date=${todayStr}&tenant_id=${tenantId}` : `date=${todayStr}&ess=1&tenant_id=${tenantId}`;
     fetch(`${apiBaseUrl}/hrms/dashboard?${q}`)
       .then(r => r.json())
@@ -432,6 +520,16 @@ const Attendance = () => {
           setMyEmpId(res.data.my_employee_id ?? null);
           setMyTodayRecord(res.data.my_attendance || null);
           setMyOffice(res.data.my_office || null);
+          setMyWfhApprovedToday(Boolean(res.data.my_wfh_approved_today));
+        }
+      })
+      .catch(() => {});
+
+    fetch(`${apiBaseUrl}/hrms/attendance/regularizations?tenant_id=${tenantId}${isHRMSAdmin ? '' : '&ess=1'}`)
+      .then(r => r.json())
+      .then(res => {
+        if (res.success && res.summary) {
+          setPendingRequestsCount(Number(res.summary.pending_count || 0));
         }
       })
       .catch(() => {});
@@ -484,6 +582,27 @@ const Attendance = () => {
   };
 
   const handleConfirmSelfPunch = () => {
+    const allowedRadius = Number(myOffice?.radius_meters || settingsForm.geofence_radius_meters || 100);
+    const hasOfficeCoords = myOffice && myOffice.latitude != null && myOffice.longitude != null &&
+      (Math.abs(Number(myOffice.latitude)) > 0.0001 || Math.abs(Number(myOffice.longitude)) > 0.0001);
+    const enforceOffice = punchWorkMode === 'office' && (Number(settingsForm.geofence_enabled) === 1 || hasOfficeCoords);
+
+    if (enforceOffice) {
+      if (!myOffice || !hasOfficeCoords) {
+        toast.error(_t("No office GPS coordinates assigned. Ask HR or select Work From Home."));
+        return;
+      }
+      if (!punchCoords) {
+        toast.error(_t("GPS coordinates are required for Office punch. Enable location and refresh."));
+        return;
+      }
+      const dist = haversineMetersWeb(punchCoords.lat, punchCoords.lng, Number(myOffice.latitude), Number(myOffice.longitude));
+      if (dist > allowedRadius) {
+        toast.error(_t(`You are ${dist}m away from ${myOffice.name}. Must be within ${allowedRadius}m.`));
+        return;
+      }
+    }
+
     const now = new Date();
     const pad = n => String(n).padStart(2, '0');
     const timeStr = `${pad(now.getHours())}:${pad(now.getMinutes())}:00`;
@@ -511,6 +630,14 @@ const Attendance = () => {
       .then(res => {
         if (res.success) {
           toast.success(res.message || (punchKind === 'in' ? _t("Clocked in successfully!") : _t("Clocked out successfully!")));
+          setMyTodayRecord(prev => ({
+            ...(prev || {}),
+            status: res.status || payload.status,
+            work_mode: res.work_mode || punchWorkMode,
+            office_name: res.office_name || prev?.office_name || myOffice?.name || null,
+            clock_in: punchKind === 'in' ? timeStr : (prev?.clock_in || timeStr),
+            clock_out: punchKind === 'out' ? timeStr : (prev?.clock_out || null),
+          }));
           setPunchModalOpen(false);
           fetchMyPunchContext();
           if (viewMode === 'daily') fetchDailyAttendance();
@@ -548,24 +675,51 @@ const Attendance = () => {
   };
 
   const handleSave = () => {
-    setSaving(true);
-    const entries = employees.map(emp => ({
-      employee_id: emp.id,
-      status: attendanceMap[emp.id]?.status || 'Present',
-      clock_in: attendanceMap[emp.id]?.clock_in || null,
-      clock_out: attendanceMap[emp.id]?.clock_out || null,
-      remarks: attendanceMap[emp.id]?.remarks || ''
-    }));
+    if (!isHRMSAdmin) return;
 
+    // Only submit employees that have an explicit status AND actually changed (never coerce unmarked staff to Present!)
+    const changedEntries = employees
+      .filter(emp => {
+        const cur = attendanceMap[emp.id];
+        if (!cur || !String(cur.status || '').trim()) return false;
+        const prev = savedAttendanceMap[emp.id];
+        if (!prev) return true;
+        return (
+          String(prev.status || '') !== String(cur.status || '') ||
+          normalizeTimeHHMM(prev.clock_in) !== normalizeTimeHHMM(cur.clock_in) ||
+          normalizeTimeHHMM(prev.clock_out) !== normalizeTimeHHMM(cur.clock_out) ||
+          String(prev.remarks || '').trim() !== String(cur.remarks || '').trim()
+        );
+      })
+      .map(emp => ({
+        employee_id: emp.id,
+        status: attendanceMap[emp.id].status,
+        clock_in: attendanceMap[emp.id]?.clock_in || null,
+        clock_out: attendanceMap[emp.id]?.clock_out || null,
+        remarks: attendanceMap[emp.id]?.remarks || ''
+      }));
+
+    if (changedEntries.length === 0) {
+      toast.info(_t("No attendance changes to save."));
+      return;
+    }
+
+    setSaving(true);
     fetch(`${apiBaseUrl}/hrms/attendance`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ entries, date: selectedDate, tenant_id: tenantId })
+      body: JSON.stringify({
+        entries: changedEntries,
+        date: selectedDate,
+        tenant_id: tenantId,
+        source: 'web_roster'
+      })
     })
       .then(r => r.json())
       .then(data => {
         if (data.success) {
-          toast.success(data.message || 'Attendance saved successfully!');
+          toast.success(data.message || `Saved ${changedEntries.length} attendance record(s).`);
+          fetchDailyAttendance();
         } else {
           toast.error(data.error || 'Save failed.');
         }
@@ -699,7 +853,7 @@ const Attendance = () => {
     fetch(`${apiBaseUrl}/hrms/attendance`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ entries, tenant_id: tenantId, date: selectedDate })
+      body: JSON.stringify({ entries, tenant_id: tenantId, date: selectedDate, source: 'excel_import' })
     })
       .then(r => r.json())
       .then(data => {
@@ -902,7 +1056,7 @@ const Attendance = () => {
     fetch(`${apiBaseUrl}/hrms/attendance`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ entries, tenant_id: tenantId, date: selectedDate })
+      body: JSON.stringify({ entries, tenant_id: tenantId, date: selectedDate, source: 'excel_import' })
     })
       .then(r => r.json())
       .then(data => {
@@ -1023,6 +1177,16 @@ const Attendance = () => {
     return cells;
   };
 
+  // Restrict roster to logged-in employee when user is non-Admin/Manager (ESS mode)
+  const visibleEmployees = isHRMSAdmin
+    ? employees
+    : employees.filter(emp => {
+        if (myEmpId && Number(emp.id) === Number(myEmpId)) return true;
+        if (user?.id && Number(emp.user_id) === Number(user.id)) return true;
+        if (user?.email && emp.email && String(emp.email).trim().toLowerCase() === String(user.email).trim().toLowerCase()) return true;
+        return false;
+      });
+
   // Compute daily summary
   const summary = {
     Present: 0,
@@ -1033,17 +1197,18 @@ const Attendance = () => {
     'Not Marked': 0
   };
 
-  employees.forEach(emp => {
+  visibleEmployees.forEach(emp => {
     const s = attendanceMap[emp.id]?.status;
     if (s && summary[s] !== undefined) summary[s]++;
     else summary['Not Marked']++;
   });
 
   const departments = Array.from(
-    new Set(employees.map(e => e.department_name).filter(Boolean))
+    new Set(visibleEmployees.map(e => e.department_name).filter(Boolean))
   );
 
-  const filteredEmployees = employees.filter(emp => {
+  const filteredEmployees = visibleEmployees.filter(emp => {
+    if (!isHRMSAdmin) return true;
     const matchesSearch = searchTerm === '' ||
       `${emp.first_name} ${emp.last_name}`.toLowerCase().includes(searchTerm.toLowerCase()) ||
       (emp.emp_code && emp.emp_code.toLowerCase().includes(searchTerm.toLowerCase()));
@@ -1058,14 +1223,16 @@ const Attendance = () => {
         <div>
           <div className="flex items-center gap-2.5">
             <h1 className="text-xl font-bold tracking-tight text-neutral-900 dark:text-neutral-100">
-              {_t("Attendance & Timekeeping")}
+              {isHRMSAdmin ? _t("Attendance & Timekeeping") : _t("My Attendance & Timekeeping")}
             </h1>
             <Badge variant="outline" className="text-xs px-2.5 py-0.5 border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900">
-              {employees.length} {_t("Staff")}
+              {isHRMSAdmin ? `${employees.length} ${_t("Staff")}` : _t("Self Service")}
             </Badge>
           </div>
           <p className="text-xs text-neutral-500 mt-1">
-            {_t("Log daily timesheet punches, batch import from Excel spreadsheets, sync biometric machines, and configure shift rules.")}
+            {isHRMSAdmin
+              ? _t("Log daily timesheet punches, batch import from Excel spreadsheets, sync biometric machines, and configure shift rules.")
+              : _t("Clock in/out, inspect your daily attendance log, monthly calendar, and submit regularization or WFH requests.")}
           </p>
         </div>
 
@@ -1083,6 +1250,18 @@ const Attendance = () => {
             >
               <Clock className="h-3.5 w-3.5" /> {_t("Daily Roster")}
             </button>
+            {isHRMSAdmin && (
+              <button
+                onClick={() => handleViewChange('daily_report')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all ${
+                  viewMode === 'daily_report'
+                    ? 'bg-white dark:bg-neutral-900 text-emerald-700 dark:text-emerald-400 shadow-2xs font-semibold'
+                    : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900'
+                }`}
+              >
+                <MessageSquare className="h-3.5 w-3.5 text-emerald-600" /> {_t("Daily HR Report")}
+              </button>
+            )}
             <button
               onClick={() => handleViewChange('calendar')}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all ${
@@ -1092,6 +1271,22 @@ const Attendance = () => {
               }`}
             >
               <Calendar className="h-3.5 w-3.5" /> {_t("Timesheet Calendar")}
+            </button>
+            <button
+              onClick={() => handleViewChange('requests')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all ${
+                viewMode === 'requests'
+                  ? 'bg-white dark:bg-neutral-900 text-neutral-900 dark:text-white shadow-2xs font-semibold'
+                  : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900'
+              }`}
+            >
+              <FileCheck2 className="h-3.5 w-3.5 text-purple-500" />
+              {_t("Regularization & WFH")}
+              {pendingRequestsCount > 0 && (
+                <span className="ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-amber-500 text-white">
+                  {pendingRequestsCount}
+                </span>
+              )}
             </button>
             {isHRMSAdmin && (
               <button
@@ -1105,7 +1300,30 @@ const Attendance = () => {
                 <Server className="h-3.5 w-3.5 text-blue-500" /> {_t("Biometric Machines Hub")}
               </button>
             )}
+            <button
+              onClick={() => handleViewChange('shifts')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all ${
+                viewMode === 'shifts'
+                  ? 'bg-white dark:bg-neutral-900 text-neutral-900 dark:text-white shadow-2xs font-semibold'
+                  : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900'
+              }`}
+            >
+              <Clock className="h-3.5 w-3.5 text-emerald-500" /> {_t("Shift Rosters")}
+            </button>
           </div>
+
+          {/* Quick Daily HR WhatsApp / Excel Report Button */}
+          {isHRMSAdmin && viewMode !== 'daily_report' && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => handleViewChange('daily_report')}
+              className="h-8 gap-1.5 text-xs font-medium border-emerald-200 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-800 dark:text-emerald-400"
+            >
+              <MessageSquare className="h-3.5 w-3.5" />
+              {_t("WA / Excel Report")}
+            </Button>
+          )}
 
           {/* Excel Import Button */}
           {isHRMSAdmin && (
@@ -1186,11 +1404,32 @@ const Attendance = () => {
                   }`}
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            {myEmpId === null ? null : !myTodayRecord?.clock_in ? (
-              <Button size="sm" onClick={() => openPunchModal('in')} className="h-8 gap-1.5 text-xs bg-blue-600 hover:bg-blue-700 text-white">
-                <Clock className="h-3.5 w-3.5" /> {_t("Clock In")}
+          <div className="flex items-center gap-2 flex-wrap">
+            {myEmpId !== null && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  handleViewChange('requests');
+                  setPrefillRequest({ key: Date.now(), request_type: 'Regularization' });
+                }}
+                className="h-8 gap-1.5 text-xs"
+              >
+                <FileCheck2 className="h-3.5 w-3.5 text-purple-600" />
+                {_t("Regularize / WFH")}
               </Button>
+            )}
+            {myEmpId === null ? null : !myTodayRecord?.clock_in ? (
+              <>
+                <Button size="sm" onClick={() => openPunchModal('in')} className="h-8 gap-1.5 text-xs bg-blue-600 hover:bg-blue-700 text-white">
+                  <Clock className="h-3.5 w-3.5" /> {_t("Clock In")}
+                </Button>
+                {myTodayRecord?.status && ['Present', 'Late', 'Half Day', 'Half-Day'].includes(myTodayRecord.status) && !myTodayRecord?.clock_out && (
+                  <Button size="sm" onClick={() => openPunchModal('out')} className="h-8 gap-1.5 text-xs bg-neutral-900 hover:bg-neutral-800 text-white dark:bg-white dark:text-neutral-900">
+                    <Clock className="h-3.5 w-3.5" /> {_t("Clock Out")}
+                  </Button>
+                )}
+              </>
             ) : !myTodayRecord?.clock_out ? (
               <Button size="sm" onClick={() => openPunchModal('out')} className="h-8 gap-1.5 text-xs bg-neutral-900 hover:bg-neutral-800 text-white dark:bg-white dark:text-neutral-900">
                 <Clock className="h-3.5 w-3.5" /> {_t("Clock Out")}
@@ -1208,38 +1447,44 @@ const Attendance = () => {
       {viewMode === 'daily' && (
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           {/* Status Pills */}
-          <div className="flex items-center gap-2 flex-wrap">
-            <div className="flex items-center gap-1.5 px-3 py-1 rounded-lg border border-neutral-200/80 bg-neutral-100 dark:bg-neutral-800 text-xs font-medium text-neutral-700 dark:text-neutral-300">
-              <span className="text-[11px] text-neutral-500">{_t("Total:")}</span>
-              <span className="font-bold font-mono">{employees.length}</span>
-            </div>
-            <div className="flex items-center gap-1.5 px-3 py-1 rounded-lg border border-emerald-200 bg-emerald-50 dark:bg-emerald-950/40 text-xs font-medium text-emerald-700 dark:text-emerald-400">
-              <span className="text-[11px]">{_t("Present:")}</span>
-              <span className="font-bold font-mono">{summary.Present}</span>
-            </div>
-            <div className="flex items-center gap-1.5 px-3 py-1 rounded-lg border border-rose-200 bg-rose-50 dark:bg-rose-950/40 text-xs font-medium text-rose-700 dark:text-rose-400">
-              <span className="text-[11px]">{_t("Absent:")}</span>
-              <span className="font-bold font-mono">{summary.Absent}</span>
-            </div>
-            <div className="flex items-center gap-1.5 px-3 py-1 rounded-lg border border-orange-200 bg-orange-50 dark:bg-orange-950/40 text-xs font-medium text-orange-700 dark:text-orange-400">
-              <span className="text-[11px]">{_t("Half-Day:")}</span>
-              <span className="font-bold font-mono">{summary['Half-Day']}</span>
-            </div>
-            <div className="flex items-center gap-1.5 px-3 py-1 rounded-lg border border-amber-200 bg-amber-50 dark:bg-amber-950/40 text-xs font-medium text-amber-700 dark:text-amber-400">
-              <span className="text-[11px]">{_t("Late:")}</span>
-              <span className="font-bold font-mono">{summary.Late}</span>
-            </div>
-            <div className="flex items-center gap-1.5 px-3 py-1 rounded-lg border border-purple-200 bg-purple-50 dark:bg-purple-950/40 text-xs font-medium text-purple-700 dark:text-purple-400">
-              <span className="text-[11px]">{_t("Leave:")}</span>
-              <span className="font-bold font-mono">{summary['On Leave']}</span>
-            </div>
-            {summary['Not Marked'] > 0 && (
-              <div className="flex items-center gap-1.5 px-3 py-1 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-neutral-100 dark:bg-neutral-800 text-xs font-medium text-neutral-600 dark:text-neutral-400">
-                <span className="text-[11px]">{_t("Unmarked:")}</span>
-                <span className="font-bold font-mono">{summary['Not Marked']}</span>
+          {isHRMSAdmin ? (
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5 px-3 py-1 rounded-lg border border-neutral-200/80 bg-neutral-100 dark:bg-neutral-800 text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                <span className="text-[11px] text-neutral-500">{_t("Total:")}</span>
+                <span className="font-bold font-mono">{visibleEmployees.length}</span>
               </div>
-            )}
-          </div>
+              <div className="flex items-center gap-1.5 px-3 py-1 rounded-lg border border-emerald-200 bg-emerald-50 dark:bg-emerald-950/40 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                <span className="text-[11px]">{_t("Present:")}</span>
+                <span className="font-bold font-mono">{summary.Present}</span>
+              </div>
+              <div className="flex items-center gap-1.5 px-3 py-1 rounded-lg border border-rose-200 bg-rose-50 dark:bg-rose-950/40 text-xs font-medium text-rose-700 dark:text-rose-400">
+                <span className="text-[11px]">{_t("Absent:")}</span>
+                <span className="font-bold font-mono">{summary.Absent}</span>
+              </div>
+              <div className="flex items-center gap-1.5 px-3 py-1 rounded-lg border border-orange-200 bg-orange-50 dark:bg-orange-950/40 text-xs font-medium text-orange-700 dark:text-orange-400">
+                <span className="text-[11px]">{_t("Half-Day:")}</span>
+                <span className="font-bold font-mono">{summary['Half-Day']}</span>
+              </div>
+              <div className="flex items-center gap-1.5 px-3 py-1 rounded-lg border border-amber-200 bg-amber-50 dark:bg-amber-950/40 text-xs font-medium text-amber-700 dark:text-amber-400">
+                <span className="text-[11px]">{_t("Late:")}</span>
+                <span className="font-bold font-mono">{summary.Late}</span>
+              </div>
+              <div className="flex items-center gap-1.5 px-3 py-1 rounded-lg border border-purple-200 bg-purple-50 dark:bg-purple-950/40 text-xs font-medium text-purple-700 dark:text-purple-400">
+                <span className="text-[11px]">{_t("Leave:")}</span>
+                <span className="font-bold font-mono">{summary['On Leave']}</span>
+              </div>
+              {summary['Not Marked'] > 0 && (
+                <div className="flex items-center gap-1.5 px-3 py-1 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-neutral-100 dark:bg-neutral-800 text-xs font-medium text-neutral-600 dark:text-neutral-400">
+                  <span className="text-[11px]">{_t("Unmarked:")}</span>
+                  <span className="font-bold font-mono">{summary['Not Marked']}</span>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="text-xs font-semibold text-neutral-600 dark:text-neutral-300">
+              {_t("My Attendance Log for")} {selectedDate}
+            </div>
+          )}
 
           {/* Right Actions: Date Selector & Batch Actions */}
           <div className="flex items-center gap-2 flex-wrap">
@@ -1251,35 +1496,37 @@ const Attendance = () => {
             />
 
             {isHRMSAdmin && (
-              <div className="flex items-center gap-1.5">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => handleMarkAll('Present')}
-                  className="h-8 text-xs border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 font-medium px-2.5"
-                >
-                  {_t("Mark All Present")}
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => handleMarkAll('Absent')}
-                  className="h-8 text-xs border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 font-medium px-2.5"
-                >
-                  {_t("Mark All Absent")}
-                </Button>
-              </div>
-            )}
+              <>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleMarkAll('Present')}
+                    className="h-8 text-xs border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 font-medium px-2.5"
+                  >
+                    {_t("Mark All Present")}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleMarkAll('Absent')}
+                    className="h-8 text-xs border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 font-medium px-2.5"
+                  >
+                    {_t("Mark All Absent")}
+                  </Button>
+                </div>
 
-            <Button
-              size="sm"
-              onClick={handleSave}
-              disabled={saving}
-              className="gap-1.5 bg-neutral-900 hover:bg-neutral-800 text-white dark:bg-white dark:text-neutral-900 font-medium text-xs h-8 shadow-xs"
-            >
-              <Save className="h-3.5 w-3.5" />
-              {saving ? _t("Saving...") : _t("Save Attendance")}
-            </Button>
+                <Button
+                  size="sm"
+                  onClick={handleSave}
+                  disabled={saving}
+                  className="gap-1.5 bg-neutral-900 hover:bg-neutral-800 text-white dark:bg-white dark:text-neutral-900 font-medium text-xs h-8 shadow-xs"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  {saving ? _t("Saving...") : _t("Save Attendance")}
+                </Button>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -1287,43 +1534,145 @@ const Attendance = () => {
       {/* DAILY VIEW: Filters & Table */}
       {viewMode === 'daily' && (
         <>
-          {/* Quick Search & Filter Strip */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
-            <div className="relative flex-1 max-w-sm">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-neutral-400 pointer-events-none" />
-              <Input
-                type="text"
-                placeholder={_t("Search by employee name or code...")}
-                value={searchTerm}
-                onChange={e => setSearchTerm(e.target.value)}
-                className="pl-9 h-8 text-xs border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900"
-              />
-            </div>
-
-            <div className="flex items-center gap-2">
-              <Select
-                value={filterDept}
-                onChange={e => setFilterDept(e.target.value)}
-                className="w-full sm:w-44 h-8 text-xs border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900"
+          {/* Deep-link Focused Employee Validation Banner */}
+          {focusEmployeeId && (() => {
+            const focusedEmp = employees.find(e => Number(e.id) === Number(focusEmployeeId));
+            const focusedEntry = attendanceMap[focusEmployeeId] || {};
+            const isMissed = focusHighlight === 'missed';
+            return (
+              <div
+                className={`rounded-xl border p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-xs ${
+                  isMissed
+                    ? 'bg-amber-50/90 dark:bg-amber-950/30 border-amber-300 dark:border-amber-800'
+                    : 'bg-blue-50/90 dark:bg-blue-950/30 border-blue-300 dark:border-blue-800'
+                }`}
               >
-                <option value="">{_t("All Departments")}</option>
-                {departments.map(dept => (
-                  <option key={dept} value={dept}>{dept}</option>
-                ))}
-              </Select>
+                <div className="flex items-start gap-3">
+                  <div className={`h-9 w-9 rounded-lg flex items-center justify-center shrink-0 ${
+                    isMissed ? 'bg-amber-500 text-white' : 'bg-blue-600 text-white'
+                  }`}>
+                    {isMissed ? <AlertTriangle className="h-4.5 w-4.5" /> : <Clock className="h-4.5 w-4.5" />}
+                  </div>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-bold uppercase tracking-wider text-neutral-900 dark:text-white">
+                        {isMissed ? _t("Missed / Late Attendance Alert") : _t("Clock-In Validation")}
+                      </span>
+                      <Badge variant="outline" className="text-[10px] font-mono bg-white/80 dark:bg-neutral-900">
+                        {selectedDate}
+                      </Badge>
+                      {focusedEntry.status && (
+                        <Badge variant={statusConfig[focusedEntry.status]?.badgeVariant || 'outline'} className="text-[10px]">
+                          {focusedEntry.status}
+                        </Badge>
+                      )}
+                      {focusedEntry.work_mode && (
+                        <Badge variant="outline" className="text-[10px] uppercase">
+                          {focusedEntry.work_mode === 'wfh' ? 'WFH' : `Office${focusedEntry.clock_in_distance_m != null ? ` · ${focusedEntry.clock_in_distance_m}m` : ''}`}
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="text-xs text-neutral-700 dark:text-neutral-300 mt-1">
+                      {focusedEmp
+                        ? `${focusedEmp.first_name} ${focusedEmp.last_name} (${focusedEmp.emp_code || '#' + focusedEmp.id})`
+                        : `Employee #${focusEmployeeId}`}
+                      {focusedEntry.clock_in ? ` · Clock In: ${focusedEntry.clock_in}` : ' · No clock-in recorded yet'}
+                      {focusedEntry.clock_out ? ` · Clock Out: ${focusedEntry.clock_out}` : ''}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  {isHRMSAdmin && (
+                    <>
+                      <Button
+                        size="sm"
+                        disabled={focusValidating}
+                        onClick={() => handleQuickFocusValidate(focusEmployeeId, 'Present')}
+                        className="h-7 px-2.5 text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white"
+                      >
+                        <Check className="h-3 w-3 mr-1" /> {_t("Confirm Present")}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={focusValidating}
+                        onClick={() => handleQuickFocusValidate(focusEmployeeId, 'Late')}
+                        className="h-7 px-2.5 text-[11px] border-amber-300 text-amber-800 bg-white hover:bg-amber-100 dark:bg-neutral-900 dark:text-amber-300"
+                      >
+                        {_t("Mark Late")}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={focusValidating}
+                        onClick={() => handleQuickFocusValidate(focusEmployeeId, 'Half-Day')}
+                        className="h-7 px-2.5 text-[11px] border-orange-300 text-orange-800 bg-white hover:bg-orange-100 dark:bg-neutral-900 dark:text-orange-300"
+                      >
+                        {_t("Half-Day")}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={focusValidating}
+                        onClick={() => handleQuickFocusValidate(focusEmployeeId, 'Absent')}
+                        className="h-7 px-2.5 text-[11px] border-rose-300 text-rose-700 bg-white hover:bg-rose-100 dark:bg-neutral-900 dark:text-rose-300"
+                      >
+                        {_t("Absent")}
+                      </Button>
+                    </>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={clearAttendanceFocus}
+                    className="h-7 px-2 text-[11px] text-neutral-600 dark:text-neutral-300"
+                  >
+                    {_t("Clear Focus")}
+                  </Button>
+                </div>
+              </div>
+            );
+          })()}
 
-              {(searchTerm || filterDept) && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => { setSearchTerm(''); setFilterDept(''); }}
-                  className="text-xs text-neutral-500 hover:text-neutral-900 h-8 px-2"
+          {/* Quick Search & Filter Strip (Admin / Manager only) */}
+          {isHRMSAdmin && (
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+              <div className="relative flex-1 max-w-sm">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-neutral-400 pointer-events-none" />
+                <Input
+                  type="text"
+                  placeholder={_t("Search by employee name or code...")}
+                  value={searchTerm}
+                  onChange={e => setSearchTerm(e.target.value)}
+                  className="pl-9 h-8 text-xs border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900"
+                />
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Select
+                  value={filterDept}
+                  onChange={e => setFilterDept(e.target.value)}
+                  className="w-full sm:w-44 h-8 text-xs border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900"
                 >
-                  {_t("Reset")}
-                </Button>
-              )}
+                  <option value="">{_t("All Departments")}</option>
+                  {departments.map(dept => (
+                    <option key={dept} value={dept}>{dept}</option>
+                  ))}
+                </Select>
+
+                {(searchTerm || filterDept) && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => { setSearchTerm(''); setFilterDept(''); }}
+                    className="text-xs text-neutral-500 hover:text-neutral-900 h-8 px-2"
+                  >
+                    {_t("Reset")}
+                  </Button>
+                )}
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Daily Table Card */}
           <Card className="border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-hidden shadow-2xs">
@@ -1338,20 +1687,21 @@ const Attendance = () => {
                     <th className="py-2.5 px-3">{_t("Status")}</th>
                     <th className="py-2.5 px-3">{_t("Clock In")}</th>
                     <th className="py-2.5 px-3">{_t("Clock Out")}</th>
+                    <th className="py-2.5 px-3">{_t("Source & Marked By")}</th>
                     <th className="py-2.5 px-3.5">{_t("Remarks")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
                   {loading ? (
                     <tr>
-                      <td colSpan="8" className="text-center py-12 text-neutral-400">
+                      <td colSpan="9" className="text-center py-12 text-neutral-400">
                         <RefreshCw className="h-5 w-5 animate-spin mx-auto mb-2 text-neutral-400" />
                         {_t("Loading attendance for")} {selectedDate}...
                       </td>
                     </tr>
                   ) : filteredEmployees.length === 0 ? (
                     <tr>
-                      <td colSpan="8" className="text-center py-12 text-neutral-400">
+                      <td colSpan="9" className="text-center py-12 text-neutral-400">
                         <Users className="h-7 w-7 mx-auto mb-2 text-neutral-300" />
                         {_t("No active employees matching criteria.")}
                       </td>
@@ -1359,9 +1709,20 @@ const Attendance = () => {
                   ) : filteredEmployees.map((emp, index) => {
                     const entry = attendanceMap[emp.id] || { status: '', clock_in: '', clock_out: '', remarks: '' };
                     const initials = (emp.first_name?.charAt(0) || '') + (emp.last_name?.charAt(0) || '');
+                    const isFocused = focusEmployeeId && Number(emp.id) === Number(focusEmployeeId);
 
                     return (
-                      <tr key={emp.id} className="hover:bg-neutral-50/50 dark:hover:bg-neutral-800/30 transition-colors">
+                      <tr
+                        key={emp.id}
+                        id={`attendance-emp-${emp.id}`}
+                        className={`transition-colors ${
+                          isFocused
+                            ? focusHighlight === 'missed'
+                              ? 'bg-amber-50/90 dark:bg-amber-950/35 ring-2 ring-inset ring-amber-400'
+                              : 'bg-blue-50/90 dark:bg-blue-950/35 ring-2 ring-inset ring-blue-500'
+                            : 'hover:bg-neutral-50/50 dark:hover:bg-neutral-800/30'
+                        }`}
+                      >
                         <td className="py-2.5 px-3 text-neutral-400 font-mono text-[11px] text-center w-10">
                           {index + 1}
                         </td>
@@ -1397,48 +1758,116 @@ const Attendance = () => {
                           {emp.department_name || '—'}
                         </td>
                         <td className="py-2.5 px-3">
-                          <Select
-                            value={entry.status}
-                            onChange={e => updateEntry(emp.id, 'status', e.target.value)}
-                            className={`w-32 h-7 text-xs font-semibold ${
-                              entry.status === 'Present' ? 'text-emerald-700 border-emerald-200 bg-emerald-50 dark:bg-emerald-950/60 dark:text-emerald-400' :
-                              entry.status === 'Absent' ? 'text-rose-700 border-rose-200 bg-rose-50 dark:bg-rose-950/60 dark:text-rose-400' :
-                              entry.status === 'Half-Day' ? 'text-orange-700 border-orange-200 bg-orange-50 dark:bg-orange-950/60 dark:text-orange-400' :
-                              entry.status === 'Late' ? 'text-amber-700 border-amber-200 bg-amber-50 dark:bg-amber-950/60 dark:text-amber-400' :
-                              entry.status === 'On Leave' ? 'text-purple-700 border-purple-200 bg-purple-50 dark:bg-purple-950/60 dark:text-purple-400' :
-                              'text-neutral-600 border-neutral-200/80 bg-white'
-                            }`}
-                          >
-                            <option value="">{_t("Select Status")}</option>
-                            {statusOptions.map(s => (
-                              <option key={s} value={s}>{s}</option>
-                            ))}
-                          </Select>
+                          {isHRMSAdmin ? (
+                            <Select
+                              value={entry.status}
+                              onChange={e => updateEntry(emp.id, 'status', e.target.value)}
+                              className={`w-32 h-7 text-xs font-semibold ${
+                                entry.status === 'Present' ? 'text-emerald-700 border-emerald-200 bg-emerald-50 dark:bg-emerald-950/60 dark:text-emerald-400' :
+                                entry.status === 'Absent' ? 'text-rose-700 border-rose-200 bg-rose-50 dark:bg-rose-950/60 dark:text-rose-400' :
+                                entry.status === 'Half-Day' ? 'text-orange-700 border-orange-200 bg-orange-50 dark:bg-orange-950/60 dark:text-orange-400' :
+                                entry.status === 'Late' ? 'text-amber-700 border-amber-200 bg-amber-50 dark:bg-amber-950/60 dark:text-amber-400' :
+                                entry.status === 'On Leave' ? 'text-purple-700 border-purple-200 bg-purple-50 dark:bg-purple-950/60 dark:text-purple-400' :
+                                'text-neutral-600 border-neutral-200/80 bg-white'
+                              }`}
+                            >
+                              <option value="">{_t("Select Status")}</option>
+                              {statusOptions.map(s => (
+                                <option key={s} value={s}>{s}</option>
+                              ))}
+                            </Select>
+                          ) : (
+                            <Badge variant={statusConfig[entry.status]?.badgeVariant || 'outline'} className="text-xs">
+                              {entry.status || _t("Not Marked")}
+                            </Badge>
+                          )}
                         </td>
                         <td className="py-2.5 px-3">
-                          <Input
-                            type="time"
-                            value={entry.clock_in}
-                            onChange={e => updateEntry(emp.id, 'clock_in', e.target.value)}
-                            className="w-28 h-7 text-xs border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900"
-                          />
+                          {isHRMSAdmin ? (
+                            <Input
+                              type="time"
+                              value={entry.clock_in}
+                              onChange={e => updateEntry(emp.id, 'clock_in', e.target.value)}
+                              className="w-28 h-7 text-xs border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900"
+                            />
+                          ) : (
+                            <span className="font-mono text-xs text-neutral-700 dark:text-neutral-300">{entry.clock_in || '—'}</span>
+                          )}
                         </td>
                         <td className="py-2.5 px-3">
-                          <Input
-                            type="time"
-                            value={entry.clock_out}
-                            onChange={e => updateEntry(emp.id, 'clock_out', e.target.value)}
-                            className="w-28 h-7 text-xs border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900"
-                          />
+                          {isHRMSAdmin ? (
+                            <Input
+                              type="time"
+                              value={entry.clock_out}
+                              onChange={e => updateEntry(emp.id, 'clock_out', e.target.value)}
+                              className="w-28 h-7 text-xs border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900"
+                            />
+                          ) : (
+                            <span className="font-mono text-xs text-neutral-700 dark:text-neutral-300">{entry.clock_out || '—'}</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          {(() => {
+                            const srcMeta = getAttendanceSourceMeta(entry);
+                            const missingPunch = isUnpunchedAttendance(entry);
+                            if (!srcMeta && !missingPunch) {
+                              return <span className="text-xs text-neutral-400">—</span>;
+                            }
+                            const markedAtText = formatAuditTimestamp(entry.marked_at);
+                            return (
+                              <div className="space-y-1 min-w-[140px]">
+                                <div className="flex flex-wrap items-center gap-1">
+                                  {srcMeta && (
+                                    <span className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-semibold ${srcMeta.badgeClass}`}>
+                                      {srcMeta.label}
+                                    </span>
+                                  )}
+                                  {missingPunch && (
+                                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border text-[10px] font-semibold bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800" title={_t("Marked Present/Late with no Clock-In timestamp")}>
+                                      <AlertTriangle className="h-2.5 w-2.5" />
+                                      {_t("No Clock-In")}
+                                    </span>
+                                  )}
+                                </div>
+                                {(entry.marked_by_name || markedAtText || entry.punch_device) && (
+                                  <div className="text-[10.5px] leading-tight text-neutral-500 dark:text-neutral-400">
+                                    {entry.marked_by_name ? <span>{entry.marked_by_name}</span> : null}
+                                    {entry.marked_by_name && markedAtText ? ' · ' : ''}
+                                    {markedAtText ? <span className="font-mono">{markedAtText}</span> : null}
+                                    {entry.punch_device && entry.punch_device !== 'Web Browser' ? (
+                                      <div className="text-[10px] text-neutral-400 truncate max-w-[170px]" title={entry.punch_device}>
+                                        {entry.punch_device}
+                                      </div>
+                                    ) : null}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td className="py-2.5 px-3.5">
-                          <Input
-                            type="text"
-                            placeholder={_t("Optional notes")}
-                            value={entry.remarks}
-                            onChange={e => updateEntry(emp.id, 'remarks', e.target.value)}
-                            className="w-full min-w-[140px] max-w-xs h-7 text-xs border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900"
-                          />
+                          {isHRMSAdmin ? (
+                            <Input
+                              type="text"
+                              placeholder={_t("Optional notes")}
+                              value={entry.remarks}
+                              onChange={e => updateEntry(emp.id, 'remarks', e.target.value)}
+                              className="w-full min-w-[140px] max-w-xs h-7 text-xs border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900"
+                            />
+                          ) : (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs text-neutral-600 dark:text-neutral-400">{entry.remarks || '—'}</span>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => openRegularizationShortcut('Regularization')}
+                                className="h-7 text-[11px] shrink-0"
+                              >
+                                {_t("Regularize")}
+                              </Button>
+                            </div>
+                          )}
                         </td>
                       </tr>
                     );
@@ -1543,6 +1972,48 @@ const Attendance = () => {
             </div>
           )}
         </Card>
+      )}
+
+      {/* REGULARIZATION & WFH REQUESTS VIEW */}
+      {viewMode === 'requests' && (
+        <RegularizationRequestsView
+          tenantId={tenantId}
+          isHRMSAdmin={isHRMSAdmin}
+          myEmpId={myEmpId}
+          allowWfh={Number(settingsForm.allow_wfh) === 1}
+          wfhRequiresApproval={Number(settingsForm.wfh_requires_approval) === 1}
+          employees={employees}
+          toast={toast}
+          _t={_t}
+          prefillRequest={prefillRequest}
+          onSummaryChange={(sum) => setPendingRequestsCount(Number(sum?.pending_count || 0))}
+          onApprovedRefresh={() => {
+            fetchDailyAttendance();
+            fetchMyPunchContext();
+          }}
+        />
+      )}
+
+      {/* SHIFTS & ROSTERS VIEW */}
+      {viewMode === 'shifts' && (
+        <ShiftRosterView
+          tenantId={tenantId}
+          isHRMSAdmin={isHRMSAdmin}
+          employees={employees}
+          toast={toast}
+          _t={_t}
+        />
+      )}
+
+      {/* DAILY HR WHATSAPP & EXCEL REPORT VIEW */}
+      {isHRMSAdmin && viewMode === 'daily_report' && (
+        <DailyHrReportView
+          tenantId={tenantId}
+          selectedDate={selectedDate}
+          onDateChange={(nextDate) => setSelectedDate(nextDate)}
+          departments={departments}
+          toast={toast}
+        />
       )}
 
       {/* BIOMETRIC MACHINES HUB VIEW */}
@@ -2758,6 +3229,28 @@ const Attendance = () => {
                   </label>
                 </div>
 
+                {Number(settingsForm.allow_wfh) === 1 && (
+                  <div className="p-3.5 rounded-lg border border-purple-200 dark:border-purple-900/60 bg-purple-50/50 dark:bg-purple-950/20 flex items-center justify-between gap-3">
+                    <div>
+                      <span className="text-xs font-semibold text-neutral-900 dark:text-white block">
+                        {_t("Require Manager Pre-Approval for WFH")}
+                      </span>
+                      <span className="text-[11px] text-neutral-500">
+                        {_t("Block WFH clock-in unless the employee has an Approved WFH request covering today's date.")}
+                      </span>
+                    </div>
+                    <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={Number(settingsForm.wfh_requires_approval) === 1}
+                        onChange={e => setSettingsForm({ ...settingsForm, wfh_requires_approval: e.target.checked ? 1 : 0 })}
+                        className="sr-only peer"
+                      />
+                      <div className="w-9 h-5 bg-neutral-200 dark:bg-neutral-700 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-neutral-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-purple-600"></div>
+                    </label>
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between p-3 rounded-lg border border-dashed border-neutral-300 dark:border-neutral-700">
                   <span className="text-xs text-neutral-600 dark:text-neutral-300">
                     {_t("Configure office addresses and lat/long coordinates:")}
@@ -3097,7 +3590,11 @@ const Attendance = () => {
                   <Home className={`h-5 w-5 mb-1.5 ${punchWorkMode === 'wfh' ? 'text-purple-600' : 'text-neutral-500'}`} />
                   <div className="text-xs font-bold text-neutral-900 dark:text-neutral-100">{_t("Work From Home")}</div>
                   <div className="text-[11px] text-neutral-500 mt-0.5">
-                    {Number(settingsForm.allow_wfh) === 1 ? _t("Remote check-in") : _t("Disabled by HR")}
+                    {Number(settingsForm.allow_wfh) !== 1
+                      ? _t("Disabled by HR")
+                      : Number(settingsForm.wfh_requires_approval) === 1
+                        ? (myWfhApprovedToday ? _t("Approved for today") : _t("Requires pre-approval"))
+                        : _t("Remote check-in")}
                   </div>
                 </button>
               </div>
@@ -3113,11 +3610,13 @@ const Attendance = () => {
             {/* Live GPS Verification Box */}
             {(() => {
               const allowedRadius = Number(myOffice?.radius_meters || settingsForm.geofence_radius_meters || 100);
+              const hasOfficeCoords = myOffice?.latitude != null && myOffice?.longitude != null &&
+                (Math.abs(Number(myOffice.latitude)) > 0.0001 || Math.abs(Number(myOffice.longitude)) > 0.0001);
               const distM =
-                punchCoords && myOffice?.latitude != null && myOffice?.longitude != null
+                punchCoords && hasOfficeCoords
                   ? haversineMetersWeb(punchCoords.lat, punchCoords.lng, Number(myOffice.latitude), Number(myOffice.longitude))
                   : null;
-              const geofenceActive = Number(settingsForm.geofence_enabled) === 1 && punchWorkMode === 'office';
+              const geofenceActive = punchWorkMode === 'office' && (Number(settingsForm.geofence_enabled) === 1 || hasOfficeCoords);
               const withinRange = distM !== null && distM <= allowedRadius;
 
               return (
@@ -3156,6 +3655,35 @@ const Attendance = () => {
                 </div>
               );
             })()}
+
+            {punchKind === 'in' && punchWorkMode === 'wfh' && Number(settingsForm.wfh_requires_approval) === 1 && (
+              <div className={`p-3 rounded-lg border text-xs flex items-center justify-between gap-2 ${
+                myWfhApprovedToday
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950/30 dark:border-emerald-800 dark:text-emerald-300'
+                  : 'bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-950/30 dark:border-amber-800 dark:text-amber-300'
+              }`}>
+                <span>
+                  {myWfhApprovedToday
+                    ? _t("Approved WFH pass is active for today.")
+                    : _t("Manager pre-approval is required before punching in as WFH.")}
+                </span>
+                {!myWfhApprovedToday && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setPunchModalOpen(false);
+                      handleViewChange('requests');
+                      setPrefillRequest({ key: Date.now(), request_type: 'WFH' });
+                    }}
+                    className="h-7 text-[11px] shrink-0 border-amber-400"
+                  >
+                    {_t("Request WFH")}
+                  </Button>
+                )}
+              </div>
+            )}
           </div>
 
           <DialogFooter className="pt-3">

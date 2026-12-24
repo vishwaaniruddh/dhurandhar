@@ -7,13 +7,15 @@ import {
   TouchableOpacity,
   Image,
   Platform,
+  AppState,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import {
   User,
   Key,
   ShieldCheck,
+  ShieldAlert,
   Activity,
   Monitor,
   Moon,
@@ -26,6 +28,12 @@ import {
   Image as ImageIcon,
   MapPin,
   Download,
+  Bell,
+  Camera,
+  Mic,
+  Navigation,
+  CheckCircle2,
+  Settings as SettingsCogIcon,
 } from 'lucide-react-native';
 import { apiFetch, getDefaultApiBaseUrl } from '../../../src/api/client';
 import { useAuth } from '../../../src/context/AuthContext';
@@ -34,28 +42,46 @@ import { useI18n } from '../../../src/i18n/I18nContext';
 import { useLocationTracking } from '../../../src/context/LocationTrackingContext';
 import { useAppUpdate } from '../../../src/context/AppUpdateContext';
 import { getStorageItem, setStorageItem } from '../../../src/utils/storage';
+import {
+  AppPermissionItem,
+  PermissionKey,
+  inspectAllAppPermissions,
+  requestSingleAppPermission,
+} from '../../../src/utils/appPermissions';
 import { Card, Button, Badge, FieldInput } from '../../../src/components/ui/Primitives';
 import { LanguageSwitcher } from '../../../src/components/ui/LanguageSwitcher';
 import { confirmAction, notify } from '../../../src/utils/feedback';
 
-type SettingsTab = 'profile' | 'security' | 'activity' | 'branding';
+type SettingsTab = 'profile' | 'permissions' | 'security' | 'activity' | 'branding';
 
 export default function SettingsScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ tab?: string }>();
   const { user, fetchUser } = useAuth();
   const { colors, mode, setMode } = useTheme();
   const { t: tr } = useI18n();
   const {
     servicesEnabled,
     fgPermission,
+    fgCanAskAgain,
     bgPermission,
+    bgCanAskAgain,
+    isExpoGo,
+    withinWorkingHours,
+    workingHoursReason,
     config: locConfig,
     lastSyncAt,
     offlineQueueCount,
     capturing,
     syncing,
+    refreshStatus: refreshLocationStatus,
+    enableGps,
+    requestForeground,
+    requestBackground,
+    openOsSettings,
     captureNow,
     syncNow,
+    updateServerConfig,
   } = useLocationTracking();
   const {
     installedVersionCode,
@@ -73,7 +99,24 @@ export default function SettingsScreen() {
   const isSuperadmin = role === 'Superadmin';
   const isAdmin = ['Admin', 'Manager', 'Superadmin'].includes(role);
 
-  const [activeTab, setActiveTab] = useState<SettingsTab>('profile');
+  const initialTabParam = String(params.tab || '').toLowerCase();
+  const [activeTab, setActiveTab] = useState<SettingsTab>(() =>
+    (['profile', 'permissions', 'security', 'activity', 'branding'].includes(initialTabParam)
+      ? (initialTabParam as SettingsTab)
+      : 'profile')
+  );
+
+  // Permissions Tab State
+  const [permItems, setPermItems] = useState<AppPermissionItem[]>([]);
+  const [permLoading, setPermLoading] = useState(false);
+  const [requestingPermKey, setRequestingPermKey] = useState<PermissionKey | 'all' | null>(null);
+  const [savingGpsPolicy, setSavingGpsPolicy] = useState(false);
+  const [gpsMandatoryDraft, setGpsMandatoryDraft] = useState(locConfig.gps_mandatory !== 0);
+  const [requireBgDraft, setRequireBgDraft] = useState(locConfig.require_background === 1);
+  const [workingHoursOnlyDraft, setWorkingHoursOnlyDraft] = useState(locConfig.working_hours_only !== 0);
+  const [whStartDraft, setWhStartDraft] = useState(locConfig.working_hours_start || '09:30');
+  const [whEndDraft, setWhEndDraft] = useState(locConfig.working_hours_end || '18:30');
+  const [whDaysDraft, setWhDaysDraft] = useState(locConfig.working_days || 'Mon,Tue,Wed,Thu,Fri,Sat');
 
   // 1. Profile State
   const [profile, setProfile] = useState({
@@ -190,6 +233,124 @@ export default function SettingsScreen() {
     if (activeTab === 'activity') loadActivities();
     if (activeTab === 'branding' && isAdmin) loadBranding();
   }, [activeTab, isAdmin, loadActivities, loadBranding]);
+
+  useEffect(() => {
+    const tParam = String(params.tab || '').toLowerCase();
+    if (['profile', 'permissions', 'security', 'activity', 'branding'].includes(tParam)) {
+      setActiveTab(tParam as SettingsTab);
+    }
+  }, [params.tab]);
+
+  useEffect(() => {
+    setGpsMandatoryDraft(locConfig.gps_mandatory !== 0);
+    setRequireBgDraft(locConfig.require_background === 1);
+    setWorkingHoursOnlyDraft(locConfig.working_hours_only !== 0);
+    setWhStartDraft(locConfig.working_hours_start || '09:30');
+    setWhEndDraft(locConfig.working_hours_end || '18:30');
+    setWhDaysDraft(locConfig.working_days || 'Mon,Tue,Wed,Thu,Fri,Sat');
+  }, [
+    locConfig.gps_mandatory,
+    locConfig.require_background,
+    locConfig.working_hours_only,
+    locConfig.working_hours_start,
+    locConfig.working_hours_end,
+    locConfig.working_days,
+  ]);
+
+  const loadPermissions = useCallback(async () => {
+    setPermLoading(true);
+    try {
+      const items = await inspectAllAppPermissions({
+        servicesEnabled,
+        fgPermission,
+        fgCanAskAgain,
+        bgPermission,
+        bgCanAskAgain,
+        requireBackground: locConfig.require_background === 1,
+        gpsMandatory: locConfig.gps_mandatory !== 0,
+        isExpoGo,
+      });
+      setPermItems(items);
+    } finally {
+      setPermLoading(false);
+    }
+  }, [
+    servicesEnabled,
+    fgPermission,
+    fgCanAskAgain,
+    bgPermission,
+    bgCanAskAgain,
+    locConfig.require_background,
+    locConfig.gps_mandatory,
+    isExpoGo,
+  ]);
+
+  useEffect(() => {
+    void loadPermissions();
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st === 'active') {
+        void refreshLocationStatus().then(() => loadPermissions());
+      }
+    });
+    return () => sub.remove();
+  }, [loadPermissions, refreshLocationStatus]);
+
+  const handleRequestPermission = async (key: PermissionKey) => {
+    setRequestingPermKey(key);
+    try {
+      await requestSingleAppPermission(key, {
+        enableGps,
+        requestForeground,
+        requestBackground,
+      });
+      await refreshLocationStatus();
+      await loadPermissions();
+    } finally {
+      setRequestingPermKey(null);
+    }
+  };
+
+  const handleEnableAllPending = async () => {
+    const pending = permItems.filter((p) => !p.granted);
+    if (pending.length === 0) return;
+    setRequestingPermKey('all');
+    try {
+      for (const item of pending) {
+        await requestSingleAppPermission(item.key, {
+          enableGps,
+          requestForeground,
+          requestBackground,
+        });
+      }
+      await refreshLocationStatus();
+      await loadPermissions();
+    } finally {
+      setRequestingPermKey(null);
+    }
+  };
+
+  const handleSaveGpsEnforcementPolicy = async () => {
+    setSavingGpsPolicy(true);
+    try {
+      const ok = await updateServerConfig({
+        gps_mandatory: gpsMandatoryDraft ? 1 : 0,
+        require_background: requireBgDraft ? 1 : 0,
+        working_hours_only: workingHoursOnlyDraft ? 1 : 0,
+        working_hours_start: /^\d{2}:\d{2}$/.test(whStartDraft.trim()) ? whStartDraft.trim() : '09:30',
+        working_hours_end: /^\d{2}:\d{2}$/.test(whEndDraft.trim()) ? whEndDraft.trim() : '18:30',
+        working_days: whDaysDraft || 'Mon,Tue,Wed,Thu,Fri,Sat',
+      });
+      if (ok) {
+        notify(tr('Saved'), tr('GPS mandatory policy updated for your organization.'));
+        await refreshLocationStatus();
+        await loadPermissions();
+      } else {
+        notify(tr('Error'), tr('Could not update GPS mandatory policy.'));
+      }
+    } finally {
+      setSavingGpsPolicy(false);
+    }
+  };
 
   const handleSaveProfile = async () => {
     if (!profile.first_name.trim() || !profile.last_name.trim() || !profile.email.trim()) {
@@ -392,8 +553,16 @@ export default function SettingsScreen() {
     }
   };
 
+  const pendingPermList = permItems.filter((p) => !p.granted);
+  const grantedPermList = permItems.filter((p) => p.granted);
+
   const tabs: { key: SettingsTab; label: string; icon: any }[] = [
     { key: 'profile', label: 'Profile', icon: User },
+    {
+      key: 'permissions',
+      label: pendingPermList.length > 0 ? `Permissions (${pendingPermList.length})` : 'Permissions',
+      icon: pendingPermList.length > 0 ? ShieldAlert : ShieldCheck,
+    },
     { key: 'security', label: 'Security & 2FA', icon: Key },
     { key: 'activity', label: 'Activity', icon: Activity },
   ];
@@ -582,7 +751,294 @@ export default function SettingsScreen() {
         </View>
       ) : null}
 
-      {/* TAB 2: PASSWORD & SECURITY POLICIES */}
+      {/* TAB 2: DEVICE PERMISSIONS */}
+      {activeTab === 'permissions' ? (
+        <View style={{ gap: 14 }}>
+          <Card
+            style={{
+              gap: 10,
+              backgroundColor: pendingPermList.length > 0 ? colors.warningBg : colors.successBg,
+              borderColor: pendingPermList.length > 0 ? colors.warningBorder : colors.successBorder,
+            }}
+          >
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                {pendingPermList.length > 0 ? (
+                  <ShieldAlert size={20} color={colors.warning} />
+                ) : (
+                  <CheckCircle2 size={20} color={colors.success} />
+                )}
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text }}>
+                    {pendingPermList.length > 0
+                      ? `${pendingPermList.length} ${tr('Pending Permission(s)')}`
+                      : tr('All Permissions Enabled')}
+                  </Text>
+                  <Text style={{ fontSize: 11.5, color: colors.textMuted, marginTop: 2 }}>
+                    {!withinWorkingHours
+                      ? `${tr('GPS Paused')} (${
+                          workingHoursReason === 'on_leave'
+                            ? tr('On Leave')
+                            : workingHoursReason === 'holiday'
+                              ? tr('Holiday')
+                              : workingHoursReason === 'clocked_out'
+                                ? tr('Clocked Out')
+                                : `${locConfig.working_hours_start || '09:30'}–${locConfig.working_hours_end || '18:30'}`
+                        })`
+                      : locConfig.gps_mandatory !== 0
+                        ? tr('Admin Policy: GPS is mandatory to use this app.')
+                        : tr('Admin Policy: GPS is optional for app access.')}
+                  </Text>
+                </View>
+              </View>
+              <Button
+                title={tr('Refresh')}
+                variant="outline"
+                loading={permLoading}
+                style={{ height: 32, paddingHorizontal: 10 }}
+                icon={<RefreshCw size={12} color={colors.text} />}
+                onPress={() => void refreshLocationStatus().then(() => loadPermissions())}
+              />
+            </View>
+
+            {pendingPermList.length > 0 ? (
+              <Button
+                title={tr(`Enable All Pending (${pendingPermList.length})`)}
+                loading={requestingPermKey === 'all'}
+                icon={<ShieldCheck size={15} color={colors.primaryText} />}
+                onPress={handleEnableAllPending}
+              />
+            ) : null}
+          </Card>
+
+          {pendingPermList.length > 0 ? (
+            <View style={{ gap: 10 }}>
+              <Text style={{ fontSize: 11.5, fontWeight: '800', letterSpacing: 0.7, color: colors.danger, textTransform: 'uppercase' }}>
+                {tr('Pending Action Required')} ({pendingPermList.length})
+              </Text>
+              {pendingPermList.map((perm) => {
+                const IconComp =
+                  perm.key === 'gps_services' || perm.key === 'location_fg' || perm.key === 'location_bg'
+                    ? MapPin
+                    : perm.key === 'notifications'
+                      ? Bell
+                      : perm.key === 'camera'
+                        ? Camera
+                        : perm.key === 'microphone'
+                          ? Mic
+                          : ImageIcon;
+                return (
+                  <Card
+                    key={perm.key}
+                    accentColor={perm.mandatory ? colors.danger : colors.warning}
+                    style={{ gap: 10, paddingLeft: 14 }}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, flex: 1 }}>
+                        <View
+                          style={{
+                            width: 34,
+                            height: 34,
+                            borderRadius: 10,
+                            backgroundColor: perm.mandatory ? colors.dangerBg : colors.warningBg,
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            marginTop: 2,
+                          }}
+                        >
+                          <IconComp size={16} color={perm.mandatory ? colors.danger : colors.warning} />
+                        </View>
+                        <View style={{ flex: 1, gap: 3 }}>
+                          <Text style={{ fontSize: 13.5, fontWeight: '800', color: colors.text }}>
+                            {tr(perm.title)}
+                          </Text>
+                          <Text style={{ fontSize: 11.5, color: colors.textMuted, lineHeight: 16 }}>
+                            {tr(perm.description)}
+                          </Text>
+                        </View>
+                      </View>
+                      <Badge
+                        label={perm.mandatory ? tr('Mandatory') : tr(perm.statusLabel)}
+                        tone={perm.mandatory ? 'danger' : 'warning'}
+                      />
+                    </View>
+                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                      <Button
+                        title={
+                          perm.key === 'gps_services'
+                            ? tr('Turn On GPS')
+                            : perm.canAskAgain
+                              ? tr('Allow Permission')
+                              : tr('Open OS Settings')
+                        }
+                        loading={requestingPermKey === perm.key}
+                        style={{ flex: 1, height: 36 }}
+                        icon={<Navigation size={13} color={colors.primaryText} />}
+                        onPress={() => void handleRequestPermission(perm.key)}
+                      />
+                      <Button
+                        title={tr('App Settings')}
+                        variant="outline"
+                        style={{ height: 36, paddingHorizontal: 12 }}
+                        icon={<SettingsCogIcon size={13} color={colors.text} />}
+                        onPress={openOsSettings}
+                      />
+                    </View>
+                  </Card>
+                );
+              })}
+            </View>
+          ) : null}
+
+          {grantedPermList.length > 0 ? (
+            <View style={{ gap: 10 }}>
+              <Text style={{ fontSize: 11.5, fontWeight: '800', letterSpacing: 0.7, color: colors.textSubtle, textTransform: 'uppercase' }}>
+                {tr('Enabled Permissions')} ({grantedPermList.length})
+              </Text>
+              <Card style={{ gap: 10 }}>
+                {grantedPermList.map((perm, idx) => (
+                  <View
+                    key={perm.key}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      paddingTop: idx === 0 ? 0 : 10,
+                      borderTopWidth: idx === 0 ? 0 : 1,
+                      borderTopColor: colors.borderSubtle,
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                      <CheckCircle2 size={17} color={colors.success} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text }}>{tr(perm.title)}</Text>
+                        <Text style={{ fontSize: 11, color: colors.textMuted }} numberOfLines={2}>
+                          {tr(perm.description)}
+                        </Text>
+                      </View>
+                    </View>
+                    <Badge label={tr(perm.statusLabel)} tone="success" />
+                  </View>
+                ))}
+              </Card>
+            </View>
+          ) : null}
+
+          {isAdmin ? (
+            <Card style={{ gap: 12 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <MapPin size={17} color={colors.accent} />
+                <Text style={{ fontSize: 14, fontWeight: '800', color: colors.text }}>
+                  {tr('Admin GPS Policy Control')}
+                </Text>
+              </View>
+              <Text style={{ fontSize: 11.5, color: colors.textMuted, lineHeight: 17 }}>
+                {tr('Configure whether GPS & Location permissions are strictly mandatory for all mobile users in your organization.')}
+              </Text>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text }}>
+                    {tr('Make GPS Mandatory to Use App')}
+                  </Text>
+                  <Text style={{ fontSize: 11, color: colors.textMuted }}>
+                    {tr('Blocks app access immediately if GPS is turned off.')}
+                  </Text>
+                </View>
+                <Switch value={gpsMandatoryDraft} onValueChange={setGpsMandatoryDraft} />
+              </View>
+              {gpsMandatoryDraft ? (
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 13, fontWeight: '600', color: colors.text }}>
+                      {tr('Require Background ("Allow all the time")')}
+                    </Text>
+                    <Text style={{ fontSize: 11, color: colors.textMuted }}>
+                      {tr('Require Always location access on installed APK/IPA builds.')}
+                    </Text>
+                  </View>
+                  <Switch value={requireBgDraft} onValueChange={setRequireBgDraft} />
+                </View>
+              ) : null}
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text }}>
+                    {tr('Track Location Only During Working Hours')}
+                  </Text>
+                  <Text style={{ fontSize: 11, color: colors.textMuted }}>
+                    {tr('Stops GPS capture & unlocks app outside shift hours, after clock-out, and on Leave/Holidays.')}
+                  </Text>
+                </View>
+                <Switch value={workingHoursOnlyDraft} onValueChange={setWorkingHoursOnlyDraft} />
+              </View>
+              {workingHoursOnlyDraft ? (
+                <View style={{ gap: 8 }}>
+                  <View style={{ flexDirection: 'row', gap: 10 }}>
+                    <View style={{ flex: 1 }}>
+                      <FieldInput
+                        label={tr('Shift Start')}
+                        value={whStartDraft}
+                        onChangeText={setWhStartDraft}
+                        placeholder="09:30"
+                      />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <FieldInput
+                        label={tr('Shift End')}
+                        value={whEndDraft}
+                        onChangeText={setWhEndDraft}
+                        placeholder="18:30"
+                      />
+                    </View>
+                  </View>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                    {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => {
+                      const list = whDaysDraft.split(',').map((s) => s.trim()).filter(Boolean);
+                      const active = list.includes(d);
+                      return (
+                        <TouchableOpacity
+                          key={d}
+                          onPress={() => {
+                            const next = active ? list.filter((x) => x !== d) : [...list, d];
+                            setWhDaysDraft(next.length ? next.join(',') : d);
+                          }}
+                          style={{
+                            paddingHorizontal: 10,
+                            paddingVertical: 5,
+                            borderRadius: 999,
+                            borderWidth: 1,
+                            borderColor: active ? colors.accent : colors.border,
+                            backgroundColor: active ? colors.accent : 'transparent',
+                          }}
+                        >
+                          <Text style={{ fontSize: 11, fontWeight: '700', color: active ? colors.primaryText : colors.text }}>
+                            {d}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+              ) : null}
+              <Button
+                title={tr('Save GPS Requirement Policy')}
+                loading={savingGpsPolicy}
+                icon={<Save size={14} color={colors.primaryText} />}
+                onPress={handleSaveGpsEnforcementPolicy}
+              />
+            </Card>
+          ) : null}
+
+          <Button
+            title={tr('Open Phone App Settings')}
+            variant="outline"
+            icon={<SettingsCogIcon size={15} color={colors.text} />}
+            onPress={openOsSettings}
+          />
+        </View>
+      ) : null}
+
+      {/* TAB 3: PASSWORD & SECURITY POLICIES */}
       {activeTab === 'security' ? (
         <View style={{ gap: 14 }}>
           <Card style={{ gap: 12 }}>

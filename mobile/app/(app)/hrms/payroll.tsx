@@ -23,6 +23,9 @@ import {
   Check,
   Calendar,
   Download,
+  Lock,
+  Unlock,
+  History,
 } from 'lucide-react-native';
 import { apiFetch } from '../../../src/api/client';
 import { useTheme } from '../../../src/context/ThemeContext';
@@ -40,11 +43,13 @@ import {
   TemplateFormModal,
   ComponentFormModal,
   PayslipDetailModal,
+  SalaryRevisionHistoryModal,
 } from '../../../src/components/hrms/PayrollModals';
+import { StatutoryTab } from '../../../src/components/hrms/StatutoryTab';
 import { confirmAction, exportCsvContent, notify } from '../../../src/utils/feedback';
 import { useI18n } from '../../../src/i18n/I18nContext';
 
-type MainTab = 'payroll' | 'structures';
+type MainTab = 'payroll' | 'structures' | 'statutory';
 type StructSubTab = 'employees' | 'templates' | 'components';
 
 export default function HRMSPayrollScreen() {
@@ -56,7 +61,7 @@ export default function HRMSPayrollScreen() {
   const isAdmin = ['Admin', 'Manager', 'Superadmin'].includes(user?.role || '');
 
   const [activeTab, setActiveTab] = useState<MainTab>(
-    params.tab === 'structures' ? 'structures' : 'payroll'
+    params.tab === 'structures' ? 'structures' : params.tab === 'statutory' ? 'statutory' : 'payroll'
   );
   const [subTab, setSubTab] = useState<StructSubTab>('employees');
 
@@ -87,6 +92,8 @@ export default function HRMSPayrollScreen() {
   const [cloneUnassignedOnly, setCloneUnassignedOnly] = useState(false);
   const [payrollSearch, setPayrollSearch] = useState('');
   const [payrollFilter, setPayrollFilter] = useState<'all' | 'review' | 'paid'>('all');
+  const [lockStatus, setLockStatus] = useState<any>(null);
+  const [revModalTarget, setRevModalTarget] = useState<{ employee_id?: number | null; employee_name: string } | null>(null);
 
   useEffect(() => {
     if (params.tab === 'structures') setActiveTab('structures');
@@ -104,6 +111,8 @@ export default function HRMSPayrollScreen() {
       ]);
 
       if (rRes?.success && Array.isArray(rRes.data)) setRuns(rRes.data);
+      if ((rRes as any)?.lock_status) setLockStatus((rRes as any).lock_status);
+      else setLockStatus(null);
       if (sRes?.success && Array.isArray(sRes.data)) setStructures(sRes.data);
       if ((eRes as any)?.success && Array.isArray((eRes as any).data)) setEmployees((eRes as any).data);
       if ((tRes as any)?.success && Array.isArray((tRes as any).data)) setTemplates((tRes as any).data);
@@ -157,6 +166,30 @@ export default function HRMSPayrollScreen() {
       loadData();
     } else {
       notify(_t("Error"), res.error || 'Could not run payroll.');
+    }
+  };
+
+  const handleToggleLock = async () => {
+    const isLocked = Boolean(lockStatus?.is_locked);
+    const ok = await confirmAction(
+      isLocked ? _t("Unlock Payroll Period") : _t("Lock Payroll Period"),
+      isLocked
+        ? `${_t("Unlock payroll for")} ${MONTH_NAMES[month - 1]} ${year} ${_t("to allow recalculation or edits?")}`
+        : `${_t("Freeze payroll for")} ${MONTH_NAMES[month - 1]} ${year}? ${_t("This prevents accidental re-runs or status changes.")}`,
+      isLocked ? _t("Unlock") : _t("Lock Period"),
+      !isLocked
+    );
+    if (!ok) return;
+    const action = isLocked ? 'unlock' : 'lock';
+    const res = await apiFetch(`/hrms/payroll?action=${action}`, {
+      method: 'POST',
+      body: JSON.stringify({ month, year, reason: isLocked ? 'Manual unlock from mobile' : 'Period finalized on mobile' }),
+    });
+    if (res.success) {
+      setLockStatus(res.lock_status || null);
+      notify(isLocked ? _t("Unlocked") : _t("Locked"), res.message || _t("Updated lock status."));
+    } else {
+      notify(_t("Error"), res.error || _t("Failed to update lock status."));
     }
   };
 
@@ -230,20 +263,57 @@ export default function HRMSPayrollScreen() {
 
   const handleExportPayrollCsv = async () => {
     const rows = [
-      ['Employee', 'Code', 'Department', 'Gross', 'Overtime', 'Deductions', 'Net Pay', 'Status'],
+      ['Employee', 'Code', 'Department', 'Bank', 'Account No', 'IFSC', 'Total Days', 'Paid Days', 'LOP Days', 'LOP Deduction', 'Loan EMI', 'Gross', 'Overtime', 'Reimbursements', 'EPF', 'ESIC', 'PT', 'TDS', 'Deductions', 'Net Pay', 'Status'],
       ...runs.map((r) => [
         r.employee_name || '',
         r.emp_code || '',
         r.department_name || '',
+        r.bank_name || '',
+        r.account_number || '',
+        r.ifsc_code || '',
+        Number(r.total_days || 0),
+        Number(r.paid_days || 0),
+        Number(r.lop_days || 0),
+        Number(r.lop_deduction || 0),
+        Number(r.loan_deduction || 0),
         Number(r.gross_salary || 0),
         Number(r.overtime_pay || 0),
+        Number(r.reimbursement_pay || 0),
+        Number(r.pf_employee || 0),
+        Number(r.esi_employee || 0),
+        Number(r.pt_tax || 0),
+        Number(r.tds_tax || 0),
         Number(r.total_deductions || 0),
         Number(r.net_salary || 0),
         r.status || 'Processed',
       ]),
     ];
     const csv = rows.map((row) => row.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
-    await exportCsvContent(`payroll-${year}-${String(month).padStart(2, '0')}.csv`, csv);
+    await exportCsvContent(`payroll-register-${year}-${String(month).padStart(2, '0')}.csv`, csv);
+  };
+
+  const handleExportNeftCsv = async () => {
+    const payable = runs.filter((r) => Number(r.net_salary || 0) > 0);
+    if (!payable.length) {
+      notify(_t('No Data'), _t('No payable records for NEFT advice.'));
+      return;
+    }
+    const periodLabel = `${year}-${String(month).padStart(2, '0')}`;
+    const rows = [
+      ['Mode', 'Beneficiary Name', 'Account No', 'IFSC', 'Bank Name', 'Amount', 'Emp Code', 'Narration'],
+      ...payable.map((r) => [
+        'NEFT',
+        r.employee_name || '',
+        r.account_number || '',
+        r.ifsc_code || '',
+        r.bank_name || '',
+        Number(r.net_salary || 0).toFixed(2),
+        r.emp_code || '',
+        `SALARY ${periodLabel} ${r.emp_code || ''}`.trim(),
+      ]),
+    ];
+    const csv = rows.map((row) => row.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+    await exportCsvContent(`neft-advice-${periodLabel}.csv`, csv);
   };
 
   const unpaidCount = Math.max(runs.length - kpis.paidCount, 0);
@@ -264,8 +334,9 @@ export default function HRMSPayrollScreen() {
           value={activeTab}
           onChange={setActiveTab}
           options={[
-            { key: 'payroll', label: isAdmin ? 'Monthly Payroll' : 'My Payslips' },
-            { key: 'structures', label: isAdmin ? 'Structures & Engine' : 'My Salary Package' },
+            { key: 'payroll', label: isAdmin ? 'Payroll' : 'Payslips' },
+            { key: 'structures', label: isAdmin ? 'Structures' : 'Package' },
+            { key: 'statutory', label: isAdmin ? 'Tax & PF' : 'Tax Regime' },
           ]}
         />
       </View>
@@ -410,6 +481,26 @@ export default function HRMSPayrollScreen() {
                 </Card>
 
                 {/* Processing Progress Card */}
+                {lockStatus?.is_locked ? (
+                  <Card style={{ backgroundColor: colors.warningBg, borderColor: colors.warningBorder, gap: 6 }}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                        <Lock size={14} color={colors.warning} />
+                        <Text style={{ fontSize: 12.5, fontWeight: '800', color: colors.warning }}>
+                          {_t("Payroll Period Locked")} ({MONTH_NAMES[month - 1].slice(0, 3)} {year})
+                        </Text>
+                      </View>
+                      <Button title={_t("Unlock")} variant="outline" style={{ height: 28, paddingHorizontal: 10 }} onPress={handleToggleLock} />
+                    </View>
+                    {lockStatus.locked_by_name ? (
+                      <Text style={{ fontSize: 11, color: colors.textMuted }}>
+                        {_t("Locked by")} {lockStatus.locked_by_name}{lockStatus.lock_reason ? ` — ${lockStatus.lock_reason}` : ''}
+                      </Text>
+                    ) : null}
+                  </Card>
+                ) : null}
+
+                {/* Processing Progress Card */}
                 <Card style={{ gap: 8, padding: 14 }}>
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                     <Text style={{ fontSize: 13.5, fontWeight: '800', color: colors.text }}>{_t("Processing Progress")}</Text>
@@ -469,9 +560,18 @@ export default function HRMSPayrollScreen() {
 
             {!isAdmin ? (
               <>
-                <View style={{ gap: 3 }}>
-                  <Text style={{ fontSize: 20, fontWeight: '800', color: colors.text }}>{_t("Your payslips")}</Text>
-                  <Text style={{ fontSize: 12, color: colors.textMuted }}>{_t("Review your monthly pay statements securely.")}</Text>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <View style={{ flex: 1, gap: 3 }}>
+                    <Text style={{ fontSize: 20, fontWeight: '800', color: colors.text }}>{_t("Your payslips")}</Text>
+                    <Text style={{ fontSize: 12, color: colors.textMuted }}>{_t("Review your monthly pay statements securely.")}</Text>
+                  </View>
+                  <Button
+                    title={_t("Revisions")}
+                    variant="outline"
+                    style={{ height: 32, paddingHorizontal: 10 }}
+                    icon={<History size={13} color={colors.accent} />}
+                    onPress={() => setRevModalTarget({ employee_id: null, employee_name: user?.first_name ? `${user.first_name} ${user.last_name || ''}`.trim() : _t("My Salary") })}
+                  />
                 </View>
                 {runs[0] ? (
                   <Card accentColor={colors.success} style={{ gap: 12, padding: 16 }}>
@@ -526,8 +626,19 @@ export default function HRMSPayrollScreen() {
                         {r.emp_code} • {r.designation_name || r.department_name || 'Staff'}
                       </Text>
                       <Text style={{ fontSize: 11, color: colors.textSubtle, marginTop: 4 }}>
-                        {_t("Gross:")} {formatMoney(r.gross_salary, currency)} {_t("• OT:")} {formatMoney(r.overtime_pay, currency)} {_t("• Ded:")} {formatMoney(r.total_deductions, currency)}
+                        {_t("Gross:")} {formatMoney(r.gross_salary, currency)}
+                        {Number(r.overtime_pay || 0) > 0 ? ` ${_t("• OT:")} ${formatMoney(r.overtime_pay, currency)}` : ''}
+                        {Number(r.reimbursement_pay || 0) > 0 ? ` ${_t("• Reimb:")} ${formatMoney(r.reimbursement_pay, currency)}` : ''}
+                        {` ${_t("• Ded:")} ${formatMoney(r.total_deductions, currency)}`}
                       </Text>
+                      {Number(r.total_days || 0) > 0 ? (
+                        <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                          <Badge label={`${Number(r.paid_days || 0)}/${Number(r.total_days || 0)} ${_t("Paid Days")}`} tone="neutral" />
+                          {Number(r.lop_days || 0) > 0 ? (
+                            <Badge label={`${Number(r.lop_days)}d ${_t("LOP")} (-${formatMoney(r.lop_deduction, currency)})`} tone="danger" />
+                          ) : null}
+                        </View>
+                      ) : null}
                     </View>
                     <View style={{ alignItems: 'flex-end', gap: 4 }}>
                       <Text style={{ fontSize: 16, fontWeight: '800', color: colors.text, fontVariant: ['tabular-nums'] }}>
@@ -550,7 +661,7 @@ export default function HRMSPayrollScreen() {
                       </Text>
                       <ChevronRight size={14} color={colors.accent} />
                     </TouchableOpacity>
-                    {isAdmin && r.status !== 'Paid' ? (
+                    {isAdmin && r.status !== 'Paid' && !lockStatus?.is_locked ? (
                       <TouchableOpacity
                         activeOpacity={0.82}
                         onPress={() => handleMarkPaid(r)}
@@ -573,7 +684,7 @@ export default function HRMSPayrollScreen() {
               ))
             )}
           </>
-        ) : (
+        ) : activeTab === 'structures' ? (
           /* SALARY STRUCTURES & FORMULA ENGINE TAB */
           <>
             {isAdmin ? (
@@ -681,6 +792,13 @@ export default function HRMSPayrollScreen() {
                             setCloneSearch('');
                           }}
                         />
+                        <Button
+                          title={_t("History")}
+                          variant="outline"
+                          style={{ flex: 0.9, height: 32 }}
+                          icon={<History size={12} color={colors.accent} />}
+                          onPress={() => setRevModalTarget({ employee_id: Number(s.employee_id), employee_name: s.employee_name || 'Employee' })}
+                        />
                       </View>
                     ) : null}
                   </Card>
@@ -762,6 +880,8 @@ export default function HRMSPayrollScreen() {
               ))
             ) : null}
           </>
+        ) : (
+          <StatutoryTab isAdmin={isAdmin} month={month} year={year} currency={currency} />
         )}
       </ScrollView>
 
@@ -778,22 +898,44 @@ export default function HRMSPayrollScreen() {
           }}
         >
           <Button
-            title={_t("Export CSV")}
+            title={_t("Register")}
             variant="outline"
-            style={{ flex: 1, height: 42 }}
-            icon={<Download size={15} color={colors.text} />}
+            style={{ flex: 0.75, height: 42 }}
+            icon={<Download size={13} color={colors.text} />}
             onPress={handleExportPayrollCsv}
           />
           <Button
-            title={`Run Payroll (${MONTH_NAMES[month - 1].slice(0, 3)})`}
-            style={{ flex: 1.4, height: 42, backgroundColor: colors.accent }}
-            icon={<Play size={15} color="#ffffff" />}
+            title={_t("NEFT")}
+            variant="outline"
+            style={{ flex: 0.7, height: 42 }}
+            icon={<Download size={13} color={colors.accent} />}
+            onPress={handleExportNeftCsv}
+          />
+          <Button
+            title={lockStatus?.is_locked ? _t("Unlock") : _t("Lock")}
+            variant="outline"
+            style={{ flex: 0.75, height: 42 }}
+            icon={lockStatus?.is_locked ? <Unlock size={13} color={colors.warning} /> : <Lock size={13} color={colors.text} />}
+            onPress={handleToggleLock}
+          />
+          <Button
+            title={lockStatus?.is_locked ? _t("Locked") : `Run (${MONTH_NAMES[month - 1].slice(0, 3)})`}
+            disabled={Boolean(lockStatus?.is_locked)}
+            style={{ flex: 1.15, height: 42, backgroundColor: colors.accent, opacity: lockStatus?.is_locked ? 0.45 : 1 }}
+            icon={<Play size={14} color="#ffffff" />}
             onPress={handleRunPayroll}
           />
         </View>
       ) : null}
 
       <PayslipDetailModal visible={Boolean(selectedSlip)} run={selectedSlip} onClose={() => setSelectedSlip(null)} />
+
+      <SalaryRevisionHistoryModal
+        visible={Boolean(revModalTarget)}
+        employeeId={revModalTarget?.employee_id}
+        employeeName={revModalTarget?.employee_name || ''}
+        onClose={() => setRevModalTarget(null)}
+      />
 
       <SalaryPackageModal
         visible={pkgOpen}

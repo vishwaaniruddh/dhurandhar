@@ -7,11 +7,14 @@ const mediasoup = require('mediasoup');
 require('dotenv').config();
 
 const app = express();
+app.set('trust proxy', 1);
 const server = http.createServer(app);
 
 const PORT = process.env.PORT || 3001;
 const JWT_SECRET = process.env.JWT_SECRET;
 const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET;
+const ANNOUNCED_IP = process.env.ANNOUNCED_IP || null;
+const ENABLE_MEDIASOUP = String(process.env.ENABLE_MEDIASOUP || 'true').toLowerCase() !== 'false';
 
 // Enable CORS for Express REST endpoints
 app.use(cors({
@@ -74,7 +77,7 @@ const mediasoupConfig = {
   },
   webRtcTransport: {
     listenIps: [
-      { ip: '0.0.0.0', announcedIp: null } // Will auto-detect
+      { ip: '0.0.0.0', announcedIp: ANNOUNCED_IP } // Set ANNOUNCED_IP in .env for production VPS NAT
     ],
     maxIncomingBitrate: 1500000,
     initialAvailableOutgoingBitrate: 1000000,
@@ -801,37 +804,34 @@ app.post('/api/webhook/mark-read', (req, res) => {
   return res.json({ success: true });
 });
 
-// Broadcast app update releases & backend header banner notices to connected clients
-app.post('/api/webhook/app-broadcast', (req, res) => {
-  const { event, tenant_id, payload, secret } = req.body || {};
-
-  if (!secret || secret !== WEBHOOK_SECRET) {
-    return res.status(401).json({ success: false, error: 'Unauthorized webhook secret' });
-  }
-
-  const evtName = String(event || 'app:notices-updated');
-  const tid = Number(tenant_id || 0);
-  if (tid > 0) {
-    io.to(`tenant_${tid}`).emit(evtName, payload || {});
-  } else {
-    io.emit(evtName, payload || {});
-  }
-
-  return res.json({ success: true, event: evtName, tenant_id: tid });
-});
-
-// Basic Health Check Endpoint
-app.get('/health', (req, res) => {
+// Basic Health Check Endpoints
+app.get('/', (req, res) => {
   res.json({
     status: 'ok',
+    service: 'dhurandhar-socket-connections',
     online_users: activeUsers.size,
     active_meetings: meetingRooms.size
   });
 });
 
-// Start server with mediasoup workers
+app.get('/health', (req, res) => {
+  res.json({
+    status: 'ok',
+    online_users: activeUsers.size,
+    active_meetings: meetingRooms.size,
+    mediasoup_workers: mediasoupWorkers.length
+  });
+});
+
+// Start server with mediasoup workers (graceful fallback if native mediasoup binary is unavailable)
 (async () => {
-  await createWorkers();
+  if (ENABLE_MEDIASOUP) {
+    try {
+      await createWorkers();
+    } catch (err) {
+      console.error('[mediasoup] Worker init failed (Socket.IO and webhooks will still run):', err.message);
+    }
+  }
   server.listen(PORT, () => {
     console.log(`Dhurandhar Socket Server running on port ${PORT}`);
     console.log(`[mediasoup] ${mediasoupWorkers.length} worker(s) ready`);

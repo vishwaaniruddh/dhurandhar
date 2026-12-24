@@ -21,13 +21,21 @@ export interface WorkUpdateSettings {
   applies_to: 'everyone' | 'staff_and_managers' | 'employees_only' | string;
   notify_on_overdue: boolean;
   grace_minutes: number;
+  require_clockin?: boolean;
+  skip_on_leave_holiday?: boolean;
 }
 
 export interface WorkUpdateStatus {
   enabled: boolean;
   is_applicable: boolean;
   within_work_window: boolean;
-  status_code: 'disabled' | 'not_applicable' | 'outside_hours' | 'non_working_day' | 'upcoming' | 'up_to_date' | 'overdue' | string;
+  clocked_in?: boolean;
+  clocked_out?: boolean;
+  on_leave?: boolean;
+  leave_reason?: string | null;
+  is_holiday?: boolean;
+  holiday_name?: string | null;
+  status_code: 'disabled' | 'not_applicable' | 'outside_hours' | 'non_working_day' | 'on_leave' | 'holiday' | 'absent' | 'not_clocked_in' | 'clocked_out' | 'upcoming' | 'up_to_date' | 'overdue' | string;
   is_due: boolean;
   is_mandatory: boolean;
   minutes_remaining: number | null;

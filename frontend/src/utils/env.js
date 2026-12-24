@@ -64,7 +64,7 @@ export function getSocketUrl() {
   if (import.meta.env.VITE_SOCKET_URL) {
     return import.meta.env.VITE_SOCKET_URL;
   }
-  return window.location.origin;
+  return 'https://dhurandhar-socket.sarsspl.com';
 }
 
 export const socketUrl = getSocketUrl();

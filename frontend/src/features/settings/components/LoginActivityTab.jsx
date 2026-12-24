@@ -41,6 +41,7 @@ export default function LoginActivityTab() {
   const [activities, setActivities] = useState([]);
   const [currentSession, setCurrentSession] = useState(null);
   const [totalActive, setTotalActive] = useState(1);
+  const [isImpersonatingSession, setIsImpersonatingSession] = useState(false);
   const [revokingId, setRevokingId] = useState(null);
   const [revokingAll, setRevokingAll] = useState(false);
   const [showRevokeAllModal, setShowRevokeAllModal] = useState(false);
@@ -55,10 +56,11 @@ export default function LoginActivityTab() {
       if (data && data.success) {
         setActivities(data.activities || []);
         setCurrentSession(data.current_session || null);
-        setTotalActive(data.total_active || 1);
+        setTotalActive(Number(data.total_active ?? 0));
+        setIsImpersonatingSession(Boolean(data.is_impersonating));
 
-        // Store session id if newly generated
-        if (data.current_session_id && !localStorage.getItem('crm_session_id')) {
+        // Store session id if newly generated (skip during impersonation)
+        if (!data.is_impersonating && data.current_session_id && !localStorage.getItem('crm_session_id')) {
           localStorage.setItem('crm_session_id', data.current_session_id);
         }
       } else {
@@ -269,6 +271,25 @@ export default function LoginActivityTab() {
                   {_t("Active Sessions:")} <strong className="ml-1 text-neutral-900">{totalActive}</strong>
                 </Badge>
               </div>
+            </div>
+          ) : isImpersonatingSession ? (
+            <div className="flex items-center justify-between gap-4 p-4 rounded-xl border border-amber-200 bg-amber-50/60">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-white border border-amber-200 shrink-0">
+                  <ShieldAlert className="h-5 w-5 text-amber-600" />
+                </div>
+                <div>
+                  <div className="text-sm font-semibold text-neutral-900">
+                    {_t("Superadmin Impersonation Session")}
+                  </div>
+                  <div className="text-xs text-neutral-600 mt-0.5">
+                    {_t("Impersonated visits are not recorded in this user's Recent Login & Device Activity.")}
+                  </div>
+                </div>
+              </div>
+              <Badge variant="outline" className="bg-white border-neutral-200 text-neutral-700 text-xs py-1 shrink-0">
+                {_t("User Active Sessions:")} <strong className="ml-1 text-neutral-900">{totalActive}</strong>
+              </Badge>
             </div>
           ) : (
             <div className="text-center py-6 text-neutral-500 text-xs">

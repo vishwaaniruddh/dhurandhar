@@ -102,6 +102,13 @@ switch ($route) {
     case 'lead-activities':
         require_once __DIR__ . '/modules/leads/activities.php';
         break;
+    case 'crm-visits':
+    case 'visits':
+    case 'team-activity':
+    case 'crm/visits':
+    case 'crm/team-activity':
+        require_once __DIR__ . '/modules/leads/visits.php';
+        break;
     case 'tasks':
         require_once __DIR__ . '/modules/leads/tasks.php';
         break;
@@ -271,9 +278,19 @@ switch ($route) {
     case 'hrms/attendance':
         require_once __DIR__ . '/modules/hrms/attendance.php';
         break;
+    case 'hrms/attendance/regularizations':
+    case 'hrms/regularizations':
+    case 'hrms/wfh-requests':
+        require_once __DIR__ . '/modules/hrms/regularizations.php';
+        break;
     case 'hrms/overtime':
     case 'hrms/ot':
         require_once __DIR__ . '/modules/hrms/overtime.php';
+        break;
+    case 'hrms/expenses':
+    case 'hrms/reimbursements':
+    case 'hrms/expense-claims':
+        require_once __DIR__ . '/modules/hrms/expenses.php';
         break;
     case 'hrms/salary-components':
     case 'hrms/salary-templates':
@@ -307,6 +324,27 @@ switch ($route) {
         break;
     case 'hrms/payroll':
         require_once __DIR__ . '/modules/hrms/payroll.php';
+        break;
+    case 'hrms/statutory':
+    case 'hrms/tax':
+        require_once __DIR__ . '/modules/hrms/statutory.php';
+        break;
+    case 'hrms/pms':
+    case 'hrms/appraisals':
+    case 'hrms/okrs':
+        require_once __DIR__ . '/modules/hrms/pms.php';
+        break;
+    case 'hrms/org-chart':
+    case 'hrms/policies':
+    case 'hrms/trainings':
+        require_once __DIR__ . '/modules/hrms/org_policies.php';
+        break;
+    case 'hrms/shifts':
+    case 'hrms/rosters':
+        require_once __DIR__ . '/modules/hrms/shifts.php';
+        break;
+    case 'hrms/loans':
+        require_once __DIR__ . '/modules/hrms/loans.php';
         break;
     case 'hrms/holidays':
         require_once __DIR__ . '/modules/hrms/holidays.php';

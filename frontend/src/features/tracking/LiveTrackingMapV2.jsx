@@ -110,6 +110,11 @@ const LiveTrackingMapV2 = () => {
   const [intervalSeconds, setIntervalSeconds] = useState(300);
   const [minDistanceMeters, setMinDistanceMeters] = useState(25);
   const [requireBackground, setRequireBackground] = useState(1);
+  const [gpsMandatory, setGpsMandatory] = useState(1);
+  const [workingHoursOnly, setWorkingHoursOnly] = useState(1);
+  const [workingHoursStart, setWorkingHoursStart] = useState('09:30');
+  const [workingHoursEnd, setWorkingHoursEnd] = useState('18:30');
+  const [workingDays, setWorkingDays] = useState('Mon,Tue,Wed,Thu,Fri,Sat');
   const [savingConfig, setSavingConfig] = useState(false);
 
   // Per-user schedule override modal
@@ -202,7 +207,13 @@ const LiveTrackingMapV2 = () => {
     setSearch('');
   }, []);
 
-  const fetchLatest = useCallback(async () => {
+  const inFlightLatestRef = useRef(false);
+  const lastSocketRefreshRef = useRef(0);
+  const lastErrorToastRef = useRef(0);
+
+  const fetchLatest = useCallback(async ({ silent = false } = {}) => {
+    if (inFlightLatestRef.current) return;
+    inFlightLatestRef.current = true;
     try {
       const params = new URLSearchParams({
         action: 'latest',
@@ -221,6 +232,11 @@ const LiveTrackingMapV2 = () => {
           setIntervalSeconds(data.config.tracking_interval_seconds || 300);
           setMinDistanceMeters(data.config.min_distance_meters ?? 25);
           setRequireBackground(data.config.require_background ?? 1);
+          setGpsMandatory(data.config.gps_mandatory ?? 1);
+          setWorkingHoursOnly(data.config.working_hours_only ?? 1);
+          setWorkingHoursStart(data.config.working_hours_start || '09:30');
+          setWorkingHoursEnd(data.config.working_hours_end || '18:30');
+          setWorkingDays(data.config.working_days || 'Mon,Tue,Wed,Thu,Fri,Sat');
         }
         const incomingUsers = data.users || [];
         const fallbackUid = user?.id;
@@ -235,12 +251,17 @@ const LiveTrackingMapV2 = () => {
           }
           return getRowKey(incomingUsers[0]) || (fallbackUid ? `${fallbackUid}:` : null);
         });
-      } else if (data?.error) {
-        toast.error(data.error);
+      } else if (data?.error && !silent) {
+        const now = Date.now();
+        if (now - lastErrorToastRef.current > 45000) {
+          lastErrorToastRef.current = now;
+          toast.error(data.error);
+        }
       }
     } catch {
       // ignore transient network errors
     } finally {
+      inFlightLatestRef.current = false;
       setLoading(false);
     }
   }, [fromDate, toDate, fromTime, toTime, user, toast]);
@@ -345,7 +366,11 @@ const LiveTrackingMapV2 = () => {
     socketRef.current = sock;
 
     const onLocUpdated = () => {
-      fetchLatest();
+      if (typeof document !== 'undefined' && document.hidden) return;
+      const now = Date.now();
+      if (now - lastSocketRefreshRef.current < 5000) return;
+      lastSocketRefreshRef.current = now;
+      fetchLatest({ silent: true });
       if (selectedUserId && !isPlaying) {
         fetchTrail(selectedUserId, selectedDeviceId, fromDate, toDate, fromTime, toTime, { background: true });
       }
@@ -359,7 +384,8 @@ const LiveTrackingMapV2 = () => {
   useEffect(() => {
     if (!autoRefresh) return;
     const id = setInterval(() => {
-      fetchLatest();
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchLatest({ silent: true });
       if (selectedUserId && !isPlaying) {
         fetchTrail(selectedUserId, selectedDeviceId, fromDate, toDate, fromTime, toTime, { background: true });
       }
@@ -705,6 +731,11 @@ const LiveTrackingMapV2 = () => {
           tracking_interval_seconds: Math.max(15, Number(intervalSeconds) || 300),
           min_distance_meters: Math.max(0, Number(minDistanceMeters) || 0),
           require_background: requireBackground ? 1 : 0,
+          gps_mandatory: gpsMandatory ? 1 : 0,
+          working_hours_only: workingHoursOnly ? 1 : 0,
+          working_hours_start: workingHoursStart || '09:30',
+          working_hours_end: workingHoursEnd || '18:30',
+          working_days: workingDays || 'Mon,Tue,Wed,Thu,Fri,Sat',
         }),
       });
       const data = await res.json();
@@ -1138,7 +1169,7 @@ const LiveTrackingMapV2 = () => {
             title={t('Refresh')}
             onClick={() => {
               fetchLatest();
-              if (selectedUserId) fetchTrail(selectedUserId, fromDate, toDate, fromTime, toTime, { background: false });
+              if (selectedUserId) fetchTrail(selectedUserId, selectedDeviceId, fromDate, toDate, fromTime, toTime, { background: false });
             }}
             className="h-8 text-xs px-2.5"
           >
@@ -1855,6 +1886,22 @@ const LiveTrackingMapV2 = () => {
               />
             </div>
           </div>
+          <label className="flex items-start gap-2.5 p-3 rounded-lg border border-amber-200/80 bg-amber-50/50 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={Boolean(gpsMandatory)}
+              onChange={(e) => setGpsMandatory(e.target.checked ? 1 : 0)}
+              className="rounded border-neutral-300 mt-0.5"
+            />
+            <div>
+              <span className="text-xs font-bold text-neutral-900 block">
+                {t('Make GPS Mandatory to Use Mobile App')}
+              </span>
+              <span className="text-[11px] text-neutral-600 block mt-0.5">
+                {t('If enabled, employees cannot access the mobile app if GPS or Location permissions are turned off.')}
+              </span>
+            </div>
+          </label>
           <label className="flex items-center gap-2 text-xs font-semibold text-neutral-700 cursor-pointer">
             <input
               type="checkbox"
@@ -1862,8 +1909,82 @@ const LiveTrackingMapV2 = () => {
               onChange={(e) => setRequireBackground(e.target.checked ? 1 : 0)}
               className="rounded border-neutral-300"
             />
-            <span>{t('Require Background Location')}</span>
+            <span>{t('Require Background Location ("Allow all the time")')}</span>
           </label>
+          <div className="p-3 rounded-lg border border-sky-200/80 bg-sky-50/40 space-y-2.5">
+            <label className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(workingHoursOnly)}
+                onChange={(e) => setWorkingHoursOnly(e.target.checked ? 1 : 0)}
+                className="rounded border-neutral-300 mt-0.5"
+              />
+              <div>
+                <span className="text-xs font-bold text-neutral-900 block">
+                  {t('Track Location Only During Working Hours')}
+                </span>
+                <span className="text-[11px] text-neutral-600 block mt-0.5">
+                  {t('Automatically pauses GPS tracking and lifts the mandatory GPS gate outside shift hours, after clock-out, and on Approved Leave / Holidays.')}
+                </span>
+              </div>
+            </label>
+            {Boolean(workingHoursOnly) && (
+              <div className="space-y-2 pt-1 pl-6">
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-[11px] font-semibold text-neutral-600 block mb-1">
+                      {t('Shift Start')}
+                    </label>
+                    <Input
+                      type="time"
+                      value={workingHoursStart}
+                      onChange={(e) => setWorkingHoursStart(e.target.value)}
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-semibold text-neutral-600 block mb-1">
+                      {t('Shift End')}
+                    </label>
+                    <Input
+                      type="time"
+                      value={workingHoursEnd}
+                      onChange={(e) => setWorkingHoursEnd(e.target.value)}
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="text-[11px] font-semibold text-neutral-600 block mb-1">
+                    {t('Working Days')}
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => {
+                      const list = workingDays.split(',').map((s) => s.trim()).filter(Boolean);
+                      const active = list.includes(d);
+                      return (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() => {
+                            const next = active ? list.filter((x) => x !== d) : [...list, d];
+                            setWorkingDays(next.length ? next.join(',') : d);
+                          }}
+                          className={`px-2 py-0.5 rounded text-[11px] font-semibold border cursor-pointer ${
+                            active
+                              ? 'bg-neutral-900 text-white border-neutral-900'
+                              : 'bg-white text-neutral-600 border-neutral-200'
+                          }`}
+                        >
+                          {d}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setConfigOpen(false)}>
               {t('Cancel')}

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -19,10 +19,39 @@ import {
 } from 'lucide-react-native';
 import { apiFetch } from '../../api/client';
 import { useTheme } from '../../context/ThemeContext';
+import { useLocationTracking } from '../../context/LocationTrackingContext';
+import { useWorkUpdate } from '../../context/WorkUpdateContext';
 import { Card, Badge, Button, KeyboardModal } from '../ui/Primitives';
 import { getLocalDateString } from '../../constants/hrms';
 import { notify } from '../../utils/feedback';
 import { useI18n } from '../../i18n/I18nContext';
+
+function withGpsTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T | null> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(null);
+      }
+    }, timeoutMs);
+    promise
+      .then((val) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(val);
+        }
+      })
+      .catch(() => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(null);
+        }
+      });
+  });
+}
 
 export interface PunchOfficeInfo {
   id?: number;
@@ -37,6 +66,7 @@ export interface PunchPolicyInfo {
   geofence_enabled?: number | boolean;
   geofence_radius_meters?: number;
   allow_wfh?: number | boolean;
+  wfh_requires_approval?: number | boolean;
 }
 
 interface Props {
@@ -47,6 +77,8 @@ interface Props {
   todayRecord?: any | null;
   office?: PunchOfficeInfo | null;
   policy?: PunchPolicyInfo | null;
+  wfhApprovedToday?: boolean;
+  onRequestWfh?: () => void;
   onClose: () => void;
   onSuccess: () => void;
 }
@@ -70,11 +102,18 @@ export const PunchModal: React.FC<Props> = ({
   todayRecord,
   office,
   policy,
+  wfhApprovedToday,
+  onRequestWfh,
   onClose,
   onSuccess,
 }) => {
   const { t: _t } = useI18n();
   const { colors } = useTheme();
+  const { lastPoint, syncServerConfig } = useLocationTracking();
+  const { refreshStatus: refreshWorkUpdateStatus } = useWorkUpdate();
+  const lastPointRef = useRef(lastPoint);
+  lastPointRef.current = lastPoint;
+  const gpsReqIdRef = useRef(0);
 
   const [workMode, setWorkMode] = useState<'office' | 'wfh'>('office');
   const [coords, setCoords] = useState<{ lat: number; lng: number; accuracy: number } | null>(null);
@@ -88,55 +127,117 @@ export const PunchModal: React.FC<Props> = ({
   const effectivePolicy = policy || fetchedPolicy;
   const geofenceEnabled = Boolean(Number(effectivePolicy?.geofence_enabled ?? 0));
   const allowWfh = effectivePolicy?.allow_wfh === undefined ? true : Boolean(Number(effectivePolicy.allow_wfh));
+  const wfhRequiresApproval = Boolean(Number(effectivePolicy?.wfh_requires_approval ?? 0));
   const allowedRadius = Number(office?.radius_meters || effectivePolicy?.geofence_radius_meters || 100);
 
+  const resolveAddressInBackground = useCallback(async (lat: number, lng: number, reqId: number) => {
+    try {
+      const geo = await withGpsTimeout(Location.reverseGeocodeAsync({ latitude: lat, longitude: lng }), 4000);
+      if (gpsReqIdRef.current !== reqId) return;
+      if (geo && geo[0]) {
+        const g = geo[0];
+        const text = [g.name, g.street, g.subregion || g.district, g.city]
+          .filter(Boolean)
+          .slice(0, 4)
+          .join(', ');
+        if (text) setAddressText(text);
+      }
+    } catch {
+      // non-blocking address lookup
+    }
+  }, []);
+
   const refreshGps = useCallback(async () => {
+    const reqId = ++gpsReqIdRef.current;
     setLocating(true);
     setLocError('');
+
+    // Fast-seed from live tracker point so UI renders immediately while fetching a fresh fix
+    const cachedLivePoint = lastPointRef.current;
+    if (cachedLivePoint && Number.isFinite(cachedLivePoint.latitude) && Number.isFinite(cachedLivePoint.longitude)) {
+      setCoords({
+        lat: cachedLivePoint.latitude,
+        lng: cachedLivePoint.longitude,
+        accuracy: Math.round(cachedLivePoint.accuracy || 0),
+      });
+      if (cachedLivePoint.address) {
+        setAddressText(cachedLivePoint.address);
+      }
+    }
+
     try {
       const servicesOn = await Location.hasServicesEnabledAsync().catch(() => true);
+      if (gpsReqIdRef.current !== reqId) return;
       if (!servicesOn) {
         setLocError(_t("Device GPS / Location is turned off. Please enable Location services."));
         return;
       }
+
       const { status } = await Location.requestForegroundPermissionsAsync();
+      if (gpsReqIdRef.current !== reqId) return;
       if (status !== 'granted') {
         setLocError(_t("Location permission denied. Please allow location access."));
         return;
       }
-      let pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }).catch(() => null);
-      if (!pos) {
-        pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }).catch(() => null);
+
+      // Check OS cached recent position first (< 3 mins old) for instant feedback
+      const recentKnown = await withGpsTimeout(
+        Location.getLastKnownPositionAsync({ maxAge: 180000 }),
+        1500
+      );
+      if (gpsReqIdRef.current !== reqId) return;
+      if (recentKnown?.coords) {
+        setCoords({
+          lat: recentKnown.coords.latitude,
+          lng: recentKnown.coords.longitude,
+          accuracy: Math.round(recentKnown.coords.accuracy || 0),
+        });
       }
+
+      // Try Balanced first (fast Wi-Fi/Cell/GPS indoors: ~1-3s), bounded by timeout so it never hangs forever
+      let pos = await withGpsTimeout(
+        Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+        5500
+      );
+      if (gpsReqIdRef.current !== reqId) return;
+
       if (!pos) {
-        pos = await Location.getLastKnownPositionAsync().catch(() => null);
+        pos = await withGpsTimeout(
+          Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }),
+          5500
+        );
       }
+      if (gpsReqIdRef.current !== reqId) return;
+
       if (!pos) {
-        setLocError(_t("Could not get GPS coordinates. Tap Refresh GPS to retry."));
+        pos = recentKnown || (await withGpsTimeout(Location.getLastKnownPositionAsync(), 1500));
+      }
+      if (gpsReqIdRef.current !== reqId) return;
+
+      if (!pos && cachedLivePoint && Number.isFinite(cachedLivePoint.latitude) && Number.isFinite(cachedLivePoint.longitude)) {
+        // Keep seeded lastPoint if fresh GPS timed out indoors
+        if (!cachedLivePoint.address) {
+          void resolveAddressInBackground(cachedLivePoint.latitude, cachedLivePoint.longitude, reqId);
+        }
         return;
       }
+
+      if (!pos) {
+        setLocError(_t("Could not get GPS coordinates indoors. Tap Refresh GPS to retry."));
+        return;
+      }
+
       const lat = pos.coords.latitude;
       const lng = pos.coords.longitude;
       const accuracy = Math.round(pos.coords.accuracy || 0);
       setCoords({ lat, lng, accuracy });
-
-      try {
-        const geo = await Location.reverseGeocodeAsync({ latitude: lat, longitude: lng });
-        if (geo && geo[0]) {
-          const g = geo[0];
-          const text = [g.name, g.street, g.subregion || g.district, g.city]
-            .filter(Boolean)
-            .slice(0, 4)
-            .join(', ');
-          if (text) setAddressText(text);
-        }
-      } catch {
-        // ignore reverse-geocode failure
-      }
+      void resolveAddressInBackground(lat, lng, reqId);
     } finally {
-      setLocating(false);
+      if (gpsReqIdRef.current === reqId) {
+        setLocating(false);
+      }
     }
-  }, [_t]);
+  }, [_t, resolveAddressInBackground]);
 
   useEffect(() => {
     if (!visible) return;
@@ -157,6 +258,7 @@ export const PunchModal: React.FC<Props> = ({
               geofence_enabled: res.data.geofence_enabled,
               geofence_radius_meters: res.data.geofence_radius_meters,
               allow_wfh: res.data.allow_wfh,
+              wfh_requires_approval: res.data.wfh_requires_approval,
             });
           }
         })
@@ -167,26 +269,40 @@ export const PunchModal: React.FC<Props> = ({
 
   const officeLat = office?.latitude != null ? Number(office.latitude) : null;
   const officeLng = office?.longitude != null ? Number(office.longitude) : null;
+  const hasOfficeCoords =
+    officeLat !== null &&
+    officeLng !== null &&
+    !Number.isNaN(officeLat) &&
+    !Number.isNaN(officeLng) &&
+    (Math.abs(officeLat) > 0.0001 || Math.abs(officeLng) > 0.0001);
   const distanceM =
-    coords && officeLat != null && officeLng != null && !Number.isNaN(officeLat) && !Number.isNaN(officeLng)
-      ? haversineMeters(coords.lat, coords.lng, officeLat, officeLng)
+    coords && hasOfficeCoords
+      ? haversineMeters(coords.lat, coords.lng, officeLat as number, officeLng as number)
       : null;
 
   const isWithinRange = distanceM !== null && distanceM <= allowedRadius;
-  const mustCheckOfficeGeofence = workMode === 'office' && geofenceEnabled;
+  // Strictly enforce office radius whenever From Office is selected and office GPS coords exist OR geofence policy is enabled
+  const mustCheckOfficeGeofence = workMode === 'office' && (geofenceEnabled || hasOfficeCoords);
 
   const handleConfirm = async () => {
     setSubmitError('');
-    if (mustCheckOfficeGeofence && !office) {
+    if (mustCheckOfficeGeofence && (!office || !hasOfficeCoords)) {
       setSubmitError(
         allowWfh
-          ? _t("No office location is assigned to your profile. Ask HR/Admin to assign your office, or switch to Work From Home.")
-          : _t("No office location is assigned to your profile. Please ask HR/Admin to assign an office in Team.")
+          ? _t("No office GPS location is assigned to your profile. Ask HR/Admin to assign your office, or switch to Work From Home.")
+          : _t("No office GPS location is assigned to your profile. Please ask HR/Admin to assign an office in Team.")
       );
       return;
     }
     if (mustCheckOfficeGeofence && !coords) {
       setSubmitError(_t("GPS coordinates are required to punch from office. Please enable GPS and tap Refresh."));
+      return;
+    }
+    if (mustCheckOfficeGeofence && !isWithinRange && distanceM !== null) {
+      const distText = distanceM >= 1000 ? `${(distanceM / 1000).toFixed(1)} km (${distanceM}m)` : `${distanceM}m`;
+      setSubmitError(
+        `${_t("Outside office range")}: ${_t("You are")} ${distText} ${_t("away from")} ${office?.name || _t("office")}. ${_t("You must be within")} ${allowedRadius}m${allowWfh ? _t(" or switch to Work From Home") : ""}.`
+      );
       return;
     }
 
@@ -220,6 +336,8 @@ export const PunchModal: React.FC<Props> = ({
           _t("Attendance updated"),
           res.message || (kind === 'in' ? `${_t("Clocked in at")} ${timeStr}` : `${_t("Clocked out at")} ${timeStr}`)
         );
+        void syncServerConfig();
+        void refreshWorkUpdateStatus();
         onSuccess();
       } else {
         setSubmitError(res.error || _t("Could not record punch."));
@@ -301,7 +419,13 @@ export const PunchModal: React.FC<Props> = ({
                     {_t("Work From Home")}
                   </Text>
                   <Text style={{ fontSize: 11, color: colors.textMuted }} numberOfLines={1}>
-                    {allowWfh ? _t("Remote check-in") : _t("Disabled by HR")}
+                    {!allowWfh
+                      ? _t("Disabled by HR")
+                      : wfhRequiresApproval
+                        ? wfhApprovedToday
+                          ? _t("Approved today")
+                          : _t("Approval required")
+                        : _t("Remote check-in")}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -422,6 +546,39 @@ export const PunchModal: React.FC<Props> = ({
             ) : null}
           </Card>
 
+          {kind === 'in' && workMode === 'wfh' && wfhRequiresApproval ? (
+            <Card
+              style={{
+                backgroundColor: wfhApprovedToday ? colors.successBg : colors.warningBg,
+                borderColor: wfhApprovedToday ? colors.successBorder : colors.warningBorder,
+                gap: 8,
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 12,
+                  fontWeight: '700',
+                  color: wfhApprovedToday ? colors.success : colors.warning,
+                }}
+              >
+                {wfhApprovedToday
+                  ? _t("Approved WFH pass is active for today.")
+                  : _t("Manager pre-approval is required before punching in as WFH.")}
+              </Text>
+              {!wfhApprovedToday && onRequestWfh ? (
+                <Button
+                  title={_t("Request WFH Approval")}
+                  variant="outline"
+                  style={{ height: 34 }}
+                  onPress={() => {
+                    onClose();
+                    onRequestWfh();
+                  }}
+                />
+              ) : null}
+            </Card>
+          ) : null}
+
           {submitError ? (
             <Card style={{ backgroundColor: colors.dangerBg, borderColor: colors.dangerBorder }}>
               <Text style={{ fontSize: 12, fontWeight: '600', color: colors.danger }}>{submitError}</Text>
@@ -433,7 +590,7 @@ export const PunchModal: React.FC<Props> = ({
             <Button
               title={kind === 'in' ? _t("Confirm Clock In") : _t("Confirm Clock Out")}
               loading={submitting}
-              disabled={locating}
+              disabled={mustCheckOfficeGeofence && locating && !coords}
               onPress={handleConfirm}
               style={{ flex: 1.4, backgroundColor: colors.accent }}
             />

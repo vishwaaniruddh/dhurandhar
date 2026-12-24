@@ -6,11 +6,11 @@ import {
   RefreshControl,
   TouchableOpacity,
 } from 'react-native';
-import { ChevronLeft, ChevronRight, Plus, Edit2, Trash2, Calendar, X } from 'lucide-react-native';
+import { ChevronLeft, ChevronRight, Plus, Edit2, Trash2, Calendar, X, Clock, Users } from 'lucide-react-native';
 import { apiFetch } from '../../../src/api/client';
 import { useAuth } from '../../../src/context/AuthContext';
 import { useTheme } from '../../../src/context/ThemeContext';
-import { Card, Badge, Button, FieldInput, KeyboardModal } from '../../../src/components/ui/Primitives';
+import { Card, Badge, Button, FieldInput, KeyboardModal, SegmentedControl } from '../../../src/components/ui/Primitives';
 import { MONTH_NAMES, getLocalDateString } from '../../../src/constants/hrms';
 import { confirmAction, notify } from '../../../src/utils/feedback';
 import { useI18n } from '../../../src/i18n/I18nContext';
@@ -22,7 +22,12 @@ export default function HRMSHolidaysScreen() {
   const isAdmin = ['Admin', 'Manager', 'Superadmin'].includes(user?.role || '');
 
   const [year, setYear] = useState(new Date().getFullYear());
+  const [subTab, setSubTab] = useState<'holidays' | 'shifts'>('holidays');
   const [holidays, setHolidays] = useState<any[]>([]);
+  const [shifts, setShifts] = useState<any[]>([]);
+  const [rosters, setRosters] = useState<any[]>([]);
+  const [myShift, setMyShift] = useState<any>(null);
+  const [employees, setEmployees] = useState<any[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
 
@@ -32,17 +37,34 @@ export default function HRMSHolidaysScreen() {
   const [date, setDate] = useState(`${new Date().getFullYear()}-01-01`);
   const [saving, setSaving] = useState(false);
 
+  const [shiftModalOpen, setShiftModalOpen] = useState(false);
+  const [shiftForm, setShiftForm] = useState({ id: 0, name: '', code: '', start_time: '09:30', end_time: '18:30', grace_minutes: '15', half_day_hours: '4.5' });
+  const [rosterModalOpen, setRosterModalOpen] = useState(false);
+  const [rosterForm, setRosterForm] = useState({ shift_id: '', employee_id: '', effective_from: getLocalDateString() });
+
   const loadHolidays = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await apiFetch(`/hrms/holidays?year=${year}`);
-      if (res.success && Array.isArray(res.data)) setHolidays(res.data);
+      const [hRes, sRes, rRes, mRes] = await Promise.all([
+        apiFetch(`/hrms/holidays?year=${year}`),
+        apiFetch('/hrms/shifts'),
+        apiFetch('/hrms/shifts?action=rosters'),
+        apiFetch('/hrms/shifts?action=my_shift'),
+      ]);
+      if (hRes.success && Array.isArray(hRes.data)) setHolidays(hRes.data);
+      if (sRes.success && Array.isArray(sRes.data)) setShifts(sRes.data);
+      if (rRes.success && Array.isArray(rRes.data)) setRosters(rRes.data);
+      if (mRes.success) setMyShift(mRes.data || null);
+      if (isAdmin) {
+        const eRes = await apiFetch('/hrms/employees?status=Active');
+        if (eRes.success && Array.isArray(eRes.data)) setEmployees(eRes.data);
+      }
     } catch {
       // ignore
     } finally {
       setLoading(false);
     }
-  }, [year]);
+  }, [year, isAdmin]);
 
   useEffect(() => {
     loadHolidays();
@@ -126,14 +148,123 @@ export default function HRMSHolidaysScreen() {
     }
   };
 
+  const handleSaveShift = async () => {
+    if (!shiftForm.name.trim()) {
+      notify(_t('Required'), _t('Shift name is required.'));
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await apiFetch('/hrms/shifts?action=shift', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...shiftForm,
+          grace_minutes: parseInt(shiftForm.grace_minutes, 10) || 15,
+          half_day_hours: parseFloat(shiftForm.half_day_hours) || 4.5,
+        }),
+      });
+      if (res.success) {
+        notify(_t('Saved'), res.message || _t('Shift saved.'));
+        setShiftModalOpen(false);
+        loadHolidays();
+      } else notify(_t('Error'), res.error || _t('Failed.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleAssignRoster = async () => {
+    if (!rosterForm.shift_id || !rosterForm.employee_id) {
+      notify(_t('Required'), _t('Select both shift and employee.'));
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await apiFetch('/hrms/shifts?action=assign_roster', {
+        method: 'POST',
+        body: JSON.stringify(rosterForm),
+      });
+      if (res.success) {
+        notify(_t('Assigned'), res.message || _t('Roster updated.'));
+        setRosterModalOpen(false);
+        loadHolidays();
+      } else notify(_t('Error'), res.error || _t('Failed.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const todayStr = getLocalDateString();
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <View style={{ padding: 14, backgroundColor: colors.card, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+        <SegmentedControl
+          value={subTab}
+          onChange={setSubTab}
+          options={[
+            { key: 'holidays', label: _t('Holidays') },
+            { key: 'shifts', label: _t('Shift Rosters') },
+          ]}
+        />
+      </View>
       <ScrollView keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 32 }}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={loadHolidays} />}
       >
+        {subTab === 'shifts' ? (
+          <>
+            {myShift ? (
+              <Card style={{ backgroundColor: colors.accentBg, borderColor: colors.accentBorder, gap: 4 }}>
+                <Text style={{ fontSize: 12.5, fontWeight: '800', color: colors.accent }}>
+                  {_t('Active Shift Today')}: {myShift.shift_name}
+                </Text>
+                <Text style={{ fontSize: 11.5, color: colors.textMuted }}>
+                  {String(myShift.shift_start).slice(0, 5)} – {String(myShift.shift_end).slice(0, 5)} · Grace {myShift.grace_minutes}m · Half-Day &lt; {myShift.half_day_hours}h
+                </Text>
+              </Card>
+            ) : null}
+
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <Text style={{ fontSize: 17, fontWeight: '800', color: colors.text }}>{_t('Shifts & Rosters')}</Text>
+              {isAdmin ? (
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  <Button title={_t('Roster')} variant="outline" style={{ height: 34, paddingHorizontal: 10 }} icon={<Users size={13} color={colors.text} />} onPress={() => { setRosterForm((f) => ({ ...f, shift_id: shifts[0]?.id ? String(shifts[0].id) : '' })); setRosterModalOpen(true); }} />
+                  <Button title={_t('New Shift')} style={{ height: 34, paddingHorizontal: 10 }} icon={<Plus size={13} color={colors.primaryText} />} onPress={() => { setShiftForm({ id: 0, name: '', code: '', start_time: '09:30', end_time: '18:30', grace_minutes: '15', half_day_hours: '4.5' }); setShiftModalOpen(true); }} />
+                </View>
+              ) : null}
+            </View>
+
+            {shifts.length === 0 ? (
+              <Card><Text style={{ textAlign: 'center', color: colors.textMuted, paddingVertical: 16 }}>{_t('Using default Attendance Settings shift.')}</Text></Card>
+            ) : (
+              shifts.map((s) => (
+                <Card key={String(s.id)} style={{ gap: 6 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Text style={{ fontSize: 14, fontWeight: '800', color: colors.text }}>{s.name}</Text>
+                    <Badge label={`${s.assigned_count || 0} staff`} tone="info" />
+                  </View>
+                  <Text style={{ fontSize: 12, color: colors.textMuted }}>
+                    <Clock size={12} color={colors.textMuted} /> {String(s.start_time).slice(0, 5)} – {String(s.end_time).slice(0, 5)} · Grace {s.grace_minutes}m · Half &lt; {s.half_day_hours}h
+                  </Text>
+                </Card>
+              ))
+            )}
+
+            {rosters.length > 0 ? (
+              <Card style={{ gap: 8 }}>
+                <Text style={{ fontSize: 14, fontWeight: '800', color: colors.text }}>{_t('Roster Assignments')}</Text>
+                {rosters.map((r) => (
+                  <View key={String(r.id)} style={{ paddingVertical: 6, borderTopWidth: 1, borderTopColor: colors.border }}>
+                    <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text }}>{r.employee_name} → {r.shift_name}</Text>
+                    <Text style={{ fontSize: 11, color: colors.textMuted }}>{r.effective_from} · {String(r.start_time).slice(0, 5)}–{String(r.end_time).slice(0, 5)}</Text>
+                  </View>
+                ))}
+              </Card>
+            ) : null}
+          </>
+        ) : (
+          <>
         {/* Header & Year Switcher */}
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -247,7 +378,51 @@ export default function HRMSHolidaysScreen() {
             </Card>
           ))
         )}
+          </>
+        )}
       </ScrollView>
+
+      {/* Add Shift Modal */}
+      <KeyboardModal visible={shiftModalOpen} onRequestClose={() => setShiftModalOpen(false)}>
+        <Card style={{ borderBottomLeftRadius: 0, borderBottomRightRadius: 0, maxHeight: '85%', gap: 10, paddingBottom: 24 }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Text style={{ fontSize: 16, fontWeight: '800', color: colors.text }}>{_t('New Shift')}</Text>
+            <TouchableOpacity onPress={() => setShiftModalOpen(false)}><X size={20} color={colors.textMuted} /></TouchableOpacity>
+          </View>
+          <FieldInput label={_t('Shift Name *')} value={shiftForm.name} onChangeText={(v) => setShiftForm((f) => ({ ...f, name: v }))} placeholder="Morning / General" />
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <View style={{ flex: 1 }}><FieldInput label={_t('Start (HH:MM)')} value={shiftForm.start_time} onChangeText={(v) => setShiftForm((f) => ({ ...f, start_time: v }))} /></View>
+            <View style={{ flex: 1 }}><FieldInput label={_t('End (HH:MM)')} value={shiftForm.end_time} onChangeText={(v) => setShiftForm((f) => ({ ...f, end_time: v }))} /></View>
+          </View>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <View style={{ flex: 1 }}><FieldInput label={_t('Grace (mins)')} value={shiftForm.grace_minutes} onChangeText={(v) => setShiftForm((f) => ({ ...f, grace_minutes: v }))} keyboardType="numeric" /></View>
+            <View style={{ flex: 1 }}><FieldInput label={_t('Half-Day Hours')} value={shiftForm.half_day_hours} onChangeText={(v) => setShiftForm((f) => ({ ...f, half_day_hours: v }))} keyboardType="numeric" /></View>
+          </View>
+          <Button title={_t('Save Shift')} onPress={handleSaveShift} loading={saving} />
+        </Card>
+      </KeyboardModal>
+
+      {/* Assign Roster Modal */}
+      <KeyboardModal visible={rosterModalOpen} onRequestClose={() => setRosterModalOpen(false)}>
+        <Card style={{ borderBottomLeftRadius: 0, borderBottomRightRadius: 0, maxHeight: '85%', gap: 10, paddingBottom: 24 }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Text style={{ fontSize: 16, fontWeight: '800', color: colors.text }}>{_t('Assign Shift Roster')}</Text>
+            <TouchableOpacity onPress={() => setRosterModalOpen(false)}><X size={20} color={colors.textMuted} /></TouchableOpacity>
+          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+            {shifts.map((s) => (
+              <Button key={String(s.id)} title={s.name} variant={rosterForm.shift_id === String(s.id) ? 'primary' : 'outline'} style={{ height: 30, paddingHorizontal: 10 }} onPress={() => setRosterForm((f) => ({ ...f, shift_id: String(s.id) }))} />
+            ))}
+          </ScrollView>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+            {employees.map((e) => (
+              <Button key={String(e.id)} title={`${e.first_name} ${e.last_name}`} variant={rosterForm.employee_id === String(e.id) ? 'primary' : 'outline'} style={{ height: 30, paddingHorizontal: 10 }} onPress={() => setRosterForm((f) => ({ ...f, employee_id: String(e.id) }))} />
+            ))}
+          </ScrollView>
+          <FieldInput label={_t('Effective From (YYYY-MM-DD)')} value={rosterForm.effective_from} onChangeText={(v) => setRosterForm((f) => ({ ...f, effective_from: v }))} />
+          <Button title={_t('Assign Shift')} onPress={handleAssignRoster} loading={saving} />
+        </Card>
+      </KeyboardModal>
 
       {/* Add / Edit Holiday Modal */}
       <KeyboardModal visible={modalOpen} onRequestClose={() => setModalOpen(false)}>

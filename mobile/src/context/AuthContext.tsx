@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { Alert, AppState, Platform } from 'react-native';
 import { apiFetch, setAuthRevokedHandler } from '../api/client';
 import { getStorageItem, setStorageItem, removeStorageItem } from '../utils/storage';
+import { unregisterPushToken } from '../utils/pushNotifications';
 
 export interface AuthUser {
   id: number;
@@ -23,6 +24,20 @@ export interface AuthUser {
     tracking_interval_seconds: number;
     min_distance_meters: number;
     require_background: number;
+    gps_mandatory?: number;
+    working_hours_only?: number;
+    working_hours_start?: string;
+    working_hours_end?: string;
+    working_days?: string;
+    working_hours_status?: {
+      allowed: boolean;
+      reason: string;
+      working_hours_only?: boolean;
+      window_start?: string;
+      window_end?: string;
+      working_days?: string;
+      server_time?: string;
+    } | null;
   };
   apps?: string[];
 }
@@ -32,6 +47,11 @@ interface AuthContextValue {
   loading: boolean;
   activeApp: string | null;
   isImpersonating: boolean;
+  showPostLoginReveal: boolean;
+  revealNonce: number;
+  revealLabel: string | null;
+  triggerPostLoginReveal: (label?: string | null) => void;
+  dismissPostLoginReveal: () => void;
   login: (token: string, sessionId?: string | null) => Promise<AuthUser | null>;
   logout: () => Promise<void>;
   fetchUser: (tokenOverride?: string | null) => Promise<AuthUser | null>;
@@ -44,12 +64,27 @@ const AuthContext = createContext<AuthContextValue>({
   loading: true,
   activeApp: null,
   isImpersonating: false,
+  showPostLoginReveal: false,
+  revealNonce: 0,
+  revealLabel: null,
+  triggerPostLoginReveal: () => {},
+  dismissPostLoginReveal: () => {},
   login: async () => null,
   logout: async () => {},
   fetchUser: async () => null,
   selectApp: async () => {},
   returnToSuperadmin: async () => {},
 });
+
+const WORKSPACE_REVEAL_TITLES: Record<string, string> = {
+  crm: 'CRM & Leads',
+  hrms: 'HRMS & Payroll',
+  inventory: 'Inventory & Orders',
+  accounting: 'Accounting & Ledger',
+  messaging: 'Messaging Hub',
+  servicedesk: 'ServiceDesk',
+  superadmin: 'Superadmin Console',
+};
 
 export const useAuth = () => useContext(AuthContext);
 
@@ -58,6 +93,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [loading, setLoading] = useState(true);
   const [activeApp, setActiveApp] = useState<string | null>(null);
   const [isImpersonating, setIsImpersonating] = useState(false);
+  const [showPostLoginReveal, setShowPostLoginReveal] = useState(false);
+  const [revealNonce, setRevealNonce] = useState(0);
+  const [revealLabel, setRevealLabel] = useState<string | null>(null);
+
+  const triggerPostLoginReveal = useCallback((label: string | null = null) => {
+    setRevealLabel(label);
+    setRevealNonce((n) => n + 1);
+    setShowPostLoginReveal(true);
+  }, []);
+
+  const dismissPostLoginReveal = useCallback(() => {
+    setShowPostLoginReveal(false);
+    setRevealLabel(null);
+  }, []);
 
   const fetchUser = useCallback(async (tokenOverride: string | null = null): Promise<AuthUser | null> => {
     const token = tokenOverride || (await getStorageItem('crm_token'));
@@ -138,6 +187,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const selectApp = async (appId: string) => {
     await setStorageItem('crm_active_app', appId);
     setActiveApp(appId);
+    triggerPostLoginReveal(WORKSPACE_REVEAL_TITLES[appId] || appId.toUpperCase());
   };
 
   const returnToSuperadmin = async () => {
@@ -160,6 +210,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = async () => {
+    await unregisterPushToken().catch(() => {});
     await Promise.all([
       removeStorageItem('crm_token'),
       removeStorageItem('crm_superadmin_token'),
@@ -172,6 +223,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(null);
     setActiveApp(null);
     setIsImpersonating(false);
+    setShowPostLoginReveal(false);
   };
 
   useEffect(() => {
@@ -227,6 +279,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loading,
         activeApp,
         isImpersonating,
+        showPostLoginReveal,
+        revealNonce,
+        revealLabel,
+        triggerPostLoginReveal,
+        dismissPostLoginReveal,
         login,
         logout,
         fetchUser,

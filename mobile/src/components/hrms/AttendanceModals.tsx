@@ -52,6 +52,7 @@ export const AttendanceSettingsModal: React.FC<{
     geofence_enabled: false,
     geofence_radius_meters: '100',
     allow_wfh: true,
+    wfh_requires_approval: false,
   });
 
   useEffect(() => {
@@ -76,6 +77,7 @@ export const AttendanceSettingsModal: React.FC<{
             geofence_enabled: Boolean(Number(d.geofence_enabled)),
             geofence_radius_meters: String(d.geofence_radius_meters ?? '100'),
             allow_wfh: d.allow_wfh === undefined ? true : Boolean(Number(d.allow_wfh)),
+            wfh_requires_approval: Boolean(Number(d.wfh_requires_approval ?? 0)),
           });
         }
       })
@@ -115,6 +117,7 @@ export const AttendanceSettingsModal: React.FC<{
           geofence_enabled: form.geofence_enabled ? 1 : 0,
           geofence_radius_meters: Math.max(10, Math.min(50000, Number(form.geofence_radius_meters) || 100)),
           allow_wfh: form.allow_wfh ? 1 : 0,
+          wfh_requires_approval: form.wfh_requires_approval ? 1 : 0,
         }),
       });
       if (res.success) {
@@ -336,6 +339,25 @@ export const AttendanceSettingsModal: React.FC<{
                     />
                   </View>
                 </Card>
+
+                {form.allow_wfh ? (
+                  <Card style={{ backgroundColor: colors.cardMuted }}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text }}>
+                          {_t("Require WFH Pre-Approval")}
+                        </Text>
+                        <Text style={{ fontSize: 11, color: colors.textMuted, marginTop: 2 }}>
+                          {_t("Block WFH clock-in unless the employee has an approved WFH request covering today.")}
+                        </Text>
+                      </View>
+                      <Switch
+                        value={form.wfh_requires_approval}
+                        onValueChange={(v) => setForm((p) => ({ ...p, wfh_requires_approval: v }))}
+                      />
+                    </View>
+                  </Card>
+                ) : null}
 
                 <Button
                   title={_t("Manage Office Locations")}

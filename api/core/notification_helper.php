@@ -1,5 +1,7 @@
 <?php
 // notification_helper.php - Reusable enterprise helper to emit, broadcast, and sync in-app notifications
+require_once __DIR__ . '/fcm_helper.php';
+require_once __DIR__ . '/socket_helper.php';
 
 if (!function_exists('emitInAppNotification')) {
     /**
@@ -27,7 +29,7 @@ if (!function_exists('emitInAppNotification')) {
                 INSERT INTO notifications (tenant_id, user_id, type, title, message, link, entity_type, entity_id, is_read, created_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NOW())
             ");
-            return $stmt->execute([
+            $ok = $stmt->execute([
                 $tenant_id,
                 $userId,
                 $type,
@@ -37,6 +39,68 @@ if (!function_exists('emitInAppNotification')) {
                 $entityType,
                 $entityId ? intval($entityId) : null
             ]);
+
+            if ($ok) {
+                $mobileRoute = null;
+                $cleanLink = trim((string)($link ?? ''));
+                if ($cleanLink !== '') {
+                    $cleanLink = explode('#', explode('?', $cleanLink)[0])[0];
+                    $routeMap = [
+                        '/feature/hrms/attendance' => 'hrms/attendance',
+                        '/feature/hrms/leaves' => 'hrms/leaves',
+                        '/feature/hrms/overtime' => 'hrms/overtime',
+                        '/feature/hrms/expenses' => 'hrms/expenses',
+                        '/feature/hrms/payroll' => 'hrms/payroll',
+                        '/feature/hrms/work-updates' => 'hrms/work-updates',
+                        '/feature/leads/visits-activity' => 'leads/visits-activity',
+                        '/feature/leads/pipeline' => 'leads/pipeline',
+                        '/feature/leads/approvals' => 'leads/approvals',
+                        '/feature/leads/sales' => 'leads/sales',
+                        '/feature/leads/tasks' => 'leads/tasks',
+                        '/feature/leads/leads' => 'leads/leads',
+                        '/feature/leads' => 'leads',
+                        '/leads' => 'leads/leads',
+                        '/approvals' => 'leads/approvals',
+                        '/tasks' => 'leads/tasks',
+                    ];
+                    foreach ($routeMap as $prefix => $target) {
+                        if (strpos($cleanLink, $prefix) === 0) {
+                            $mobileRoute = $target;
+                            break;
+                        }
+                    }
+                }
+                $newNotifId = intval($pdo->lastInsertId());
+                if (function_exists('sendFcmPushToUsers')) {
+                    sendFcmPushToUsers($pdo, [$userId], [
+                        'type' => 'notification',
+                        'notif_type' => (string)$type,
+                        'title' => (string)$title,
+                        'body' => (string)$message,
+                        'route' => $mobileRoute ?: '',
+                    ]);
+                }
+                if (function_exists('triggerSocketWebhook')) {
+                    triggerSocketWebhook('app-broadcast', [
+                        'event' => 'notification:new',
+                        'tenant_id' => $tenant_id,
+                        'payload' => [
+                            'id' => $newNotifId,
+                            'user_id' => $userId,
+                            'type' => (string)$type,
+                            'title' => (string)$title,
+                            'message' => (string)$message,
+                            'link' => $link,
+                            'entity_type' => $entityType,
+                            'entity_id' => $entityId ? intval($entityId) : null,
+                            'is_read' => 0,
+                            'created_at' => date('Y-m-d H:i:s'),
+                        ],
+                    ]);
+                }
+            }
+
+            return $ok;
         } catch (Exception $e) {
             error_log("emitInAppNotification error: " . $e->getMessage());
             return false;
@@ -168,7 +232,33 @@ if (!function_exists('purgeLegacyDummyNotifications')) {
             $whereSql = implode(" AND ", $conditions);
             $del = $pdo->prepare("DELETE FROM notifications WHERE $whereSql");
             $del->execute($params);
-            return $del->rowCount();
+            $deleted = $del->rowCount();
+
+            // Also remove mis-seeded CRM payment_received notifications for non-CRM / non-owner staff
+            if ($userId) {
+                $roleStmt = $pdo->prepare("SELECT role, TRIM(CONCAT(COALESCE(first_name,''), ' ', COALESCE(last_name,''))) AS full_name FROM users WHERE id = ? LIMIT 1");
+                $roleStmt->execute([intval($userId)]);
+                $uRow = $roleStmt->fetch(PDO::FETCH_ASSOC);
+                $uRole = $uRow['role'] ?? '';
+                $uFull = trim((string)($uRow['full_name'] ?? ''));
+
+                if ($uRole === 'Employee') {
+                    $delEmpPay = $pdo->prepare("DELETE FROM notifications WHERE user_id = ? AND entity_type = 'payment' AND type = 'payment_received'");
+                    $delEmpPay->execute([intval($userId)]);
+                    $deleted += $delEmpPay->rowCount();
+                } elseif ($uRole === 'Sales Associate' && $uFull !== '') {
+                    $delOtherPay = $pdo->prepare("
+                        DELETE n FROM notifications n
+                        JOIN lead_payments p ON n.entity_type = 'payment' AND n.entity_id = p.id
+                        JOIN leads l ON l.id = p.lead_id
+                        WHERE n.user_id = ? AND n.type = 'payment_received' AND COALESCE(l.agent, '') <> ?
+                    ");
+                    $delOtherPay->execute([intval($userId), $uFull]);
+                    $deleted += $delOtherPay->rowCount();
+                }
+            }
+
+            return $deleted;
         } catch (Exception $e) {
             error_log("purgeLegacyDummyNotifications error: " . $e->getMessage());
             return 0;
@@ -185,6 +275,12 @@ if (!function_exists('syncRealNotificationsForUser')) {
             $tenant_id = intval($tenant_id ?: 1);
             $userId = intval($userId);
             $createdCount = 0;
+
+            // Only seed CRM notifications for CRM users/managers (not HRMS-only Employees)
+            $hasCrmAccess = in_array($userRole, ['Admin', 'Superadmin', 'Manager', 'Sales Associate'], true);
+            if (!$hasCrmAccess) {
+                return 0;
+            }
 
             // 1. Check for real leads assigned to this user
             $leadStmt = $pdo->prepare("
@@ -204,6 +300,7 @@ if (!function_exists('syncRealNotificationsForUser')) {
                 $chk->execute([$userId, $l['id']]);
                 if (!$chk->fetchColumn()) {
                     $valFormatted = number_format(floatval($l['value']), 2);
+                    $leadCreatedAt = ($l['created_at'] && strtotime($l['created_at']) <= time()) ? $l['created_at'] : date('Y-m-d H:i:s');
                     $ins = $pdo->prepare("
                         INSERT INTO notifications (tenant_id, user_id, type, title, message, link, entity_type, entity_id, is_read, created_at)
                         VALUES (?, ?, 'lead_assigned', ?, ?, ?, 'lead', ?, 0, ?)
@@ -215,7 +312,7 @@ if (!function_exists('syncRealNotificationsForUser')) {
                         "Active lead '{$l['name']}' (Stage: {$l['status']}, Value: ₹{$valFormatted}, Source: {$l['source']}) in your pipeline.",
                         "/feature/leads/leads?lead_id={$l['id']}",
                         $l['id'],
-                        $l['created_at'] ?: date('Y-m-d H:i:s')
+                        $leadCreatedAt
                     ]);
                     $createdCount++;
                 }
@@ -258,17 +355,18 @@ if (!function_exists('syncRealNotificationsForUser')) {
                 }
             }
 
-            // 3. Check for real recent payments
+            // 3. Check for real recent payments (scoped strictly to lead owner or Admin/Manager)
             try {
                 $payStmt = $pdo->prepare("
                     SELECT p.id, p.lead_id, p.amount, p.payment_method, p.payment_date, l.name as lead_name
                     FROM lead_payments p
                     LEFT JOIN leads l ON l.id = p.lead_id
                     WHERE p.tenant_id = ?
+                      AND (l.agent = ? OR ? IN ('Admin', 'Superadmin', 'Manager'))
                     ORDER BY p.id DESC
                     LIMIT 3
                 ");
-                $payStmt->execute([$tenant_id]);
+                $payStmt->execute([$tenant_id, $userName, $userRole]);
                 $recentPayments = $payStmt->fetchAll(PDO::FETCH_ASSOC);
 
                 foreach ($recentPayments as $p) {
@@ -277,6 +375,8 @@ if (!function_exists('syncRealNotificationsForUser')) {
                     if (!$chk->fetchColumn()) {
                         $amtFmt = number_format(floatval($p['amount']), 2);
                         $dealName = $p['lead_name'] ?: "Lead #{$p['lead_id']}";
+                        $payTs = $p['payment_date'] ? strtotime($p['payment_date']) : false;
+                        $payCreatedAt = ($payTs !== false && $payTs <= time()) ? $p['payment_date'] : date('Y-m-d H:i:s');
                         $ins = $pdo->prepare("
                             INSERT INTO notifications (tenant_id, user_id, type, title, message, link, entity_type, entity_id, is_read, created_at)
                             VALUES (?, ?, 'payment_received', ?, ?, ?, 'payment', ?, 0, ?)
@@ -288,7 +388,7 @@ if (!function_exists('syncRealNotificationsForUser')) {
                             "Payment installment of ₹{$amtFmt} verified for deal '{$dealName}' via {$p['payment_method']}.",
                             "/feature/leads/leads?lead_id={$p['lead_id']}",
                             $p['id'],
-                            $p['payment_date'] ?: date('Y-m-d H:i:s')
+                            $payCreatedAt
                         ]);
                         $createdCount++;
                     }

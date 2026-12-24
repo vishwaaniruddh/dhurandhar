@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -12,6 +12,7 @@ import {
   Pressable,
   ActivityIndicator,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
@@ -47,6 +48,7 @@ import {
   FieldInput,
   SearchBar,
   SegmentedControl,
+  KeyboardModal,
 } from '../../../src/components/ui/Primitives';
 import { getLocalDateString } from '../../../src/constants/hrms';
 import { confirmAction, notify } from '../../../src/utils/feedback';
@@ -92,10 +94,14 @@ function formatDateTimeShort(dtStr?: string | null): string {
 
 export default function HRMSWorkUpdatesScreen() {
   const { t: _t } = useI18n();
+  const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ compose?: string }>();
   const { user } = useAuth();
   const { colors } = useTheme();
   const { lastPoint } = useLocationTracking();
+  const lastPointRef = useRef(lastPoint);
+  lastPointRef.current = lastPoint;
+  const autoOpenedComposeRef = useRef(false);
   const {
     status: myStatusCtx,
     notifyWorkUpdateSubmitted,
@@ -181,81 +187,83 @@ export default function HRMSWorkUpdatesScreen() {
     void loadData();
   }, [loadData]);
 
-  const captureGps = useCallback(
-    async (silent = false) => {
-      setLocating(true);
-      try {
-        // Seed quickly from live LocationTrackingContext if recent
-        if (lastPoint && Number.isFinite(lastPoint.latitude) && Number.isFinite(lastPoint.longitude)) {
-          setGpsLocation({
-            latitude: lastPoint.latitude,
-            longitude: lastPoint.longitude,
-            accuracy: lastPoint.accuracy ?? null,
-            address: lastPoint.address || '',
-          });
-        }
-
-        const { status } = await Location.requestForegroundPermissionsAsync();
-        if (status !== 'granted') {
-          if (!silent) notify('Location permission needed', 'Please allow GPS location permission to tag your work update.');
-          return;
-        }
-
-        const pos = await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.Balanced,
-        });
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        let resolvedAddr = '';
-
-        try {
-          const geo = await Location.reverseGeocodeAsync({ latitude: lat, longitude: lng });
-          if (geo && geo[0]) {
-            const g = geo[0];
-            resolvedAddr = [g.name, g.street, g.subregion || g.district, g.city, g.region]
-              .filter(Boolean)
-              .slice(0, 4)
-              .join(', ');
-          }
-        } catch {
-          // Reverse geocoding optional
-        }
-
+  const captureGps = useCallback(async (silent = false) => {
+    setLocating(true);
+    try {
+      const latestPt = lastPointRef.current;
+      // Seed quickly from live LocationTrackingContext if recent
+      if (latestPt && Number.isFinite(latestPt.latitude) && Number.isFinite(latestPt.longitude)) {
         setGpsLocation({
-          latitude: lat,
-          longitude: lng,
-          accuracy: pos.coords.accuracy ?? null,
-          address: resolvedAddr || lastPoint?.address || '',
+          latitude: latestPt.latitude,
+          longitude: latestPt.longitude,
+          accuracy: latestPt.accuracy ?? null,
+          address: latestPt.address || '',
         });
-      } catch (err: any) {
-        if (!silent) notify('GPS unavailable', err?.message || 'Could not acquire GPS fix right now.');
-      } finally {
-        setLocating(false);
       }
-    },
-    [lastPoint]
-  );
+
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') {
+        if (!silent) notify('Location permission needed', 'Please allow GPS location permission to tag your work update.');
+        return;
+      }
+
+      const pos = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced,
+      });
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      let resolvedAddr = '';
+
+      try {
+        const geo = await Location.reverseGeocodeAsync({ latitude: lat, longitude: lng });
+        if (geo && geo[0]) {
+          const g = geo[0];
+          resolvedAddr = [g.name, g.street, g.subregion || g.district, g.city, g.region]
+            .filter(Boolean)
+            .slice(0, 4)
+            .join(', ');
+        }
+      } catch {
+        // Reverse geocoding optional
+      }
+
+      setGpsLocation({
+        latitude: lat,
+        longitude: lng,
+        accuracy: pos.coords.accuracy ?? null,
+        address: resolvedAddr || lastPointRef.current?.address || '',
+      });
+    } catch (err: any) {
+      if (!silent) notify('GPS unavailable', err?.message || 'Could not acquire GPS fix right now.');
+    } finally {
+      setLocating(false);
+    }
+  }, []);
 
   const openCompose = useCallback(() => {
+    const latestPt = lastPointRef.current;
     setNoteText('');
     setPickedMedia(null);
     setGpsLocation(
-      lastPoint
+      latestPt
         ? {
-            latitude: lastPoint.latitude,
-            longitude: lastPoint.longitude,
-            accuracy: lastPoint.accuracy ?? null,
-            address: lastPoint.address || '',
+            latitude: latestPt.latitude,
+            longitude: latestPt.longitude,
+            accuracy: latestPt.accuracy ?? null,
+            address: latestPt.address || '',
           }
         : null
     );
     setComposeOpen(true);
     void captureGps(true);
-  }, [lastPoint, captureGps]);
+  }, [captureGps]);
 
   useEffect(() => {
-    if (params.compose === '1') {
+    if (params.compose === '1' && !autoOpenedComposeRef.current) {
+      autoOpenedComposeRef.current = true;
       openCompose();
+    } else if (params.compose !== '1') {
+      autoOpenedComposeRef.current = false;
     }
   }, [params.compose, openCompose]);
 
@@ -392,6 +400,8 @@ export default function HRMSWorkUpdatesScreen() {
       applies_to: 'everyone',
       notify_on_overdue: true,
       grace_minutes: 0,
+      require_clockin: true,
+      skip_on_leave_holiday: true,
     };
     setDraft({ ...base });
     setCustomIntervalStr(String(base.interval_minutes || 120));
@@ -557,11 +567,21 @@ export default function HRMSWorkUpdatesScreen() {
                       : _t('Work Update Reminder')
                     : !activeSettings?.enabled
                       ? _t('Policy Currently Paused')
-                      : effectiveStatus?.status_code === 'outside_hours' || effectiveStatus?.status_code === 'non_working_day'
-                        ? _t('Outside Shift Hours')
-                        : effectiveStatus?.minutes_remaining != null
-                          ? `${_t('Next due in')} ${effectiveStatus.minutes_remaining}m`
-                          : _t('On Track')}
+                      : effectiveStatus?.status_code === 'on_leave'
+                        ? _t('On Approved Leave — Paused')
+                        : effectiveStatus?.status_code === 'holiday'
+                          ? _t('Company Holiday — Paused')
+                          : effectiveStatus?.status_code === 'not_clocked_in'
+                            ? _t('Clock In Required to Start Timer')
+                            : effectiveStatus?.status_code === 'clocked_out'
+                              ? _t('Shift Ended — Clocked Out')
+                              : effectiveStatus?.status_code === 'absent'
+                                ? _t('Marked Absent — Paused')
+                                : effectiveStatus?.status_code === 'outside_hours' || effectiveStatus?.status_code === 'non_working_day'
+                                  ? _t('Outside Shift Hours')
+                                  : effectiveStatus?.minutes_remaining != null
+                                    ? `${_t('Next due in')} ${effectiveStatus.minutes_remaining}m`
+                                    : _t('On Track')}
                 </Text>
               </View>
               <Text style={{ fontSize: 12, color: colors.textMuted }}>
@@ -624,8 +644,31 @@ export default function HRMSWorkUpdatesScreen() {
             ) : (
               compStaff.map((s) => {
                 const overdue = s.status_code === 'overdue' || s.status_code === 'missed';
+                const pausedLeaveOrOff = ['on_leave', 'holiday', 'absent', 'clocked_out', 'not_clocked_in'].includes(s.status_code);
+                const badgeLabel = overdue
+                  ? s.minutes_overdue > 0
+                    ? `Overdue ${s.minutes_overdue}m`
+                    : 'Pending'
+                  : s.status_code === 'on_leave'
+                    ? 'On Leave'
+                    : s.status_code === 'holiday'
+                      ? 'Holiday'
+                      : s.status_code === 'not_clocked_in'
+                        ? 'Not Clocked In'
+                        : s.status_code === 'clocked_out'
+                          ? 'Clocked Out'
+                          : s.status_code === 'absent'
+                            ? 'Absent'
+                            : 'On Track';
+                const badgeTone = overdue
+                  ? 'danger'
+                  : s.status_code === 'on_leave' || s.status_code === 'holiday'
+                    ? 'info'
+                    : pausedLeaveOrOff
+                      ? 'neutral'
+                      : 'success';
                 return (
-                  <Card key={String(s.user_id)} accentColor={overdue ? colors.danger : colors.success} style={{ padding: 12, gap: 6 }}>
+                  <Card key={String(s.user_id)} accentColor={overdue ? colors.danger : pausedLeaveOrOff ? colors.border : colors.success} style={{ padding: 12, gap: 6 }}>
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                       <View style={{ flex: 1 }}>
                         <Text style={{ fontSize: 14, fontWeight: '800', color: colors.text }}>{s.full_name}</Text>
@@ -633,24 +676,23 @@ export default function HRMSWorkUpdatesScreen() {
                           {s.role}{s.department_name ? ` • ${s.department_name}` : ''} • {s.updates_count} {_t('today')}
                         </Text>
                       </View>
-                      <Badge
-                        label={overdue ? (s.minutes_overdue > 0 ? `Overdue ${s.minutes_overdue}m` : 'Pending') : 'On Track'}
-                        tone={overdue ? 'danger' : 'success'}
-                      />
+                      <Badge label={badgeLabel} tone={badgeTone as any} />
                     </View>
                     {s.latest_update ? (
                       <Text style={{ fontSize: 12, color: colors.textMuted }} numberOfLines={2}>
                         {s.latest_update.note_text || 'Media / GPS Update'} ({formatDateTimeShort(s.latest_update.submitted_at)})
                       </Text>
                     ) : null}
-                    <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
-                      <Button
-                        title={_t('Send Reminder')}
-                        variant="outline"
-                        style={{ height: 30, paddingHorizontal: 10 }}
-                        onPress={() => void handleNudge(s.user_id)}
-                      />
-                    </View>
+                    {!['on_leave', 'holiday', 'absent', 'clocked_out'].includes(s.status_code) ? (
+                      <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
+                        <Button
+                          title={_t('Send Reminder')}
+                          variant="outline"
+                          style={{ height: 30, paddingHorizontal: 10 }}
+                          onPress={() => void handleNudge(s.user_id)}
+                        />
+                      </View>
+                    ) : null}
                   </Card>
                 );
               })
@@ -830,16 +872,21 @@ export default function HRMSWorkUpdatesScreen() {
         )}
       </ScrollView>
 
-      {/* Post Work Update Modal */}
-      <Modal visible={composeOpen} transparent animationType="slide" onRequestClose={() => setComposeOpen(false)}>
-        <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.48)', justifyContent: 'flex-end' }} onPress={() => setComposeOpen(false)}>
+      {/* Post Work Update Modal (Keyboard-safe) */}
+      <KeyboardModal
+        visible={composeOpen}
+        align="bottom"
+        backdropColor="rgba(0,0,0,0.48)"
+        onRequestClose={() => setComposeOpen(false)}
+      >
+        <Pressable style={{ flex: 1, justifyContent: 'flex-end' }} onPress={() => setComposeOpen(false)}>
           <Pressable
             onPress={(e) => e.stopPropagation()}
             style={{
               backgroundColor: colors.card,
               borderTopLeftRadius: 22,
               borderTopRightRadius: 22,
-              maxHeight: '90%',
+              maxHeight: '92%',
               borderTopWidth: 1,
               borderColor: colors.border,
             }}
@@ -866,7 +913,11 @@ export default function HRMSWorkUpdatesScreen() {
               </TouchableOpacity>
             </View>
 
-            <ScrollView contentContainerStyle={{ padding: 18, gap: 14 }} keyboardShouldPersistTaps="handled">
+            <ScrollView
+              contentContainerStyle={{ padding: 18, paddingBottom: Math.max(insets.bottom, 16) + 12, gap: 14 }}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="interactive"
+            >
               <FieldInput
                 label={activeSettings?.require_text ? 'Work Progress Note *' : 'Work Progress Note'}
                 placeholder="Speak or type what you completed right now..."
@@ -1000,11 +1051,16 @@ export default function HRMSWorkUpdatesScreen() {
             </ScrollView>
           </Pressable>
         </Pressable>
-      </Modal>
+      </KeyboardModal>
 
-      {/* Tenant Policy Settings Modal (Admin/Manager) */}
-      <Modal visible={settingsOpen} transparent animationType="slide" onRequestClose={() => setSettingsOpen(false)}>
-        <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.48)', justifyContent: 'flex-end' }} onPress={() => setSettingsOpen(false)}>
+      {/* Tenant Policy Settings Modal (Admin/Manager, Keyboard-safe) */}
+      <KeyboardModal
+        visible={settingsOpen}
+        align="bottom"
+        backdropColor="rgba(0,0,0,0.48)"
+        onRequestClose={() => setSettingsOpen(false)}
+      >
+        <Pressable style={{ flex: 1, justifyContent: 'flex-end' }} onPress={() => setSettingsOpen(false)}>
           <Pressable
             onPress={(e) => e.stopPropagation()}
             style={{
@@ -1034,7 +1090,11 @@ export default function HRMSWorkUpdatesScreen() {
             </View>
 
             {draft ? (
-              <ScrollView contentContainerStyle={{ padding: 18, gap: 14 }} keyboardShouldPersistTaps="handled">
+              <ScrollView
+                contentContainerStyle={{ padding: 18, paddingBottom: Math.max(insets.bottom, 16) + 12, gap: 14 }}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="interactive"
+              >
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 12, borderRadius: 12, backgroundColor: colors.cardMuted }}>
                   <View style={{ flex: 1 }}>
                     <Text style={{ fontSize: 13.5, fontWeight: '800', color: colors.text }}>{_t('Enable Periodic Work Updates')}</Text>
@@ -1155,6 +1215,8 @@ export default function HRMSWorkUpdatesScreen() {
                   { key: 'require_media', label: 'Make Photo / Video Mandatory', disabled: !draft.allow_media },
                   { key: 'require_location', label: 'Require GPS Location' },
                   { key: 'notify_on_overdue', label: 'Auto-Notify Overdue Staff' },
+                  { key: 'require_clockin', label: 'Require Clock-In First (Stop at Clock-Out)' },
+                  { key: 'skip_on_leave_holiday', label: 'Pause When On Leave or Holiday' },
                 ].map((row) => (
                   <View
                     key={row.key}
@@ -1168,7 +1230,7 @@ export default function HRMSWorkUpdatesScreen() {
                     <Text style={{ fontSize: 13, color: colors.text, flex: 1 }}>{_t(row.label)}</Text>
                     <Switch
                       disabled={row.disabled}
-                      value={Boolean((draft as any)[row.key])}
+                      value={(draft as any)[row.key] !== undefined ? Boolean((draft as any)[row.key]) : true}
                       onValueChange={(val) => setDraft({ ...draft, [row.key]: val })}
                     />
                   </View>
@@ -1197,7 +1259,7 @@ export default function HRMSWorkUpdatesScreen() {
             ) : null}
           </Pressable>
         </Pressable>
-      </Modal>
+      </KeyboardModal>
 
       {/* Media Lightbox / Player Modal */}
       <Modal visible={Boolean(previewMedia)} transparent animationType="fade" onRequestClose={() => setPreviewMedia(null)}>

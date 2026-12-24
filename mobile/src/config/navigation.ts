@@ -25,6 +25,7 @@ export const adminNavItems: NavItem[] = [
   { to: '/(app)/leads', icon: LayoutDashboard, label: 'Dashboard' },
   { to: '/(app)/leads/leads', icon: Users, label: 'Leads' },
   { to: '/(app)/leads/pipeline', icon: GitBranch, label: 'Sales Pipeline' },
+  { to: '/(app)/leads/visits-activity', icon: ClipboardCheck, label: 'Visits & Team Activity' },
   { to: '/(app)/leads/approvals', icon: ShieldAlert, label: 'Deal Approvals' },
   { to: '/(app)/leads/sales', icon: IndianRupee, label: 'Closed Deals' },
   { to: '/(app)/shared/contacts', icon: UserCircle, label: 'Contacts' },
@@ -63,6 +64,7 @@ export const saNavItems: NavItem[] = [
   { to: '/(app)/leads/sa-dashboard', icon: LayoutDashboard, label: 'My Dashboard' },
   { to: '/(app)/leads/sa-leads', icon: Users, label: 'My Leads' },
   { to: '/(app)/leads/sa-pipeline', icon: GitBranch, label: 'My Pipeline' },
+  { to: '/(app)/leads/visits-activity', icon: ClipboardCheck, label: 'Visits & Team Activity' },
   { to: '/(app)/leads/approvals', icon: ShieldAlert, label: 'Deal Approvals' },
   { to: '/(app)/leads/sa-sales', icon: IndianRupee, label: 'My Won Deals' },
   { to: '/(app)/leads/tasks', icon: CheckSquare, label: 'My Tasks' },
@@ -101,8 +103,12 @@ export const hrmsNavItems: NavItem[] = [
   { to: '/(app)/hrms/attendance', icon: Clock, label: 'Attendance' },
   { to: '/(app)/hrms/work-updates', icon: ClipboardCheck, label: 'Work Updates' },
   { to: '/(app)/hrms/overtime', icon: Timer, label: 'Overtime (OT)' },
+  { to: '/(app)/hrms/expenses', icon: Receipt, label: 'Expenses & Travel' },
   { to: '/(app)/hrms/leaves', icon: CalendarDays, label: 'Leave Requests' },
   { to: '/(app)/hrms/payroll', icon: Wallet, label: 'Payroll & Salaries' },
+  { to: '/(app)/hrms/loans-exit', icon: IndianRupee, label: 'Loans & Exit (F&F)' },
+  { to: '/(app)/hrms/performance', icon: Trophy, label: 'Performance & OKRs' },
+  { to: '/(app)/hrms/org-hub', icon: GitBranch, label: 'Org Chart & Policies' },
   { to: '/(app)/hrms/assets', icon: Laptop, label: 'Asset Management' },
 
   { isHeader: true, label: 'Hiring & Operations' },
@@ -131,8 +137,12 @@ export const hrmsEmployeeNavItems: NavItem[] = [
   { to: '/(app)/hrms/attendance', icon: Clock, label: 'My Attendance' },
   { to: '/(app)/hrms/work-updates', icon: ClipboardCheck, label: 'My Work Updates' },
   { to: '/(app)/hrms/overtime', icon: Timer, label: 'My Overtime' },
+  { to: '/(app)/hrms/expenses', icon: Receipt, label: 'My Expenses & Travel' },
   { to: '/(app)/hrms/leaves', icon: CalendarDays, label: 'My Leaves' },
   { to: '/(app)/hrms/payroll', icon: Wallet, label: 'My Payslips' },
+  { to: '/(app)/hrms/loans-exit', icon: IndianRupee, label: 'Loans & Resignation' },
+  { to: '/(app)/hrms/performance', icon: Trophy, label: 'My Performance' },
+  { to: '/(app)/hrms/org-hub', icon: GitBranch, label: 'Org Chart & Policies' },
   { to: '/(app)/hrms/assets', icon: Laptop, label: 'My IT Assets' },
   { to: '/(app)/hrms/holidays', icon: CalendarHeart, label: 'Holidays' },
 
@@ -282,6 +292,7 @@ export function getHeaderTitle(pathname: string): string {
   if (pathname === '/leads') return 'CRM Dashboard Overview';
   if (pathname === '/leads/leads') return 'Leads Management';
   if (pathname === '/leads/pipeline') return 'Sales Pipeline';
+  if (pathname === '/leads/visits-activity') return 'Visits & Team Activity';
   if (pathname === '/leads/approvals') return 'Deal Approval Requests';
   if (pathname === '/leads/sales') return 'Closed Deals & Revenue';
   if (pathname === '/leads/leaderboard') return 'Sales Performance Leaderboard';
@@ -486,6 +497,8 @@ export interface SegregatedMoreItem {
     | 'live'
     | 'leaves'
     | 'overtime'
+    | 'expenses'
+    | 'appraisals'
     | 'contractors'
     | 'assets'
     | 'recruitment'
@@ -538,6 +551,7 @@ export function getSegregatedMoreSections(role: string, activeApp: string): Segr
           title: 'Daily Execution',
           layout: 'bento',
           items: [
+            { to: '/(app)/leads/visits-activity', label: 'Visits & Team Activity', icon: ClipboardCheck, accentColor: '#0284C7' },
             { to: '/(app)/leads/tasks', label: 'My Tasks', icon: CheckSquare, badgeKey: 'tasks', accentColor: '#1D4ED8' },
             { to: '/(app)/leads/approvals', label: 'Deal Approvals', icon: ShieldAlert, badgeKey: 'approvals', accentColor: '#DC2626' },
             { to: '/(app)/shared/tracking-map', label: 'Live Field Map', icon: MapPin, badgeKey: 'live', accentColor: '#059669' },
@@ -564,6 +578,7 @@ export function getSegregatedMoreSections(role: string, activeApp: string): Segr
         title: 'Daily Execution',
         layout: 'bento',
         items: [
+          { to: '/(app)/leads/visits-activity', label: 'Visits & Team Activity', icon: ClipboardCheck, accentColor: '#0284C7' },
           { to: '/(app)/leads/tasks', label: 'Tasks & Follow-ups', icon: CheckSquare, badgeKey: 'tasks', accentColor: '#1D4ED8' },
           { to: '/(app)/leads/approvals', label: 'Deal Approvals', icon: ShieldAlert, badgeKey: 'approvals', accentColor: '#DC2626' },
           { to: '/(app)/shared/contacts', label: 'Contacts', icon: UserCircle, badgeKey: 'contacts' },
@@ -618,8 +633,12 @@ export function getSegregatedMoreSections(role: string, activeApp: string): Segr
           items: [
             { to: '/(app)/hrms/work-updates', label: 'My Work Updates', subtitle: 'Progress notes, media & GPS', icon: ClipboardCheck, badgeKey: 'work_updates', accentColor: '#1D4ED8' },
             { to: '/(app)/hrms/overtime', label: 'My Overtime', subtitle: 'Claim & review extra hours', icon: Timer, accentColor: '#1D4ED8' },
+            { to: '/(app)/hrms/expenses', label: 'My Expenses & Travel', subtitle: 'Bills, mileage & reimbursements', icon: Receipt, accentColor: '#1D4ED8' },
             { to: '/(app)/hrms/leaves', label: 'My Leaves', subtitle: 'Balances & time-off requests', icon: CalendarDays, accentColor: '#1D4ED8' },
             { to: '/(app)/hrms/payroll', label: 'My Payslips', subtitle: 'Monthly statements & tax', icon: Wallet },
+            { to: '/(app)/hrms/loans-exit', label: 'Loans & Resignation', subtitle: 'Advances, EMIs & F&F exit status', icon: IndianRupee, accentColor: '#1D4ED8' },
+            { to: '/(app)/hrms/performance', label: 'My Performance & OKRs', subtitle: 'Goals, self-reviews & kudos', icon: Trophy, accentColor: '#1D4ED8' },
+            { to: '/(app)/hrms/org-hub', label: 'Org Chart & HR Policies', subtitle: 'Reporting lines, handbook & training', icon: GitBranch, accentColor: '#1D4ED8' },
             { to: '/(app)/hrms/assets', label: 'My IT Assets', subtitle: 'Assigned hardware & devices', icon: Laptop },
             { to: '/(app)/hrms/holidays', label: 'Holidays', subtitle: 'Annual holiday calendar', icon: CalendarHeart },
           ],
@@ -657,6 +676,36 @@ export function getSegregatedMoreSections(role: string, activeApp: string): Segr
             subtitle: 'Shift extensions & logs',
             icon: Timer,
             badgeKey: 'overtime',
+            accentColor: '#1D4ED8',
+          },
+          {
+            to: '/(app)/hrms/expenses',
+            label: 'Expense & Travel Claims',
+            subtitle: 'Receipts, mileage & payouts',
+            icon: Receipt,
+            badgeKey: 'expenses',
+            accentColor: '#1D4ED8',
+          },
+          {
+            to: '/(app)/hrms/loans-exit',
+            label: 'Loans & Exit (F&F)',
+            subtitle: 'Salary advances, EMIs & final settlement',
+            icon: IndianRupee,
+            accentColor: '#1D4ED8',
+          },
+          {
+            to: '/(app)/hrms/performance',
+            label: 'Performance & OKRs',
+            subtitle: 'Cycles, goals & appraisals',
+            icon: Trophy,
+            badgeKey: 'appraisals',
+            accentColor: '#1D4ED8',
+          },
+          {
+            to: '/(app)/hrms/org-hub',
+            label: 'Org Chart, Policies & LMS',
+            subtitle: 'Reporting tree, handbook & courses',
+            icon: GitBranch,
             accentColor: '#1D4ED8',
           },
         ],

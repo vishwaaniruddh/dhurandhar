@@ -11,7 +11,7 @@ import {
   ArrowDownRight, Layers, FileSpreadsheet, Edit3,
   Printer, FileText, Eye, Building2, UserCheck, Calendar,
   ExternalLink, Sliders, Calculator, Percent, ShieldCheck,
-  Tag, Trash2, HelpCircle, Sparkles, Copy, Users, CheckSquare, Square
+  Tag, Trash2, HelpCircle, Sparkles, Copy, Users, CheckSquare, Square, Lock, Unlock, History, Download
 } from 'lucide-react';
 import { Card, CardContent } from '../../../components/ui/card';
 import { Badge } from '../../../components/ui/badge';
@@ -20,6 +20,7 @@ import { Input } from '../../../components/ui/input';
 import { Select } from '../../../components/ui/select';
 import { Dialog, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '../../../components/ui/dialog';
 import { useI18n } from '../../../i18n/I18nContext';
+import StatutoryCompliancePanel from '../components/StatutoryCompliancePanel';
 
 const avatarGradients = [
   'bg-sky-500/15 text-sky-300 border-sky-500/30',
@@ -96,7 +97,9 @@ const Payroll = () => {
   const tabParam = searchParams.get('tab');
   const subtabParam = searchParams.get('subtab');
 
-  const [activeTab, setActiveTab] = useState(tabParam === 'structures' ? 'structures' : 'payroll');
+  const [activeTab, setActiveTab] = useState(
+    ['structures', 'statutory'].includes(tabParam) ? tabParam : 'payroll'
+  );
   const [subStructureTab, setSubStructureTab] = useState(
     ['employees', 'templates', 'components'].includes(subtabParam) ? subtabParam : 'employees'
   );
@@ -107,6 +110,8 @@ const Payroll = () => {
       if (subtabParam && ['employees', 'templates', 'components'].includes(subtabParam)) {
         setSubStructureTab(subtabParam);
       }
+    } else if (tabParam === 'statutory') {
+      setActiveTab('statutory');
     }
   }, [tabParam, subtabParam]);
 
@@ -129,6 +134,8 @@ const Payroll = () => {
   const [showComponentModal, setShowComponentModal] = useState(false);
   const [showPayslipModal, setShowPayslipModal] = useState(false);
   const [selectedPayslip, setSelectedPayslip] = useState(null);
+  const [showRunModal, setShowRunModal] = useState(false);
+  const [strictAttendanceMode, setStrictAttendanceMode] = useState(false);
 
   // One-Click Clone / Assign Structure to Other Employees
   const [showCloneModal, setShowCloneModal] = useState(false);
@@ -153,8 +160,18 @@ const Payroll = () => {
     esi_deduction: '',
     tax_deduction: '',
     other_deductions: '',
-    net_salary: ''
+    net_salary: '',
+    effective_date: new Date().toISOString().split('T')[0],
+    revision_type: '',
+    revision_reason: ''
   });
+
+  const [lockStatus, setLockStatus] = useState(null);
+  const [lockModalOpen, setLockModalOpen] = useState(false);
+  const [lockReason, setLockReason] = useState('');
+  const [togglingLock, setTogglingLock] = useState(false);
+
+  const [revisionModal, setRevisionModal] = useState(null); // { employee_name, loading, rows }
 
   // Template Form
   const [templateForm, setTemplateForm] = useState({
@@ -191,7 +208,10 @@ const Payroll = () => {
     fetch(`${apiBaseUrl}/hrms/payroll?tenant_id=${tenantId}&month=${selectedMonth}&year=${selectedYear}`)
       .then(r => r.json())
       .then(data => {
-        if (data.success) setPayrollData(data.data || []);
+        if (data.success) {
+          setPayrollData(data.data || []);
+          setLockStatus(data.lock_status || null);
+        }
       })
       .catch(() => toast.error(_t("Failed to load payroll data.")))
       .finally(() => setLoading(false));
@@ -245,29 +265,23 @@ const Payroll = () => {
   }, [activeTab, fetchPayroll, fetchStructures, fetchTemplates, fetchComponents]);
 
   // Run Payroll Action
-  const handleRunPayroll = async () => {
-    const paidCount = payrollData.filter(r => r.status === 'Paid').length;
-    const processedCount = payrollData.filter(r => r.status !== 'Paid').length;
-    if (payrollData.length > 0) {
-      const ok = await confirm(
-        paidCount > 0
-          ? `Re-run payroll for ${new Date(selectedYear, selectedMonth - 1).toLocaleString('en-US', { month: 'long', year: 'numeric' })}? ${paidCount} already-Paid record(s) will remain untouched; ${processedCount} unpaid/pending record(s) and any newly structured staff will be updated.`
-          : `Re-run payroll for ${new Date(selectedYear, selectedMonth - 1).toLocaleString('en-US', { month: 'long', year: 'numeric' })}? Existing unpaid records and any newly structured staff will be recalculated.`,
-        _t("Run Payroll")
-      );
-      if (!ok) return;
-    }
-
+  const executeRunPayroll = (strictFlag = false) => {
     setProcessing(true);
     fetch(`${apiBaseUrl}/hrms/payroll?action=run`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ month: selectedMonth, year: selectedYear, tenant_id: tenantId })
+      body: JSON.stringify({
+        month: selectedMonth,
+        year: selectedYear,
+        tenant_id: tenantId,
+        strict_attendance: Boolean(strictFlag),
+      })
     })
       .then(r => r.json())
       .then(data => {
         if (data.success) {
-          toast.success(data.message || 'Payroll generated successfully.');
+          toast.success(data.message || 'Payroll generated successfully with attendance LOP & proration.');
+          setShowRunModal(false);
           fetchPayroll();
         } else {
           toast.error(data.error || 'Failed to run payroll.');
@@ -275,6 +289,128 @@ const Payroll = () => {
       })
       .catch(() => toast.error(_t("An unexpected error occurred.")))
       .finally(() => setProcessing(false));
+  };
+
+  const handleRunPayroll = () => {
+    setShowRunModal(true);
+  };
+
+  const handleTogglePayrollLock = (e) => {
+    e.preventDefault();
+    const targetAction = lockStatus?.is_locked ? 'unlock' : 'lock';
+    setTogglingLock(true);
+    fetch(`${apiBaseUrl}/hrms/payroll?action=${targetAction}&tenant_id=${tenantId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        month: selectedMonth,
+        year: selectedYear,
+        reason: lockReason.trim(),
+        tenant_id: tenantId,
+      })
+    })
+      .then(r => r.json())
+      .then(res => {
+        if (res.success) {
+          setLockStatus(res.lock_status || null);
+          setLockModalOpen(false);
+          setLockReason('');
+          toast.success(res.message || (targetAction === 'lock' ? _t("Payroll period locked.") : _t("Payroll period unlocked.")));
+        } else {
+          toast.error(res.error || _t("Could not update payroll lock."));
+        }
+      })
+      .catch(() => toast.error(_t("Network error updating payroll lock.")))
+      .finally(() => setTogglingLock(false));
+  };
+
+  const openRevisionHistory = (empId, empName) => {
+    setRevisionModal({ employee_name: empName, loading: true, rows: [] });
+    const q = empId ? `&employee_id=${empId}` : '&ess=1';
+    fetch(`${apiBaseUrl}/hrms/payroll?action=revisions&tenant_id=${tenantId}${q}`)
+      .then(r => r.json())
+      .then(res => {
+        setRevisionModal({
+          employee_name: empName,
+          loading: false,
+          rows: res.success ? (res.data || []) : []
+        });
+      })
+      .catch(() => {
+        setRevisionModal({ employee_name: empName, loading: false, rows: [] });
+      });
+  };
+
+  const triggerCsvDownload = (filename, headers, rows) => {
+    const escapeCell = (v) => {
+      const s = String(v ?? '').replace(/"/g, '""');
+      return /[",\n\r]/.test(s) ? `"${s}"` : s;
+    };
+    const csv = [headers.map(escapeCell).join(','), ...rows.map(r => r.map(escapeCell).join(','))].join('\n');
+    const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportPayrollRegister = () => {
+    if (!payrollData.length) return toast.error(_t('No payroll records for this period.'));
+    const headers = [
+      'Emp Code', 'Employee Name', 'Department', 'Bank Name', 'Account No', 'IFSC Code', 'PAN',
+      'Total Days', 'Paid Days', 'Present', 'Paid Leave', 'Holidays', 'LOP Days',
+      'Base Gross', 'Overtime Pay', 'Reimbursements', 'EPF (EE)', 'ESIC (EE)', 'PT', 'TDS',
+      'LOP Deduction', 'Loan EMI', 'Total Deductions', 'Net Payable', 'Status', 'Paid On'
+    ];
+    const rows = payrollData.map(r => [
+      r.emp_code || '', r.employee_name || '', r.department_name || '',
+      r.bank_name || '', r.account_number || '', r.ifsc_code || '', r.pan_number || '',
+      r.total_days || 0, r.paid_days || 0, r.present_days || 0, r.paid_leave_days || 0, r.holiday_days || 0, r.lop_days || 0,
+      r.base_gross_salary ?? r.gross_salary ?? 0, r.overtime_pay || 0, r.reimbursement_pay || 0,
+      r.pf_employee || 0, r.esi_employee || 0, r.pt_tax || 0, r.tds_tax || 0,
+      r.lop_deduction || 0, r.loan_deduction || 0, r.total_deductions || 0, r.net_salary || 0,
+      r.status || '', r.paid_on || ''
+    ]);
+    triggerCsvDownload(`Payroll_Register_${selectedYear}_${String(selectedMonth).padStart(2, '0')}.csv`, headers, rows);
+    toast.success(_t('Payroll Register exported.'));
+  };
+
+  const handleExportNeftAdvice = () => {
+    const payable = payrollData.filter(r => parseFloat(r.net_salary) > 0);
+    if (!payable.length) return toast.error(_t('No payable salary records to export.'));
+    const headers = [
+      'Payment Mode', 'Beneficiary Name', 'Account Number', 'IFSC Code', 'Bank Name',
+      'Amount', 'Currency', 'Emp Code', 'Email', 'Narration', 'Bank Details Status'
+    ];
+    let missingBank = 0;
+    const periodLabel = `${selectedYear}-${String(selectedMonth).padStart(2, '0')}`;
+    const rows = payable.map(r => {
+      const ok = Boolean((r.account_number || '').trim() && (r.ifsc_code || '').trim());
+      if (!ok) missingBank++;
+      return [
+        'NEFT',
+        r.employee_name || '',
+        r.account_number || '',
+        r.ifsc_code || '',
+        r.bank_name || '',
+        Number(parseFloat(r.net_salary || 0).toFixed(2)),
+        'INR',
+        r.emp_code || '',
+        r.email || '',
+        `SALARY ${periodLabel} ${r.emp_code || ''}`.trim(),
+        ok ? 'READY' : 'MISSING ACCOUNT/IFSC',
+      ];
+    });
+    triggerCsvDownload(`NEFT_Bank_Advice_${selectedYear}_${String(selectedMonth).padStart(2, '0')}.csv`, headers, rows);
+    if (missingBank > 0) {
+      toast.error(`${missingBank} employee(s) are missing Bank Account or IFSC in the exported file.`);
+    } else {
+      toast.success(_t('NEFT Bank Advice exported.'));
+    }
   };
 
   const handleMarkPaid = (id) => {
@@ -367,7 +503,10 @@ const Payroll = () => {
       esi_deduction: '',
       tax_deduction: '',
       other_deductions: '',
-      net_salary: ''
+      net_salary: '',
+      effective_date: new Date().toISOString().split('T')[0],
+      revision_type: 'Initial Setup',
+      revision_reason: ''
     });
     setShowStructureModal(true);
     runSimulation(defaultAnnual, Math.round(defaultAnnual / 12), defaultTpl?.id);
@@ -499,7 +638,10 @@ const Payroll = () => {
       esi_deduction: s.esi_deduction || '',
       tax_deduction: s.tax_deduction || '',
       other_deductions: s.other_deductions || '',
-      net_salary: s.net_salary || ''
+      net_salary: s.net_salary || '',
+      effective_date: new Date().toISOString().split('T')[0],
+      revision_type: 'Appraisal',
+      revision_reason: ''
     });
     setShowStructureModal(true);
 
@@ -689,6 +831,7 @@ const Payroll = () => {
   const totalGross = useMemo(() => filteredPayroll.reduce((acc, curr) => acc + parseFloat(curr.gross_salary || 0), 0), [filteredPayroll]);
   const totalOvertime = useMemo(() => filteredPayroll.reduce((acc, curr) => acc + parseFloat(curr.overtime_pay || 0), 0), [filteredPayroll]);
   const totalDeductions = useMemo(() => filteredPayroll.reduce((acc, curr) => acc + parseFloat(curr.total_deductions || 0), 0), [filteredPayroll]);
+  const totalLopDeductions = useMemo(() => filteredPayroll.reduce((acc, curr) => acc + parseFloat(curr.lop_deduction || 0), 0), [filteredPayroll]);
   const totalNet = useMemo(() => filteredPayroll.reduce((acc, curr) => acc + parseFloat(curr.net_salary || 0), 0), [filteredPayroll]);
   const paidCount = useMemo(() => filteredPayroll.filter(pr => pr.status === 'Paid').length, [filteredPayroll]);
 
@@ -780,14 +923,67 @@ const Payroll = () => {
           </Button>
 
           {activeTab === 'payroll' ? (
-            isHRMSAdmin && (
+            isHRMSAdmin ? (
+              <div className="flex items-center gap-2 flex-wrap">
+                {payrollData.length > 0 && (
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={handleExportPayrollRegister}
+                      className="gap-1.5 text-xs h-9"
+                      title={_t("Export Payroll Register CSV")}
+                    >
+                      <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
+                      {_t("Register")}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={handleExportNeftAdvice}
+                      className="gap-1.5 text-xs h-9"
+                      title={_t("Export NEFT Bank Payout Advice CSV")}
+                    >
+                      <Download className="h-3.5 w-3.5 text-blue-600" />
+                      {_t("NEFT Advice")}
+                    </Button>
+                  </>
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => { setLockReason(''); setLockModalOpen(true); }}
+                  className={`gap-1.5 text-xs h-9 ${
+                    lockStatus?.is_locked
+                      ? 'border-amber-300 text-amber-700 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-300'
+                      : ''
+                  }`}
+                >
+                  {lockStatus?.is_locked ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+                  {lockStatus?.is_locked ? _t("Unlock Period") : _t("Lock Period")}
+                </Button>
+                <Button
+                  onClick={handleRunPayroll}
+                  disabled={processing || Boolean(lockStatus?.is_locked)}
+                  title={lockStatus?.is_locked ? _t("Unlock this payroll period before running payroll") : undefined}
+                  className="gap-1.5 bg-neutral-900 hover:bg-neutral-800 text-white dark:bg-neutral-100 dark:hover:bg-white dark:text-neutral-900 text-xs h-9 font-medium shadow-xs disabled:opacity-50"
+                >
+                  <Play className={`h-3.5 w-3.5 fill-current ${processing ? 'animate-spin' : ''}`} />
+                  {lockStatus?.is_locked ? _t("Period Locked") : processing ? 'Processing...' : 'Run Payroll'}
+                </Button>
+              </div>
+            ) : (
               <Button
-                onClick={handleRunPayroll}
-                disabled={processing}
-                className="gap-1.5 bg-neutral-900 hover:bg-neutral-800 text-white dark:bg-neutral-100 dark:hover:bg-white dark:text-neutral-900 text-xs h-9 font-medium shadow-xs"
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => openRevisionHistory(null, user?.first_name ? `${user.first_name} ${user.last_name || ''}`.trim() : _t("My Compensation"))}
+                className="gap-1.5 text-xs h-9"
               >
-                <Play className={`h-3.5 w-3.5 fill-current ${processing ? 'animate-spin' : ''}`} />
-                {processing ? 'Processing...' : 'Run Payroll'}
+                <History className="h-3.5 w-3.5 text-blue-600" /> {_t("Salary History")}
               </Button>
             )
           ) : (
@@ -878,10 +1074,21 @@ const Payroll = () => {
             <Sliders className="h-3.5 w-3.5" />
             {_t("Custom Structures & Formula Engine")}
           </button>
+          <button
+            onClick={() => setActiveTab('statutory')}
+            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+              activeTab === 'statutory'
+                ? 'bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900 shadow-2xs'
+                : 'text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+            }`}
+          >
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
+            {_t("Statutory & Tax (PF / ESIC / PT / TDS)")}
+          </button>
         </div>
 
-        {/* Month Selector for Payroll tab */}
-        {activeTab === 'payroll' && (
+        {/* Month Selector for Payroll & Statutory tabs */}
+        {(activeTab === 'payroll' || activeTab === 'statutory') && (
           <div className="flex items-center gap-1.5 bg-neutral-100 dark:bg-neutral-800 p-1 rounded-lg border border-neutral-200/80 dark:border-neutral-700">
             <Button variant="ghost" size="icon" onClick={prevMonth} className="h-7 w-7 text-neutral-600 dark:text-neutral-300">
               <ChevronLeft className="h-3.5 w-3.5" />
@@ -895,6 +1102,31 @@ const Payroll = () => {
           </div>
         )}
       </div>
+
+      {/* Payroll Period Lock Banner */}
+      {activeTab === 'payroll' && lockStatus?.is_locked && (
+        <div className="px-4 py-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/30 flex items-center justify-between gap-3 flex-wrap text-xs text-amber-900 dark:text-amber-200">
+          <div className="flex items-center gap-2">
+            <Lock className="h-4 w-4 text-amber-600 shrink-0" />
+            <span>
+              <strong>{_t("Payroll Period Locked")}</strong> ({monthName})
+              {lockStatus.locked_by_name ? ` • ${_t("Locked by")} ${lockStatus.locked_by_name}` : ''}
+              {lockStatus.lock_reason ? ` — "${lockStatus.lock_reason}"` : ''}
+            </span>
+          </div>
+          {isHRMSAdmin && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => { setLockReason(''); setLockModalOpen(true); }}
+              className="h-7 text-[11px] border-amber-400"
+            >
+              <Unlock className="h-3 w-3 mr-1" /> {_t("Unlock")}
+            </Button>
+          )}
+        </div>
+      )}
 
       {/* KPI Stats Strip for Monthly Payroll */}
       {activeTab === 'payroll' && isHRMSAdmin && (
@@ -940,7 +1172,11 @@ const Payroll = () => {
               <div className="text-xl font-bold text-rose-600 dark:text-rose-400 font-mono mt-2">
                 {formatCurrency(totalDeductions)}
               </div>
-              <div className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1">{_t("PF + ESI + PT + Tax Deductions")}</div>
+              <div className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1">
+                {totalLopDeductions > 0
+                  ? `${_t("Includes")} ${formatCurrency(totalLopDeductions)} ${_t("LOP/Proration")}`
+                  : _t("PF + ESI + PT + LOP + Tax")}
+              </div>
             </CardContent>
           </Card>
 
@@ -973,6 +1209,7 @@ const Payroll = () => {
                   <th className="py-3 px-3.5 w-12 text-center font-mono">#</th>
                   <th className="py-3 px-3.5">{_t("Employee")}</th>
                   <th className="py-3 px-3.5">{_t("Department")}</th>
+                  <th className="py-3 px-3.5 text-center">{_t("Paid Days / LOP")}</th>
                   <th className="py-3 px-3.5 text-right">{_t("Gross Salary")}</th>
                   <th className="py-3 px-3.5 text-right">{_t("Overtime")}</th>
                   <th className="py-3 px-3.5 text-right">{_t("Deductions")}</th>
@@ -984,7 +1221,7 @@ const Payroll = () => {
               <tbody className="divide-y divide-neutral-200/60 dark:divide-neutral-800/60 text-xs">
                 {loading ? (
                   <tr>
-                    <td colSpan={9} className="py-12 text-center text-neutral-500">
+                    <td colSpan={10} className="py-12 text-center text-neutral-500">
                       <div className="flex flex-col items-center justify-center gap-2">
                         <RefreshCw className="h-5 w-5 animate-spin text-neutral-400" />
                         <span>{_t("Loading payroll records...")}</span>
@@ -993,7 +1230,7 @@ const Payroll = () => {
                   </tr>
                 ) : filteredPayroll.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="py-12 text-center text-neutral-500">
+                    <td colSpan={10} className="py-12 text-center text-neutral-500">
                       <div className="flex flex-col items-center justify-center gap-2">
                         <FileSpreadsheet className="h-6 w-6 text-neutral-400" />
                         <span className="font-medium text-neutral-700 dark:text-neutral-300">{_t("No payroll records for")} {monthName}</span>
@@ -1033,14 +1270,44 @@ const Payroll = () => {
                         <td className="py-3 px-3.5 text-neutral-600 dark:text-neutral-400">
                           {pr.department_name || '—'}
                         </td>
+                        <td className="py-3 px-3.5 text-center font-mono text-[11px]">
+                          {Number(pr.total_days || 0) > 0 ? (
+                            <div className="flex flex-col items-center gap-0.5">
+                              <span className="font-semibold text-neutral-800 dark:text-neutral-200">
+                                {Number(pr.paid_days || 0)} / {Number(pr.total_days || 0)} {_t("d")}
+                              </span>
+                              {Number(pr.lop_days || 0) > 0 ? (
+                                <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/60">
+                                  -{Number(pr.lop_days)}d {_t("LOP")} ({formatCurrency(pr.lop_deduction)})
+                                </span>
+                              ) : (
+                                <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-sans">
+                                  {Number(pr.paid_leave_days || 0) > 0 ? `${Number(pr.paid_leave_days)}d Paid Leave` : _t("Full Cycle")}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-neutral-400">—</span>
+                          )}
+                        </td>
                         <td className="py-3 px-3.5 text-right font-mono font-medium text-neutral-800 dark:text-neutral-200">
                           {formatCurrency(pr.gross_salary)}
                         </td>
                         <td className="py-3 px-3.5 text-right font-mono text-xs">
-                          {Number(pr.overtime_pay || 0) > 0 ? (
-                            <div className="flex flex-col items-end">
-                              <span className="font-semibold text-emerald-600 dark:text-emerald-400">+{formatCurrency(pr.overtime_pay)}</span>
-                              <span className="text-[10px] text-neutral-400 font-sans">{Number(pr.overtime_hours || 0).toFixed(1)}{_t("h OT")}</span>
+                          {(Number(pr.overtime_pay || 0) > 0 || Number(pr.reimbursement_pay || 0) > 0) ? (
+                            <div className="flex flex-col items-end gap-0.5">
+                              {Number(pr.overtime_pay || 0) > 0 && (
+                                <>
+                                  <span className="font-semibold text-emerald-600 dark:text-emerald-400">+{formatCurrency(pr.overtime_pay)}</span>
+                                  <span className="text-[10px] text-neutral-400 font-sans">{Number(pr.overtime_hours || 0).toFixed(1)}{_t("h OT")}</span>
+                                </>
+                              )}
+                              {Number(pr.reimbursement_pay || 0) > 0 && (
+                                <>
+                                  <span className="font-semibold text-blue-600 dark:text-blue-400">+{formatCurrency(pr.reimbursement_pay)}</span>
+                                  <span className="text-[10px] text-neutral-400 font-sans">{_t("Reimb.")}</span>
+                                </>
+                              )}
                             </div>
                           ) : (
                             <span className="text-neutral-400">—</span>
@@ -1080,8 +1347,9 @@ const Payroll = () => {
                               <Button
                                 variant="outline"
                                 size="sm"
+                                disabled={Boolean(lockStatus?.is_locked)}
                                 onClick={() => handleMarkPaid(pr.id)}
-                                className="h-7 px-2 text-[11px] border-emerald-300 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 gap-1"
+                                className="h-7 px-2 text-[11px] border-emerald-300 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 gap-1 disabled:opacity-40"
                               >
                                 <Check className="h-3 w-3" /> {_t("Mark Paid")}
                               </Button>
@@ -1096,6 +1364,18 @@ const Payroll = () => {
             </table>
           </div>
         </Card>
+      )}
+
+      {/* STATUTORY COMPLIANCE & TAX ENGINE VIEW */}
+      {activeTab === 'statutory' && (
+        <StatutoryCompliancePanel
+          tenantId={tenantId}
+          isHRMSAdmin={isHRMSAdmin}
+          selectedMonth={selectedMonth}
+          selectedYear={selectedYear}
+          toast={toast}
+          _t={_t}
+        />
       )}
 
       {/* CUSTOM SALARY STRUCTURE & FORMULA ENGINE VIEW */}
@@ -1213,6 +1493,15 @@ const Payroll = () => {
                                 title={_t("Assign this exact salary structure to other employees in 1 click")}
                               >
                                 <Copy className="h-3 w-3 mr-1" /> {_t("Assign")}
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => openRevisionHistory(s.employee_id, s.employee_name)}
+                                className="h-7 px-2 text-[11px] text-purple-700 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-950/40"
+                                title={_t("View Salary Revision & Appraisal History")}
+                              >
+                                <History className="h-3 w-3 mr-1" /> {_t("History")}
                               </Button>
                             </div>
                           </td>
@@ -1604,6 +1893,40 @@ const Payroll = () => {
                 </div>
               );
             })()}
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 text-xs">
+              <div>
+                <label className="text-[11px] font-medium text-neutral-600 dark:text-neutral-400">{_t("Effective Date")}</label>
+                <Input
+                  type="date"
+                  value={structureForm.effective_date || ''}
+                  onChange={e => setStructureForm({ ...structureForm, effective_date: e.target.value })}
+                  className="h-8 text-xs"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-medium text-neutral-600 dark:text-neutral-400">{_t("Revision Type")}</label>
+                <Select
+                  value={structureForm.revision_type || ''}
+                  onChange={e => setStructureForm({ ...structureForm, revision_type: e.target.value })}
+                  className="h-8 text-xs"
+                >
+                  <option value="Appraisal">{_t("Appraisal / Increment")}</option>
+                  <option value="Promotion">{_t("Promotion")}</option>
+                  <option value="Initial Setup">{_t("Initial Setup")}</option>
+                  <option value="Correction">{_t("Correction / Adjustment")}</option>
+                </Select>
+              </div>
+              <div>
+                <label className="text-[11px] font-medium text-neutral-600 dark:text-neutral-400">{_t("Revision Note / Reason")}</label>
+                <Input
+                  value={structureForm.revision_reason || ''}
+                  onChange={e => setStructureForm({ ...structureForm, revision_reason: e.target.value })}
+                  placeholder={_t("e.g., Annual FY26 hike")}
+                  className="h-8 text-xs"
+                />
+              </div>
+            </div>
           </div>
 
           <DialogFooter className="pt-2">
@@ -1978,6 +2301,37 @@ const Payroll = () => {
             </div>
 
             {/* Dynamic Earnings & Deductions Tables */}
+            {Number(selectedPayslip.total_days || 0) > 0 && (
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 p-2.5 rounded-lg bg-white dark:bg-neutral-900/60 border border-neutral-200/80 dark:border-neutral-800/80 text-center">
+                <div>
+                  <span className="text-[10px] text-neutral-500 uppercase block">{_t("Month Days")}</span>
+                  <span className="font-mono font-bold text-neutral-800 dark:text-neutral-200">{Number(selectedPayslip.total_days)}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-neutral-500 uppercase block">{_t("Paid Days")}</span>
+                  <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">{Number(selectedPayslip.paid_days || 0)}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-neutral-500 uppercase block">{_t("Present")}</span>
+                  <span className="font-mono font-semibold text-neutral-800 dark:text-neutral-200">{Number(selectedPayslip.present_days || 0)}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-neutral-500 uppercase block">{_t("Paid Leave")}</span>
+                  <span className="font-mono font-semibold text-sky-600 dark:text-sky-400">{Number(selectedPayslip.paid_leave_days || 0)}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-neutral-500 uppercase block">{_t("Holidays/Off")}</span>
+                  <span className="font-mono font-semibold text-neutral-700 dark:text-neutral-300">{Number(selectedPayslip.holiday_days || 0)}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-neutral-500 uppercase block">{_t("LOP Days")}</span>
+                  <span className={`font-mono font-bold ${Number(selectedPayslip.lop_days || 0) > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-neutral-500'}`}>
+                    {Number(selectedPayslip.lop_days || 0)}
+                  </span>
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {/* Earnings Side */}
               <div className="rounded-lg border border-neutral-200/80 dark:border-neutral-800 overflow-hidden bg-white dark:bg-neutral-900/30">
@@ -2278,6 +2632,167 @@ const Payroll = () => {
               </Button>
             </DialogFooter>
           </form>
+        </Dialog>
+      )}
+
+      {/* RUN PAYROLL OPTIONS MODAL (WITH LOP & ATTENDANCE RULES) */}
+      <Dialog open={showRunModal} onClose={() => setShowRunModal(false)} maxWidth="max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Play className="h-4 w-4 text-emerald-500" />
+            {_t("Run Payroll for")} {monthName}
+          </DialogTitle>
+          <DialogDescription>
+            {_t("Calculates monthly salaries using structured CTC packages, approved overtime, company holidays, approved leaves, joining/exit proration, and Loss of Pay (LOP).")}
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-3 text-xs">
+          {payrollData.length > 0 && (
+            <div className="p-3 rounded-lg border border-sky-200 dark:border-sky-800/60 bg-sky-50/70 dark:bg-sky-950/30 text-sky-900 dark:text-sky-200">
+              {payrollData.filter(r => r.status === 'Paid').length > 0 ? (
+                <>
+                  <strong>{payrollData.filter(r => r.status === 'Paid').length}</strong> {_t("already-Paid slip(s) will be preserved unchanged.")}{' '}
+                  <strong>{payrollData.filter(r => r.status !== 'Paid').length}</strong> {_t("unpaid/pending record(s) and newly configured staff will be calculated.")}
+                </>
+              ) : (
+                <>
+                  <strong>{payrollData.length}</strong> {_t("existing unpaid record(s) and any newly configured staff will be recalculated.")}
+                </>
+              )}
+            </div>
+          )}
+
+          <label className="flex items-start gap-2.5 p-3 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50/60 dark:bg-neutral-900/40 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={strictAttendanceMode}
+              onChange={e => setStrictAttendanceMode(e.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded border-neutral-300"
+            />
+            <div>
+              <div className="font-semibold text-neutral-900 dark:text-neutral-100">
+                {_t("Strict Attendance Mode (Treat unmarked working days as LOP)")}
+              </div>
+              <div className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-0.5">
+                {_t("When unchecked, only marked Absent, Half-Day, Approved Unpaid Leave, and mid-month joining/exit days deduct salary. When checked, any past working day without a Present/Late punch or Holiday/Approved Paid Leave counts as Absent.")}
+              </div>
+            </div>
+          </label>
+        </div>
+
+        <DialogFooter className="pt-3 border-t border-neutral-200 dark:border-neutral-800">
+          <Button type="button" variant="outline" size="sm" onClick={() => setShowRunModal(false)}>
+            {_t("Cancel")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={processing}
+            onClick={() => executeRunPayroll(strictAttendanceMode)}
+            className="gap-1.5 bg-neutral-900 hover:bg-neutral-800 text-white dark:bg-white dark:text-neutral-900 font-semibold"
+          >
+            <Play className={`h-3.5 w-3.5 fill-current ${processing ? 'animate-spin' : ''}`} />
+            {processing ? _t("Processing...") : _t("Process Payroll")}
+          </Button>
+        </DialogFooter>
+      </Dialog>
+
+      {/* LOCK / UNLOCK PAYROLL PERIOD MODAL */}
+      {lockModalOpen && (
+        <Dialog open={lockModalOpen} onClose={() => setLockModalOpen(false)} maxWidth="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              {lockStatus?.is_locked ? <Unlock className="h-4 w-4 text-amber-600" /> : <Lock className="h-4 w-4 text-blue-600" />}
+              {lockStatus?.is_locked ? _t("Unlock Payroll Period") : _t("Lock Payroll Period")} ({monthName})
+            </DialogTitle>
+            <DialogDescription>
+              {lockStatus?.is_locked
+                ? _t("Unlocking allows re-running payroll or modifying payment status for this month.")
+                : _t("Locking freezes all payslips and prevents accidental recalculation or payment changes until unlocked.")}
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleTogglePayrollLock} className="space-y-3 pt-2 text-xs">
+            <div>
+              <label className="font-medium text-neutral-700 dark:text-neutral-300">
+                {lockStatus?.is_locked ? _t("Unlock Reason (audit trail)") : _t("Freeze Note (optional)")}
+              </label>
+              <Input
+                value={lockReason}
+                onChange={e => setLockReason(e.target.value)}
+                placeholder={lockStatus?.is_locked ? _t("e.g., Arrear adjustment required") : _t("e.g., Finalized & submitted to bank")}
+              />
+            </div>
+            <DialogFooter className="pt-2">
+              <Button type="button" variant="outline" size="sm" onClick={() => setLockModalOpen(false)}>{_t("Cancel")}</Button>
+              <Button type="submit" size="sm" disabled={togglingLock} className={lockStatus?.is_locked ? 'bg-amber-600 text-white' : 'bg-blue-600 text-white'}>
+                {togglingLock ? _t("Updating...") : lockStatus?.is_locked ? _t("Confirm Unlock") : _t("Confirm Lock")}
+              </Button>
+            </DialogFooter>
+          </form>
+        </Dialog>
+      )}
+
+      {/* SALARY REVISION HISTORY MODAL */}
+      {revisionModal && (
+        <Dialog open={Boolean(revisionModal)} onClose={() => setRevisionModal(null)} maxWidth="max-w-xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <History className="h-4 w-4 text-purple-600" />
+              {revisionModal.employee_name} — {_t("Salary Revision History")}
+            </DialogTitle>
+            <DialogDescription>
+              {_t("Chronological timeline of appraisals, promotions, CTC changes, and structure assignments.")}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="pt-2 max-h-[60vh] overflow-y-auto space-y-2.5 text-xs">
+            {revisionModal.loading ? (
+              <div className="py-10 text-center text-neutral-500">{_t("Loading revision timeline...")}</div>
+            ) : revisionModal.rows.length === 0 ? (
+              <div className="py-10 text-center text-neutral-500">
+                {_t("No salary revisions logged yet. Future CTC edits will be tracked automatically here.")}
+              </div>
+            ) : (
+              revisionModal.rows.map(rev => {
+                const pct = parseFloat(rev.increment_percent || 0);
+                const diff = parseFloat(rev.increment_amount || 0);
+                return (
+                  <div key={rev.id} className="p-3 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-900/60 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2">
+                        <Badge variant="outline" className="text-[10px] font-semibold">{rev.revision_type}</Badge>
+                        <span className="font-mono text-[11px] text-neutral-500">{rev.effective_date}</span>
+                      </div>
+                      {Number(rev.previous_ctc_annual) > 0 && (
+                        <Badge
+                          variant="outline"
+                          className={`text-[10px] font-mono ${diff >= 0 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'}`}
+                        >
+                          {diff >= 0 ? '+' : ''}{pct.toFixed(1)}% ({diff >= 0 ? '+' : ''}{formatCurrency(diff)}/yr)
+                        </Badge>
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between font-mono text-xs">
+                      <span className="text-neutral-500">
+                        {Number(rev.previous_ctc_annual) > 0 ? `${_t("Prev CTC:")} ${formatCurrency(rev.previous_ctc_annual)}` : _t("Initial Package")}
+                      </span>
+                      <span className="font-bold text-neutral-900 dark:text-neutral-100">
+                        {_t("New CTC:")} {formatCurrency(rev.new_ctc_annual)} ({formatCurrency(rev.new_monthly_net)}/mo net)
+                      </span>
+                    </div>
+                    {rev.reason && (
+                      <div className="text-[11px] text-neutral-600 dark:text-neutral-400">
+                        {rev.reason} {rev.revised_by_name ? `• by ${rev.revised_by_name}` : ''}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+          <DialogFooter className="pt-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setRevisionModal(null)}>{_t("Close")}</Button>
+          </DialogFooter>
         </Dialog>
       )}
     </div>

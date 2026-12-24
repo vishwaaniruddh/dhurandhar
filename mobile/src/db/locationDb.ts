@@ -26,6 +26,8 @@ export interface QueuedPointInput {
 export interface StoredLocationPointRow extends QueuedPointInput {
   id: number;
   user_id: number;
+  sync_status: 'not_sync' | 'sync';
+  synced_at?: number | null;
   attempts: number;
   created_at: number;
 }
@@ -90,6 +92,8 @@ async function initDb(): Promise<SQLite.SQLiteDatabase | null> {
         permission_mode TEXT NOT NULL,
         captured_at TEXT NOT NULL,
         ts_ms INTEGER NOT NULL,
+        sync_status TEXT NOT NULL DEFAULT 'not_sync',
+        synced_at INTEGER,
         attempts INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL
       );
@@ -112,6 +116,20 @@ async function initDb(): Promise<SQLite.SQLiteDatabase | null> {
         v TEXT NOT NULL
       );
     `);
+    // Upgrade existing SQLite installs with sync_status / synced_at columns if missing
+    try {
+      const cols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(location_points_queue)');
+      const names = new Set((cols || []).map((c) => c.name));
+      if (!names.has('sync_status')) {
+        await db.execAsync("ALTER TABLE location_points_queue ADD COLUMN sync_status TEXT NOT NULL DEFAULT 'not_sync'");
+      }
+      if (!names.has('synced_at')) {
+        await db.execAsync('ALTER TABLE location_points_queue ADD COLUMN synced_at INTEGER');
+      }
+      await db.execAsync('CREATE INDEX IF NOT EXISTS idx_lpq_user_sync_ts ON location_points_queue (user_id, sync_status, ts_ms, id)');
+    } catch {
+      // ignore if already upgraded
+    }
     return db;
   } catch {
     return null;
@@ -166,7 +184,20 @@ async function _getPendingPointCountLocked(db: SQLite.SQLiteDatabase | null, use
   if (!db || userId <= 0) return 0;
   try {
     const row = await db.getFirstAsync<{ cnt: number }>(
-      'SELECT COUNT(*) AS cnt FROM location_points_queue WHERE user_id = ?',
+      "SELECT COUNT(*) AS cnt FROM location_points_queue WHERE user_id = ? AND sync_status = 'not_sync'",
+      [userId]
+    );
+    return Number(row?.cnt || 0);
+  } catch {
+    return 0;
+  }
+}
+
+async function _getSyncedPointCountLocked(db: SQLite.SQLiteDatabase | null, userId: number): Promise<number> {
+  if (!db || userId <= 0) return 0;
+  try {
+    const row = await db.getFirstAsync<{ cnt: number }>(
+      "SELECT COUNT(*) AS cnt FROM location_points_queue WHERE user_id = ? AND sync_status = 'sync'",
       [userId]
     );
     return Number(row?.cnt || 0);
@@ -192,8 +223,8 @@ async function _enqueueLocationPointsLocked(
           `INSERT INTO location_points_queue (
             user_id, latitude, longitude, accuracy, altitude, speed, heading,
             address, source, request_id, app_state, device_os, permission_mode,
-            captured_at, ts_ms, attempts, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+            captured_at, ts_ms, sync_status, synced_at, attempts, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'not_sync', NULL, 0, ?)`,
           [
             userId,
             p.latitude,
@@ -215,11 +246,11 @@ async function _enqueueLocationPointsLocked(
         );
       }
 
-      // Cap offline table cleanly without dropping newest travel fixes
+      // Keep pending not_sync rows bounded without touching recently synced audit logs
       await db.runAsync(
         `DELETE FROM location_points_queue
-         WHERE user_id = ? AND id NOT IN (
-           SELECT id FROM location_points_queue WHERE user_id = ? ORDER BY ts_ms DESC, id DESC LIMIT ?
+         WHERE user_id = ? AND sync_status = 'not_sync' AND id NOT IN (
+           SELECT id FROM location_points_queue WHERE user_id = ? AND sync_status = 'not_sync' ORDER BY ts_ms DESC, id DESC LIMIT ?
          )`,
         [userId, userId, MAX_QUEUED_POINTS]
       );
@@ -232,8 +263,8 @@ async function _enqueueLocationPointsLocked(
           `INSERT INTO location_points_queue (
             user_id, latitude, longitude, accuracy, altitude, speed, heading,
             address, source, request_id, app_state, device_os, permission_mode,
-            captured_at, ts_ms, attempts, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+            captured_at, ts_ms, sync_status, synced_at, attempts, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'not_sync', NULL, 0, ?)`,
           [
             userId,
             p.latitude,
@@ -364,13 +395,24 @@ export async function getPendingPointCount(userId: number): Promise<number> {
   });
 }
 
+export async function getQueueStatusCounts(userId: number): Promise<{ notSyncedCount: number; syncedCount: number }> {
+  return withDbLock(async () => {
+    const db = await ensureDbLocked();
+    const [notSyncedCount, syncedCount] = await Promise.all([
+      _getPendingPointCountLocked(db, userId),
+      _getSyncedPointCountLocked(db, userId),
+    ]);
+    return { notSyncedCount, syncedCount };
+  });
+}
+
 export async function getPendingPointBatch(userId: number, limit = 100): Promise<StoredLocationPointRow[]> {
   return withDbLock(async () => {
     const db = await ensureDbLocked();
     if (!db || userId <= 0) return [];
     try {
       return await db.getAllAsync<StoredLocationPointRow>(
-        'SELECT * FROM location_points_queue WHERE user_id = ? ORDER BY ts_ms ASC, id ASC LIMIT ?',
+        "SELECT * FROM location_points_queue WHERE user_id = ? AND sync_status = 'not_sync' ORDER BY ts_ms ASC, id ASC LIMIT ?",
         [userId, limit]
       );
     } catch {
@@ -394,17 +436,31 @@ export async function getPendingEventBatch(userId: number, limit = 50): Promise<
   });
 }
 
-export async function deleteSyncedPoints(ids: number[]): Promise<void> {
+export async function markPointsSynced(ids: number[]): Promise<void> {
   await withDbLock(async () => {
     const db = await ensureDbLocked();
     if (!db || ids.length === 0) return;
     try {
+      const now = Date.now();
       const placeholders = ids.map(() => '?').join(',');
-      await db.runAsync(`DELETE FROM location_points_queue WHERE id IN (${placeholders})`, ids);
+      await db.runAsync(
+        `UPDATE location_points_queue SET sync_status = 'sync', synced_at = ? WHERE id IN (${placeholders})`,
+        [now, ...ids]
+      );
+      // Prune synced audit rows older than 7 days so SQLite stays compact
+      const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
+      await db.runAsync(
+        "DELETE FROM location_points_queue WHERE sync_status = 'sync' AND (synced_at IS NOT NULL AND synced_at < ?)",
+        [sevenDaysAgo]
+      );
     } catch {
-      // ignore delete failure
+      // ignore update failure
     }
   });
+}
+
+export async function deleteSyncedPoints(ids: number[]): Promise<void> {
+  return markPointsSynced(ids);
 }
 
 export async function deleteSyncedEvents(ids: number[]): Promise<void> {
