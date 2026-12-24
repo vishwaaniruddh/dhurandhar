@@ -43,6 +43,13 @@ export interface WorkUpdateStatus {
   next_due_at: string | null;
   today_count: number;
   last_update: any | null;
+  effective_shift?: {
+    shift_id?: number | null;
+    shift_name?: string;
+    shift_start?: string;
+    shift_end?: string;
+    weekly_offs?: string;
+  } | null;
   settings: WorkUpdateSettings;
   server_time?: string;
   notification_emitted?: boolean;

@@ -1,5 +1,8 @@
 <?php
 // HRMS Work Updates Helper - Schema, Policy Evaluation & Overdue Notification Engine
+if (file_exists(__DIR__ . '/shifts_helper.php')) {
+    require_once __DIR__ . '/shifts_helper.php';
+}
 
 if (!function_exists('ensureWorkUpdatesSchema')) {
     /**
@@ -456,8 +459,24 @@ if (!function_exists('computeUserWorkUpdateStatus')) {
             $lastRow['media_url'] = $lastRow['media_path'];
         }
 
-        $window = isWithinWorkUpdateWindow($settings, $nowTs);
         $dayCtx = getUserWorkDayAttendanceContext($pdo, $tid, $uid, $todayDate);
+        $empShift = null;
+        $effectiveWindowSettings = $settings;
+        if (!empty($dayCtx['employee_id']) && function_exists('getEmployeeEffectiveShiftForDate')) {
+            ensureHrmsShiftsSchema($pdo);
+            $empShift = getEmployeeEffectiveShiftForDate($pdo, $tid, intval($dayCtx['employee_id']), $todayDate, [
+                'shift_start' => ($settings['work_start_time'] ?: '09:30') . ':00',
+                'shift_end' => ($settings['work_end_time'] ?: '18:30') . ':00',
+            ]);
+            if (!empty($empShift['shift_id'])) {
+                $effectiveWindowSettings['work_start_time'] = substr((string)$empShift['shift_start'], 0, 5);
+                $effectiveWindowSettings['work_end_time'] = substr((string)$empShift['shift_end'], 0, 5);
+                $offs = array_filter(array_map('trim', explode(',', (string)($empShift['weekly_offs'] ?? 'Sun'))));
+                $allWeekDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+                $effectiveWindowSettings['working_days'] = implode(',', array_values(array_diff($allWeekDays, $offs)));
+            }
+        }
+        $window = isWithinWorkUpdateWindow($effectiveWindowSettings, $nowTs);
         $requireClockin = !array_key_exists('require_clockin', $settings) || !empty($settings['require_clockin']);
         $skipOnLeaveHoliday = !array_key_exists('skip_on_leave_holiday', $settings) || !empty($settings['skip_on_leave_holiday']);
 
@@ -545,6 +564,7 @@ if (!function_exists('computeUserWorkUpdateStatus')) {
             'next_due_at' => $nextDueAt,
             'today_count' => $todayCount,
             'last_update' => $lastRow,
+            'effective_shift' => $empShift,
             'settings' => $settings,
             'server_time' => date('Y-m-d H:i:s', $nowTs),
             'notification_emitted' => $notificationEmitted,

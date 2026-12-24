@@ -1,6 +1,6 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { apiBaseUrl } from '../../../utils/env.js';
-import { Clock, Plus, RefreshCw, Trash2, Users, Edit3, Moon, Sun, CalendarCheck } from 'lucide-react';
+import { Clock, Plus, RefreshCw, Trash2, Users, Edit3, Moon, Sun, CalendarCheck, ChevronLeft, ChevronRight, Search, CalendarDays } from 'lucide-react';
 import { Card, CardContent } from '../../../components/ui/card';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
@@ -9,11 +9,31 @@ import { Select } from '../../../components/ui/select';
 import { Dialog, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '../../../components/ui/dialog';
 
 const DAYS = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+function getMondayYmd(baseDate = new Date()) {
+  const d = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate());
+  const day = d.getDay(); // 0=Sun..6=Sat
+  const diff = day === 0 ? -6 : 1 - day;
+  d.setDate(d.getDate() + diff);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function addDaysYmd(ymd, delta) {
+  const [y, m, d] = String(ymd).split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, (d || 1) + delta);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
+}
 
 export default function ShiftRosterView({ tenantId, isHRMSAdmin, employees = [], toast, _t }) {
   const [shifts, setShifts] = useState([]);
   const [rosters, setRosters] = useState([]);
   const [myShift, setMyShift] = useState(null);
+  const [weekStart, setWeekStart] = useState(() => getMondayYmd());
+  const [weeklyMatrix, setWeeklyMatrix] = useState({ week_start: '', week_end: '', days: [], rows: [] });
+  const [searchTerm, setSearchTerm] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -39,6 +59,7 @@ export default function ShiftRosterView({ tenantId, isHRMSAdmin, employees = [],
     effective_from: new Date().toISOString().split('T')[0],
     effective_to: '',
     day_of_week: '',
+    selected_days: [],
     notes: '',
   });
 
@@ -48,15 +69,17 @@ export default function ShiftRosterView({ tenantId, isHRMSAdmin, employees = [],
       fetch(`${apiBaseUrl}/hrms/shifts?tenant_id=${tenantId}`).then(r => r.json()),
       fetch(`${apiBaseUrl}/hrms/shifts?action=rosters&tenant_id=${tenantId}`).then(r => r.json()),
       fetch(`${apiBaseUrl}/hrms/shifts?action=my_shift&tenant_id=${tenantId}`).then(r => r.json()),
+      fetch(`${apiBaseUrl}/hrms/shifts?action=weekly_matrix&week_start=${encodeURIComponent(weekStart)}&tenant_id=${tenantId}`).then(r => r.json()),
     ])
-      .then(([sRes, rRes, mRes]) => {
+      .then(([sRes, rRes, mRes, wRes]) => {
         if (sRes?.success) setShifts(sRes.data || []);
         if (rRes?.success) setRosters(rRes.data || []);
         if (mRes?.success) setMyShift(mRes.data || null);
+        if (wRes?.success && wRes.data) setWeeklyMatrix(wRes.data);
       })
       .catch(() => toast.error(_t('Unable to load shifts & rosters.')))
       .finally(() => setLoading(false));
-  }, [tenantId, toast, _t]);
+  }, [tenantId, weekStart, toast, _t]);
 
   useEffect(() => {
     loadData();
@@ -131,16 +154,56 @@ export default function ShiftRosterView({ tenantId, isHRMSAdmin, employees = [],
       });
   };
 
+  const filteredMatrixRows = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    const rows = weeklyMatrix?.rows || [];
+    if (!q) return rows;
+    return rows.filter((r) =>
+      String(r.full_name || '').toLowerCase().includes(q) ||
+      String(r.emp_code || '').toLowerCase().includes(q) ||
+      String(r.department_name || '').toLowerCase().includes(q)
+    );
+  }, [weeklyMatrix, searchTerm]);
+
+  const openQuickAssignCell = (row, cell) => {
+    if (!isHRMSAdmin || shifts.length === 0) return;
+    setRosterForm({
+      shift_id: cell?.shift_id ? String(cell.shift_id) : (shifts[0]?.id ? String(shifts[0].id) : ''),
+      employee_ids: [Number(row.employee_id)],
+      effective_from: cell?.date || weekStart,
+      effective_to: '',
+      day_of_week: cell?.day_of_week || '',
+      selected_days: cell?.day_of_week ? [cell.day_of_week] : [],
+      notes: '',
+    });
+    setRosterModal(true);
+  };
+
   const handleAssignRoster = (e) => {
     e.preventDefault();
     if (!rosterForm.shift_id || rosterForm.employee_ids.length === 0) {
       return toast.error(_t('Select a shift and at least one employee.'));
     }
     setSaving(true);
-    fetch(`${apiBaseUrl}/hrms/shifts?action=assign_roster&tenant_id=${tenantId}`, {
+    const hasMultiDays = Array.isArray(rosterForm.selected_days) && rosterForm.selected_days.length > 0;
+    const endpoint = hasMultiDays
+      ? `${apiBaseUrl}/hrms/shifts?action=bulk_assign_week&tenant_id=${tenantId}`
+      : `${apiBaseUrl}/hrms/shifts?action=assign_roster&tenant_id=${tenantId}`;
+    const payload = hasMultiDays
+      ? {
+          tenant_id: tenantId,
+          shift_id: rosterForm.shift_id,
+          employee_ids: rosterForm.employee_ids,
+          effective_from: rosterForm.effective_from,
+          effective_to: rosterForm.effective_to || null,
+          days: rosterForm.selected_days,
+          notes: rosterForm.notes || null,
+        }
+      : { ...rosterForm, tenant_id: tenantId };
+    fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...rosterForm, tenant_id: tenantId }),
+      body: JSON.stringify(payload),
     })
       .then(r => r.json())
       .then(res => {
@@ -213,7 +276,7 @@ export default function ShiftRosterView({ tenantId, isHRMSAdmin, employees = [],
         </div>
         {isHRMSAdmin && (
           <div className="flex items-center gap-2">
-            <Button size="sm" variant="outline" onClick={() => { setRosterForm(f => ({ ...f, shift_id: shifts[0]?.id ? String(shifts[0].id) : '', employee_ids: [] })); setRosterModal(true); }} disabled={shifts.length === 0}>
+            <Button size="sm" variant="outline" onClick={() => { setRosterForm({ shift_id: shifts[0]?.id ? String(shifts[0].id) : '', employee_ids: [], effective_from: new Date().toISOString().split('T')[0], effective_to: '', day_of_week: '', selected_days: [], notes: '' }); setRosterModal(true); }} disabled={shifts.length === 0}>
               <Users className="h-3.5 w-3.5 mr-1.5" /> {_t('Assign Roster')}
             </Button>
             <Button size="sm" onClick={openCreateShift}>
@@ -265,6 +328,105 @@ export default function ShiftRosterView({ tenantId, isHRMSAdmin, employees = [],
           ))
         )}
       </div>
+
+      {/* Weekly Employee Shift Matrix (Mon-Sun) */}
+      <Card className="border-neutral-200/80 dark:border-neutral-800">
+        <CardContent className="p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h4 className="text-sm font-bold flex items-center gap-2 text-neutral-900 dark:text-white">
+                <CalendarDays className="h-4 w-4 text-blue-600" /> {_t('Weekly Shift Roster Schedule')}
+              </h4>
+              <p className="text-[11px] text-neutral-500">
+                {weeklyMatrix.week_start && weeklyMatrix.week_end
+                  ? `${weeklyMatrix.week_start} → ${weeklyMatrix.week_end} · ${_t('Used for Attendance, Location Tracking & Work Updates')}`
+                  : _t('Click any cell to customize an employee shift for that day or forward.')}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="h-3.5 w-3.5 text-neutral-400 absolute left-2.5 top-2.5" />
+                <Input
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder={_t('Filter staff or dept...')}
+                  className="h-8 pl-8 text-xs w-44"
+                />
+              </div>
+              <div className="flex items-center gap-1">
+                <Button type="button" size="sm" variant="outline" className="h-8 px-2" onClick={() => setWeekStart((w) => addDaysYmd(w, -7))}>
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </Button>
+                <Button type="button" size="sm" variant="outline" className="h-8 text-xs px-2.5" onClick={() => setWeekStart(getMondayYmd())}>
+                  {_t('This Week')}
+                </Button>
+                <Button type="button" size="sm" variant="outline" className="h-8 px-2" onClick={() => setWeekStart((w) => addDaysYmd(w, 7))}>
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          {filteredMatrixRows.length === 0 ? (
+            <p className="text-xs text-neutral-500 py-6 text-center">{_t('No active employees found for this filter.')}</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse min-w-[780px]">
+                <thead className="border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-900/50 text-neutral-500">
+                  <tr>
+                    <th className="py-2 px-2.5 font-semibold sticky left-0 bg-neutral-50 dark:bg-neutral-900">{_t('Employee')}</th>
+                    {(weeklyMatrix.days || []).map((d) => (
+                      <th key={d.date} className="py-2 px-2 text-center font-semibold">{d.label}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
+                  {filteredMatrixRows.map((row) => (
+                    <tr key={row.employee_id} className="hover:bg-neutral-50/60 dark:hover:bg-neutral-800/30">
+                      <td className="py-2 px-2.5 sticky left-0 bg-white dark:bg-neutral-950">
+                        <div className="font-semibold text-neutral-900 dark:text-white">{row.full_name}</div>
+                        <div className="text-[10px] text-neutral-400">
+                          {row.emp_code}{row.department_name ? ` · ${row.department_name}` : ''}
+                        </div>
+                      </td>
+                      {(row.cells || []).map((cell) => {
+                        const isCustom = cell.source === 'roster';
+                        const isOff = cell.is_weekly_off;
+                        const pillCls = isOff
+                          ? 'bg-neutral-100 text-neutral-500 border-neutral-200 dark:bg-neutral-800 dark:text-neutral-400 dark:border-neutral-700'
+                          : isCustom
+                            ? cell.is_night_shift
+                              ? 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800'
+                              : 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800'
+                            : 'bg-white text-neutral-600 border-neutral-200 dark:bg-neutral-900 dark:text-neutral-300 dark:border-neutral-700';
+                        return (
+                          <td key={cell.date} className="py-1.5 px-1.5 text-center">
+                            <button
+                              type="button"
+                              disabled={!isHRMSAdmin || shifts.length === 0}
+                              onClick={() => openQuickAssignCell(row, cell)}
+                              className={`w-full rounded-lg border px-1.5 py-1 text-left transition ${pillCls} ${
+                                isHRMSAdmin && shifts.length > 0 ? 'cursor-pointer hover:ring-1 hover:ring-blue-400' : 'cursor-default'
+                              }`}
+                            >
+                              <div className="font-semibold text-[10.5px] truncate">
+                                {isOff ? _t('Weekly Off') : cell.shift_name}
+                              </div>
+                              <div className="font-mono text-[9.5px] opacity-80">
+                                {isOff ? cell.day_of_week : `${cell.start_time}–${cell.end_time}`}
+                              </div>
+                            </button>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       {/* Employee Roster Table */}
       <Card>
@@ -348,8 +510,28 @@ export default function ShiftRosterView({ tenantId, isHRMSAdmin, employees = [],
               <Input type="number" step="0.5" min="2" value={shiftForm.full_day_hours} onChange={e => setShiftForm(f => ({ ...f, full_day_hours: Number(e.target.value) || 8 }))} />
             </div>
             <div>
-              <label className="text-xs font-medium">{_t('Weekly Offs')}</label>
-              <Input value={shiftForm.weekly_offs} onChange={e => setShiftForm(f => ({ ...f, weekly_offs: e.target.value }))} placeholder="Sun or Sat,Sun" />
+              <label className="text-xs font-medium block mb-1">{_t('Weekly Offs')}</label>
+              <div className="flex flex-wrap gap-1 pt-0.5">
+                {WEEKDAYS.map((d) => {
+                  const list = String(shiftForm.weekly_offs || '').split(',').map(x => x.trim()).filter(Boolean);
+                  const active = list.includes(d);
+                  return (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => {
+                        const next = active ? list.filter(x => x !== d) : [...list, d];
+                        setShiftForm(f => ({ ...f, weekly_offs: next.join(',') }));
+                      }}
+                      className={`px-2 py-1 rounded text-[10.5px] font-semibold border cursor-pointer ${
+                        active ? 'bg-neutral-900 text-white border-neutral-900 dark:bg-white dark:text-neutral-900' : 'bg-white text-neutral-600 border-neutral-200 dark:bg-neutral-900 dark:text-neutral-300 dark:border-neutral-700'
+                      }`}
+                    >
+                      {d}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
           <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
@@ -380,21 +562,59 @@ export default function ShiftRosterView({ tenantId, isHRMSAdmin, employees = [],
                 ))}
               </Select>
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="text-xs font-medium">{_t('From Date *')}</label>
                 <Input type="date" value={rosterForm.effective_from} onChange={e => setRosterForm(f => ({ ...f, effective_from: e.target.value }))} required />
               </div>
               <div>
-                <label className="text-xs font-medium">{_t('To Date')}</label>
+                <label className="text-xs font-medium">{_t('To Date (Optional)')}</label>
                 <Input type="date" value={rosterForm.effective_to} onChange={e => setRosterForm(f => ({ ...f, effective_to: e.target.value }))} />
               </div>
-              <div>
-                <label className="text-xs font-medium">{_t('Weekday Rule')}</label>
-                <Select value={rosterForm.day_of_week} onChange={e => setRosterForm(f => ({ ...f, day_of_week: e.target.value }))}>
-                  {DAYS.map(d => <option key={d || 'all'} value={d}>{d || 'All Days'}</option>)}
-                </Select>
+            </div>
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-medium">{_t('Apply To Weekdays')}</label>
+                <button
+                  type="button"
+                  onClick={() => setRosterForm(f => ({ ...f, day_of_week: '', selected_days: [] }))}
+                  className="text-[11px] font-semibold text-blue-600 hover:underline cursor-pointer"
+                >
+                  {(rosterForm.selected_days || []).length === 0 ? _t('All Days Active') : _t('Reset to All Days')}
+                </button>
               </div>
+              <div className="flex flex-wrap gap-1.5">
+                {WEEKDAYS.map((d) => {
+                  const sel = rosterForm.selected_days || [];
+                  const active = sel.includes(d);
+                  return (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => {
+                        const next = active ? sel.filter(x => x !== d) : [...sel, d];
+                        setRosterForm(f => ({
+                          ...f,
+                          selected_days: next,
+                          day_of_week: next.length === 1 ? next[0] : '',
+                        }));
+                      }}
+                      className={`px-2.5 py-1 rounded-md text-xs font-semibold border cursor-pointer ${
+                        active
+                          ? 'bg-blue-600 text-white border-blue-600'
+                          : 'bg-white text-neutral-600 border-neutral-200 hover:bg-neutral-50 dark:bg-neutral-900 dark:text-neutral-300 dark:border-neutral-700'
+                      }`}
+                    >
+                      {d}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[10.5px] text-neutral-400 mt-1">
+                {(rosterForm.selected_days || []).length === 0
+                  ? _t('Applies every day unless overridden by shift weekly off.')
+                  : `${_t('Applies specifically on')}: ${(rosterForm.selected_days || []).join(', ')}`}
+              </p>
             </div>
             <div>
               <label className="text-xs font-medium">{_t('Employees')} ({rosterForm.employee_ids.length} selected)</label>

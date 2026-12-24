@@ -52,6 +52,8 @@ export interface WorkingHoursStatusMeta {
   window_start?: string;
   window_end?: string;
   working_days?: string;
+  shift_id?: number | null;
+  shift_name?: string | null;
   server_time?: string;
 }
 
@@ -65,13 +67,15 @@ export function evaluateClientWorkingHours(
 
   const todayYmd = getLocalYmd(now);
   const srvStatus = cfg.working_hours_status;
-  if (srvStatus && srvStatus.server_time && srvStatus.server_time.slice(0, 10) === todayYmd) {
+  const hasFreshSrvStatus = Boolean(srvStatus && srvStatus.server_time && srvStatus.server_time.slice(0, 10) === todayYmd);
+  if (hasFreshSrvStatus && srvStatus) {
     if (srvStatus.reason === 'on_leave' || srvStatus.reason === 'holiday' || srvStatus.reason === 'clocked_out') {
       return { allowed: false, reason: srvStatus.reason };
     }
   }
 
-  const daysRaw = (cfg.working_days || 'Mon,Tue,Wed,Thu,Fri,Sat')
+  const effWorkingDays = (hasFreshSrvStatus && srvStatus?.working_days) || cfg.working_days || 'Mon,Tue,Wed,Thu,Fri,Sat';
+  const daysRaw = effWorkingDays
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
@@ -80,8 +84,8 @@ export function evaluateClientWorkingHours(
     return { allowed: false, reason: 'non_working_day' };
   }
 
-  const startMin = parseHmToMinutes(cfg.working_hours_start, 9 * 60 + 30);
-  const endMin = parseHmToMinutes(cfg.working_hours_end, 18 * 60 + 30);
+  const startMin = parseHmToMinutes((hasFreshSrvStatus && srvStatus?.window_start) || cfg.working_hours_start, 9 * 60 + 30);
+  const endMin = parseHmToMinutes((hasFreshSrvStatus && srvStatus?.window_end) || cfg.working_hours_end, 18 * 60 + 30);
   const nowMin = now.getHours() * 60 + now.getMinutes();
 
   if (endMin > startMin) {
@@ -694,6 +698,9 @@ export const LocationTrackingProvider: React.FC<{ children: React.ReactNode }> =
       (prev.working_hours_end ?? '18:30') === (cfg.working_hours_end ?? '18:30') &&
       (prev.working_days ?? 'Mon,Tue,Wed,Thu,Fri,Sat') === (cfg.working_days ?? 'Mon,Tue,Wed,Thu,Fri,Sat') &&
       (prev.working_hours_status?.reason ?? 'ok') === (cfg.working_hours_status?.reason ?? 'ok') &&
+      (prev.working_hours_status?.window_start ?? '') === (cfg.working_hours_status?.window_start ?? '') &&
+      (prev.working_hours_status?.window_end ?? '') === (cfg.working_hours_status?.window_end ?? '') &&
+      (prev.working_hours_status?.working_days ?? '') === (cfg.working_hours_status?.working_days ?? '') &&
       prev.tracking_enabled === cfg.tracking_enabled &&
       prev.user_override_interval_seconds === cfg.user_override_interval_seconds
         ? prev

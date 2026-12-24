@@ -56,6 +56,96 @@ switch ($method) {
             exit;
         }
 
+        if ($action === 'weekly_matrix') {
+            $rawStart = trim((string)($_GET['week_start'] ?? ''));
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $rawStart)) {
+                $baseTs = strtotime($rawStart);
+            } else {
+                // Default to Monday of current week
+                $todayTs = time();
+                $dowN = intval(date('N', $todayTs)); // 1=Mon..7=Sun
+                $baseTs = strtotime('-' . ($dowN - 1) . ' days', $todayTs);
+            }
+
+            $days = [];
+            for ($i = 0; $i < 7; $i++) {
+                $dTs = strtotime("+{$i} days", $baseTs);
+                $days[] = [
+                    'date' => date('Y-m-d', $dTs),
+                    'day_of_week' => date('D', $dTs),
+                    'label' => date('D d M', $dTs),
+                ];
+            }
+
+            $fallback = getTenantAttendanceSettingsRow($pdo, $tenant_id);
+
+            $shStmt = $pdo->prepare("SELECT * FROM hrms_shifts WHERE tenant_id = ? AND is_active = 1 ORDER BY start_time ASC, id ASC");
+            $shStmt->execute([$tenant_id]);
+            $activeShifts = $shStmt->fetchAll(PDO::FETCH_ASSOC);
+
+            $empSql = "SELECT e.id, e.emp_code, e.first_name, e.last_name, e.department_id,
+                              d.name AS department_name, des.name AS designation
+                       FROM hrms_employees e
+                       LEFT JOIN hrms_departments d ON e.department_id = d.id AND d.tenant_id = e.tenant_id
+                       LEFT JOIN hrms_designations des ON e.designation_id = des.id
+                       WHERE e.tenant_id = ? AND COALESCE(e.status, 'Active') != 'Terminated'";
+            $empParams = [$tenant_id];
+            if (!$is_admin_or_manager || isset($_GET['ess'])) {
+                $empSql .= " AND e.id = ?";
+                $empParams[] = intval($current_emp_id ?: 0);
+            } elseif (!empty($_GET['department_id'])) {
+                $empSql .= " AND e.department_id = ?";
+                $empParams[] = intval($_GET['department_id']);
+            }
+            $empSql .= " ORDER BY e.first_name ASC, e.last_name ASC";
+            $empStmt = $pdo->prepare($empSql);
+            $empStmt->execute($empParams);
+            $emps = $empStmt->fetchAll(PDO::FETCH_ASSOC);
+
+            $matrix = [];
+            foreach ($emps as $e) {
+                $eid = intval($e['id']);
+                $cells = [];
+                foreach ($days as $d) {
+                    $eff = getEmployeeEffectiveShiftForDate($pdo, $tenant_id, $eid, $d['date'], $fallback);
+                    $offs = array_filter(array_map('trim', explode(',', (string)($eff['weekly_offs'] ?? 'Sun'))));
+                    $isOff = in_array($d['day_of_week'], $offs, true);
+                    $cells[] = [
+                        'date' => $d['date'],
+                        'day_of_week' => $d['day_of_week'],
+                        'shift_id' => $eff['shift_id'],
+                        'shift_name' => $eff['shift_name'],
+                        'start_time' => substr((string)$eff['shift_start'], 0, 5),
+                        'end_time' => substr((string)$eff['shift_end'], 0, 5),
+                        'grace_minutes' => $eff['grace_minutes'],
+                        'is_night_shift' => !empty($eff['is_night_shift']),
+                        'is_weekly_off' => $isOff,
+                        'source' => !empty($eff['shift_id']) ? 'roster' : 'default',
+                    ];
+                }
+                $matrix[] = [
+                    'employee_id' => $eid,
+                    'emp_code' => $e['emp_code'],
+                    'full_name' => trim(($e['first_name'] ?? '') . ' ' . ($e['last_name'] ?? '')),
+                    'department_name' => $e['department_name'],
+                    'designation' => $e['designation'],
+                    'cells' => $cells,
+                ];
+            }
+
+            echo json_encode([
+                "success" => true,
+                "data" => [
+                    "week_start" => $days[0]['date'],
+                    "week_end" => $days[6]['date'],
+                    "days" => $days,
+                    "shifts" => $activeShifts,
+                    "rows" => $matrix,
+                ],
+            ]);
+            exit;
+        }
+
         if ($action === 'my_shift') {
             $empId = (!empty($_GET['employee_id']) && $is_admin_or_manager) ? intval($_GET['employee_id']) : $current_emp_id;
             $date = $_GET['date'] ?? date('Y-m-d');
@@ -85,6 +175,48 @@ switch ($method) {
             exit;
         }
         $input = json_decode(file_get_contents("php://input"), true) ?: [];
+
+        if ($action === 'bulk_assign_week') {
+            $shiftId = intval($input['shift_id'] ?? 0);
+            $empIds = !empty($input['employee_ids']) && is_array($input['employee_ids'])
+                ? array_values(array_unique(array_filter(array_map('intval', $input['employee_ids']))))
+                : (!empty($input['employee_id']) ? [intval($input['employee_id'])] : []);
+            $daysArr = (!empty($input['days']) && is_array($input['days']))
+                ? array_values(array_unique(array_filter(array_map('trim', $input['days']))))
+                : [null];
+            $effFrom = trim((string)($input['effective_from'] ?? date('Y-m-d')));
+            $effTo = !empty($input['effective_to']) ? trim((string)$input['effective_to']) : null;
+            $notes = trim((string)($input['notes'] ?? '')) ?: null;
+
+            if ($shiftId <= 0 || empty($empIds)) {
+                http_response_code(400);
+                echo json_encode(["success" => false, "error" => "Select a shift and at least one employee."]);
+                exit;
+            }
+
+            $chkS = $pdo->prepare("SELECT id FROM hrms_shifts WHERE id = ? AND tenant_id = ? LIMIT 1");
+            $chkS->execute([$shiftId, $tenant_id]);
+            if (!$chkS->fetchColumn()) {
+                http_response_code(404);
+                echo json_encode(["success" => false, "error" => "Shift not found."]);
+                exit;
+            }
+
+            $delExact = $pdo->prepare("DELETE FROM hrms_shift_rosters WHERE tenant_id = ? AND employee_id = ? AND effective_from = ? AND COALESCE(day_of_week, '') = COALESCE(?, '')");
+            $ins = $pdo->prepare("INSERT INTO hrms_shift_rosters (tenant_id, employee_id, shift_id, effective_from, effective_to, day_of_week, notes) VALUES (?, ?, ?, ?, ?, ?, ?)");
+
+            $cnt = 0;
+            foreach ($empIds as $eid) {
+                foreach ($daysArr as $dowItem) {
+                    $dowVal = ($dowItem !== null && $dowItem !== '') ? $dowItem : null;
+                    $delExact->execute([$tenant_id, $eid, $effFrom, $dowVal]);
+                    $ins->execute([$tenant_id, $eid, $shiftId, $effFrom, $effTo, $dowVal, $notes]);
+                    $cnt++;
+                }
+            }
+            echo json_encode(["success" => true, "count" => $cnt, "message" => "Updated {$cnt} roster rule(s)."]);
+            exit;
+        }
 
         if ($action === 'assign_roster') {
             $shiftId = intval($input['shift_id'] ?? 0);

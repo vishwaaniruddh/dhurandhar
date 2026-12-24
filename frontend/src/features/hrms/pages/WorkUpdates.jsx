@@ -497,7 +497,7 @@ export default function HRMSWorkUpdates() {
               </div>
               <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-1">
                 {_t('Today submitted')}: <strong>{myStatus?.today_count ?? 0}</strong> •{' '}
-                {_t('Shift')}: {settings?.work_start_time || '09:30'}–{settings?.work_end_time || '18:30'} •{' '}
+                {_t('Shift')}: {myStatus?.effective_shift?.shift_start ? `${String(myStatus.effective_shift.shift_start).slice(0, 5)}–${String(myStatus.effective_shift.shift_end).slice(0, 5)}${myStatus.effective_shift.shift_id ? ` (${myStatus.effective_shift.shift_name})` : ''}` : `${settings?.work_start_time || '09:30'}–${settings?.work_end_time || '18:30'}`} •{' '}
                 {_t('Inputs')}: {[
                   settings?.require_text ? _t('Note Required') : _t('Optional Note'),
                   settings?.allow_media ? (settings?.require_media ? _t('Media Required') : _t('Photo/Video Allowed')) : null,

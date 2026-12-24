@@ -38,9 +38,25 @@ export default function HRMSHolidaysScreen() {
   const [saving, setSaving] = useState(false);
 
   const [shiftModalOpen, setShiftModalOpen] = useState(false);
-  const [shiftForm, setShiftForm] = useState({ id: 0, name: '', code: '', start_time: '09:30', end_time: '18:30', grace_minutes: '15', half_day_hours: '4.5' });
+  const [shiftForm, setShiftForm] = useState({
+    id: 0,
+    name: '',
+    code: '',
+    start_time: '09:30',
+    end_time: '18:30',
+    grace_minutes: '15',
+    half_day_hours: '4.5',
+    full_day_hours: '8.0',
+    weekly_offs: 'Sun',
+    is_night_shift: false,
+  });
   const [rosterModalOpen, setRosterModalOpen] = useState(false);
-  const [rosterForm, setRosterForm] = useState({ shift_id: '', employee_id: '', effective_from: getLocalDateString() });
+  const [rosterForm, setRosterForm] = useState({
+    shift_id: '',
+    employee_id: '',
+    effective_from: getLocalDateString(),
+    day_of_week: '',
+  });
 
   const loadHolidays = useCallback(async () => {
     setLoading(true);
@@ -161,6 +177,9 @@ export default function HRMSHolidaysScreen() {
           ...shiftForm,
           grace_minutes: parseInt(shiftForm.grace_minutes, 10) || 15,
           half_day_hours: parseFloat(shiftForm.half_day_hours) || 4.5,
+          full_day_hours: parseFloat(shiftForm.full_day_hours) || 8.0,
+          weekly_offs: shiftForm.weekly_offs || 'Sun',
+          is_night_shift: shiftForm.is_night_shift ? 1 : 0,
         }),
       });
       if (res.success) {
@@ -171,6 +190,26 @@ export default function HRMSHolidaysScreen() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleDeleteShift = async (s: any) => {
+    const ok = await confirmAction(_t('Delete Shift'), `Remove "${s.name}" and its roster assignments?`, 'Delete', true);
+    if (!ok) return;
+    const res = await apiFetch(`/hrms/shifts?action=shift&id=${s.id}`, { method: 'DELETE' });
+    if (res.success) {
+      notify(_t('Deleted'), _t('Shift deleted.'));
+      loadHolidays();
+    } else notify(_t('Error'), res.error || _t('Failed.'));
+  };
+
+  const handleDeleteRoster = async (r: any) => {
+    const ok = await confirmAction(_t('Remove Roster'), `Remove ${r.employee_name} from ${r.shift_name}?`, 'Remove', true);
+    if (!ok) return;
+    const res = await apiFetch(`/hrms/shifts?action=roster&id=${r.id}`, { method: 'DELETE' });
+    if (res.success) {
+      notify(_t('Removed'), _t('Roster assignment removed.'));
+      loadHolidays();
+    } else notify(_t('Error'), res.error || _t('Failed.'));
   };
 
   const handleAssignRoster = async () => {
@@ -229,8 +268,16 @@ export default function HRMSHolidaysScreen() {
               <Text style={{ fontSize: 17, fontWeight: '800', color: colors.text }}>{_t('Shifts & Rosters')}</Text>
               {isAdmin ? (
                 <View style={{ flexDirection: 'row', gap: 6 }}>
-                  <Button title={_t('Roster')} variant="outline" style={{ height: 34, paddingHorizontal: 10 }} icon={<Users size={13} color={colors.text} />} onPress={() => { setRosterForm((f) => ({ ...f, shift_id: shifts[0]?.id ? String(shifts[0].id) : '' })); setRosterModalOpen(true); }} />
-                  <Button title={_t('New Shift')} style={{ height: 34, paddingHorizontal: 10 }} icon={<Plus size={13} color={colors.primaryText} />} onPress={() => { setShiftForm({ id: 0, name: '', code: '', start_time: '09:30', end_time: '18:30', grace_minutes: '15', half_day_hours: '4.5' }); setShiftModalOpen(true); }} />
+                  <Button title={_t('Roster')} variant="outline" style={{ height: 34, paddingHorizontal: 10 }} icon={<Users size={13} color={colors.text} />} onPress={() => { setRosterForm((f) => ({ ...f, shift_id: shifts[0]?.id ? String(shifts[0].id) : '', day_of_week: '' })); setRosterModalOpen(true); }} />
+                  <Button
+                    title={_t('New Shift')}
+                    style={{ height: 34, paddingHorizontal: 10 }}
+                    icon={<Plus size={13} color={colors.primaryText} />}
+                    onPress={() => {
+                      setShiftForm({ id: 0, name: '', code: '', start_time: '09:30', end_time: '18:30', grace_minutes: '15', half_day_hours: '4.5', full_day_hours: '8.0', weekly_offs: 'Sun', is_night_shift: false });
+                      setShiftModalOpen(true);
+                    }}
+                  />
                 </View>
               ) : null}
             </View>
@@ -240,12 +287,44 @@ export default function HRMSHolidaysScreen() {
             ) : (
               shifts.map((s) => (
                 <Card key={String(s.id)} style={{ gap: 6 }}>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <Text style={{ fontSize: 14, fontWeight: '800', color: colors.text }}>{s.name}</Text>
-                    <Badge label={`${s.assigned_count || 0} staff`} tone="info" />
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                      <Text style={{ fontSize: 14, fontWeight: '800', color: colors.text }}>{s.name}</Text>
+                      {Number(s.is_night_shift) === 1 ? <Badge label="Night" tone="info" /> : null}
+                    </View>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Badge label={`${s.assigned_count || 0} staff`} tone="info" />
+                      {isAdmin ? (
+                        <>
+                          <TouchableOpacity
+                            onPress={() => {
+                              setShiftForm({
+                                id: Number(s.id),
+                                name: s.name || '',
+                                code: s.code || '',
+                                start_time: String(s.start_time || '09:30').slice(0, 5),
+                                end_time: String(s.end_time || '18:30').slice(0, 5),
+                                grace_minutes: String(s.grace_minutes ?? 15),
+                                half_day_hours: String(s.half_day_hours ?? 4.5),
+                                full_day_hours: String(s.full_day_hours ?? 8.0),
+                                weekly_offs: s.weekly_offs || 'Sun',
+                                is_night_shift: Boolean(Number(s.is_night_shift)),
+                              });
+                              setShiftModalOpen(true);
+                            }}
+                            style={{ padding: 4 }}
+                          >
+                            <Edit2 size={14} color={colors.accent} />
+                          </TouchableOpacity>
+                          <TouchableOpacity onPress={() => void handleDeleteShift(s)} style={{ padding: 4 }}>
+                            <Trash2 size={14} color={colors.danger} />
+                          </TouchableOpacity>
+                        </>
+                      ) : null}
+                    </View>
                   </View>
                   <Text style={{ fontSize: 12, color: colors.textMuted }}>
-                    <Clock size={12} color={colors.textMuted} /> {String(s.start_time).slice(0, 5)} – {String(s.end_time).slice(0, 5)} · Grace {s.grace_minutes}m · Half &lt; {s.half_day_hours}h
+                    <Clock size={12} color={colors.textMuted} /> {String(s.start_time).slice(0, 5)} – {String(s.end_time).slice(0, 5)} · Grace {s.grace_minutes}m · Half &lt; {s.half_day_hours}h · Off: {s.weekly_offs || 'Sun'}
                   </Text>
                 </Card>
               ))
@@ -255,9 +334,18 @@ export default function HRMSHolidaysScreen() {
               <Card style={{ gap: 8 }}>
                 <Text style={{ fontSize: 14, fontWeight: '800', color: colors.text }}>{_t('Roster Assignments')}</Text>
                 {rosters.map((r) => (
-                  <View key={String(r.id)} style={{ paddingVertical: 6, borderTopWidth: 1, borderTopColor: colors.border }}>
-                    <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text }}>{r.employee_name} → {r.shift_name}</Text>
-                    <Text style={{ fontSize: 11, color: colors.textMuted }}>{r.effective_from} · {String(r.start_time).slice(0, 5)}–{String(r.end_time).slice(0, 5)}</Text>
+                  <View key={String(r.id)} style={{ paddingVertical: 6, borderTopWidth: 1, borderTopColor: colors.border, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text }}>{r.employee_name} → {r.shift_name}</Text>
+                      <Text style={{ fontSize: 11, color: colors.textMuted }}>
+                        {r.effective_from}{r.effective_to ? ` → ${r.effective_to}` : ''} · {String(r.start_time).slice(0, 5)}–{String(r.end_time).slice(0, 5)} · {r.day_of_week || _t('All Days')}
+                      </Text>
+                    </View>
+                    {isAdmin ? (
+                      <TouchableOpacity onPress={() => void handleDeleteRoster(r)} style={{ padding: 6 }}>
+                        <Trash2 size={14} color={colors.danger} />
+                      </TouchableOpacity>
+                    ) : null}
                   </View>
                 ))}
               </Card>
@@ -382,23 +470,61 @@ export default function HRMSHolidaysScreen() {
         )}
       </ScrollView>
 
-      {/* Add Shift Modal */}
+      {/* Add / Edit Shift Modal */}
       <KeyboardModal visible={shiftModalOpen} onRequestClose={() => setShiftModalOpen(false)}>
-        <Card style={{ borderBottomLeftRadius: 0, borderBottomRightRadius: 0, maxHeight: '85%', gap: 10, paddingBottom: 24 }}>
+        <Card style={{ borderBottomLeftRadius: 0, borderBottomRightRadius: 0, maxHeight: '88%', gap: 10, paddingBottom: 24 }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-            <Text style={{ fontSize: 16, fontWeight: '800', color: colors.text }}>{_t('New Shift')}</Text>
+            <Text style={{ fontSize: 16, fontWeight: '800', color: colors.text }}>{shiftForm.id ? _t('Edit Shift') : _t('New Shift')}</Text>
             <TouchableOpacity onPress={() => setShiftModalOpen(false)}><X size={20} color={colors.textMuted} /></TouchableOpacity>
           </View>
-          <FieldInput label={_t('Shift Name *')} value={shiftForm.name} onChangeText={(v) => setShiftForm((f) => ({ ...f, name: v }))} placeholder="Morning / General" />
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            <View style={{ flex: 1 }}><FieldInput label={_t('Start (HH:MM)')} value={shiftForm.start_time} onChangeText={(v) => setShiftForm((f) => ({ ...f, start_time: v }))} /></View>
-            <View style={{ flex: 1 }}><FieldInput label={_t('End (HH:MM)')} value={shiftForm.end_time} onChangeText={(v) => setShiftForm((f) => ({ ...f, end_time: v }))} /></View>
-          </View>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            <View style={{ flex: 1 }}><FieldInput label={_t('Grace (mins)')} value={shiftForm.grace_minutes} onChangeText={(v) => setShiftForm((f) => ({ ...f, grace_minutes: v }))} keyboardType="numeric" /></View>
-            <View style={{ flex: 1 }}><FieldInput label={_t('Half-Day Hours')} value={shiftForm.half_day_hours} onChangeText={(v) => setShiftForm((f) => ({ ...f, half_day_hours: v }))} keyboardType="numeric" /></View>
-          </View>
-          <Button title={_t('Save Shift')} onPress={handleSaveShift} loading={saving} />
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 10 }}>
+            <FieldInput label={_t('Shift Name *')} value={shiftForm.name} onChangeText={(v) => setShiftForm((f) => ({ ...f, name: v }))} placeholder="Morning / General" />
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <View style={{ flex: 1 }}><FieldInput label={_t('Start (HH:MM)')} value={shiftForm.start_time} onChangeText={(v) => setShiftForm((f) => ({ ...f, start_time: v }))} /></View>
+              <View style={{ flex: 1 }}><FieldInput label={_t('End (HH:MM)')} value={shiftForm.end_time} onChangeText={(v) => setShiftForm((f) => ({ ...f, end_time: v }))} /></View>
+            </View>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <View style={{ flex: 1 }}><FieldInput label={_t('Grace (mins)')} value={shiftForm.grace_minutes} onChangeText={(v) => setShiftForm((f) => ({ ...f, grace_minutes: v }))} keyboardType="numeric" /></View>
+              <View style={{ flex: 1 }}><FieldInput label={_t('Half-Day Hrs')} value={shiftForm.half_day_hours} onChangeText={(v) => setShiftForm((f) => ({ ...f, half_day_hours: v }))} keyboardType="numeric" /></View>
+              <View style={{ flex: 1 }}><FieldInput label={_t('Full-Day Hrs')} value={shiftForm.full_day_hours} onChangeText={(v) => setShiftForm((f) => ({ ...f, full_day_hours: v }))} keyboardType="numeric" /></View>
+            </View>
+            <View style={{ gap: 6 }}>
+              <Text style={{ fontSize: 12, fontWeight: '700', color: colors.textMuted }}>{_t('Weekly Offs')}</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => {
+                  const list = (shiftForm.weekly_offs || '').split(',').map((x) => x.trim()).filter(Boolean);
+                  const active = list.includes(d);
+                  return (
+                    <TouchableOpacity
+                      key={d}
+                      onPress={() => {
+                        const next = active ? list.filter((x) => x !== d) : [...list, d];
+                        setShiftForm((f) => ({ ...f, weekly_offs: next.join(',') }));
+                      }}
+                      style={{
+                        paddingHorizontal: 10,
+                        paddingVertical: 5,
+                        borderRadius: 999,
+                        borderWidth: 1,
+                        borderColor: active ? colors.accent : colors.border,
+                        backgroundColor: active ? colors.accent : 'transparent',
+                      }}
+                    >
+                      <Text style={{ fontSize: 11.5, fontWeight: '700', color: active ? colors.primaryText : colors.text }}>{d}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+            <TouchableOpacity
+              onPress={() => setShiftForm((f) => ({ ...f, is_night_shift: !f.is_night_shift }))}
+              style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6 }}
+            >
+              <Text style={{ fontSize: 13, fontWeight: '600', color: colors.text }}>{_t('Overnight / Night Shift')}</Text>
+              <Badge label={shiftForm.is_night_shift ? 'Yes' : 'No'} tone={shiftForm.is_night_shift ? 'info' : 'neutral'} />
+            </TouchableOpacity>
+            <Button title={_t('Save Shift')} onPress={handleSaveShift} loading={saving} />
+          </ScrollView>
         </Card>
       </KeyboardModal>
 
@@ -420,6 +546,20 @@ export default function HRMSHolidaysScreen() {
             ))}
           </ScrollView>
           <FieldInput label={_t('Effective From (YYYY-MM-DD)')} value={rosterForm.effective_from} onChangeText={(v) => setRosterForm((f) => ({ ...f, effective_from: v }))} />
+          <View style={{ gap: 6 }}>
+            <Text style={{ fontSize: 12, fontWeight: '700', color: colors.textMuted }}>{_t('Day Rule (Optional)')}</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+              {['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => (
+                <Button
+                  key={d || 'all'}
+                  title={d || _t('All Days')}
+                  variant={rosterForm.day_of_week === d ? 'primary' : 'outline'}
+                  style={{ height: 30, paddingHorizontal: 10 }}
+                  onPress={() => setRosterForm((f) => ({ ...f, day_of_week: d }))}
+                />
+              ))}
+            </ScrollView>
+          </View>
           <Button title={_t('Assign Shift')} onPress={handleAssignRoster} loading={saving} />
         </Card>
       </KeyboardModal>

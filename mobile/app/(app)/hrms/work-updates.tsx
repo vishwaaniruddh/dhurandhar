@@ -586,7 +586,11 @@ export default function HRMSWorkUpdatesScreen() {
               </View>
               <Text style={{ fontSize: 12, color: colors.textMuted }}>
                 {activeSettings?.enabled
-                  ? `${activeSettings.interval_label} • ${activeSettings.work_start_time}–${activeSettings.work_end_time} • ${_t('Today')}: ${effectiveStatus?.today_count ?? 0}`
+                  ? `${activeSettings.interval_label} • ${
+                      effectiveStatus?.effective_shift?.shift_start
+                        ? `${String(effectiveStatus.effective_shift.shift_start).slice(0, 5)}–${String(effectiveStatus.effective_shift.shift_end).slice(0, 5)}`
+                        : `${activeSettings.work_start_time}–${activeSettings.work_end_time}`
+                    } • ${_t('Today')}: ${effectiveStatus?.today_count ?? 0}`
                   : _t('Ad-hoc updates can still be submitted anytime')}
               </Text>
             </View>
