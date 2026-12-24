@@ -364,8 +364,8 @@ export default function EmployeeSettingsPage() {
 
   if (loading && !bundle) {
     return (
-      <div className="p-6 max-w-6xl mx-auto">
-        <div className="h-24 rounded-xl bg-neutral-100 dark:bg-neutral-800/60 animate-pulse mb-4" />
+      <div className="w-full space-y-4">
+        <div className="h-24 rounded-xl bg-neutral-100 dark:bg-neutral-800/60 animate-pulse" />
         <div className="h-96 rounded-xl bg-neutral-100 dark:bg-neutral-800/60 animate-pulse" />
       </div>
     );
@@ -400,7 +400,7 @@ export default function EmployeeSettingsPage() {
   const previewWkdMult = otForm.ot_weekend_holiday_multiplier ? parseFloat(otForm.ot_weekend_holiday_multiplier) : Number(otPolicy.ot_weekend_holiday_multiplier || 2.0);
 
   return (
-    <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-5 pb-24">
+    <div className="w-full space-y-5 pb-24">
       {/* Top Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">

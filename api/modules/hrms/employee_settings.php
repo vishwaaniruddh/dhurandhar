@@ -173,14 +173,15 @@ if (!function_exists('loadEmployeeSettingsBundle')) {
         $leaveStmt = $pdo->prepare("
             SELECT lt.id AS leave_type_id, lt.name AS leave_type_name, lt.default_days,
                    1 AS is_paid,
-                   lb.id AS balance_id,
-                   COALESCE(lb.allocated, lt.default_days) AS allocated,
-                   COALESCE(lb.used, 0) AS used,
-                   COALESCE(lb.remaining, lt.default_days) AS remaining
+                   MAX(lb.id) AS balance_id,
+                   COALESCE(MAX(lb.allocated), lt.default_days) AS allocated,
+                   COALESCE(MAX(lb.used), 0) AS used,
+                   COALESCE(MAX(lb.remaining), lt.default_days) AS remaining
             FROM hrms_leave_types lt
             LEFT JOIN hrms_leave_balances lb
               ON lb.leave_type_id = lt.id AND lb.employee_id = ? AND lb.year = ? AND lb.tenant_id = lt.tenant_id
             WHERE lt.tenant_id = ?
+            GROUP BY lt.id, lt.name, lt.default_days
             ORDER BY lt.name ASC
         ");
         $leaveStmt->execute([$empId, $curYear, $tenant_id]);

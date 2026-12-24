@@ -194,7 +194,7 @@ export const Deduplicate = () => {
   const clusters = scanResult?.clusters || [];
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-12">
+    <div className="w-full space-y-6 pb-12">
       {/* Page Title & Controls */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
