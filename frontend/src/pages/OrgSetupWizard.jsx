@@ -92,8 +92,8 @@ const OrgSetupWizard = () => {
   });
   const [smtpForm, setSmtpForm] = useState({
     host: '',
-    port: 587,
-    encryption: 'tls',
+    port: 465,
+    encryption: 'ssl',
     username: '',
     password: '',
     from_name: '',
@@ -174,8 +174,8 @@ const OrgSetupWizard = () => {
     });
     setSmtpForm({
       host: data.smtp?.host || '',
-      port: data.smtp?.port || 587,
-      encryption: data.smtp?.encryption || 'tls',
+      port: data.smtp?.port || 465,
+      encryption: data.smtp?.encryption || 'ssl',
       username: data.smtp?.username || '',
       password: data.smtp?.password || '',
       from_name: data.smtp?.from_name || data.company?.name || '',
