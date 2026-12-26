@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Clock, AlertTriangle, CheckCircle2, Sparkles, ArrowUpRight, Loader2, ShieldCheck, CreditCard } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useSettings } from '../SettingsContext';
 import { apiBaseUrl, crmFetch } from '../../utils/env.js';
 import { startRazorpayBundleCheckout } from '../../utils/razorpay.js';
 import { useToast } from '../NotificationContext';
@@ -10,6 +11,8 @@ import { Dialog, DialogHeader, DialogTitle, DialogDescription, DialogFooter, But
 export default function TrialBanner() {
   const navigate = useNavigate();
   const { user, fetchUser } = useAuth();
+  const { saasVisibility } = useSettings();
+  const showUpgradeActions = Boolean(saasVisibility?.public_pricing_visible);
   const toast = useToast();
   const trial = user?.tenant_trial;
 
@@ -146,7 +149,7 @@ export default function TrialBanner() {
               Complete Trial Setup
             </Button>
           )}
-          {isAdmin && (
+          {isAdmin && showUpgradeActions && (
             <Button
               size="sm"
               onClick={() => navigate('/settings?tab=Billing')}

@@ -84,17 +84,21 @@ switch ($method) {
         $tOrdersStmt->execute([$tenantId]);
         $tOrders = $tOrdersStmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
 
+        $trialCfg = getSaasTrialConfig($pdo);
+        $pricingVisible = !empty($trialCfg['public_pricing_visible']);
+
         echo json_encode([
             'success' => true,
             'data' => [
+                'pricing_visible' => $pricingVisible,
                 'gateway' => [
-                    'is_enabled' => $cfg['is_enabled'] && $cfg['key_id'] !== '' && $cfg['has_key_secret'],
+                    'is_enabled' => $pricingVisible && $cfg['is_enabled'] && $cfg['key_id'] !== '' && $cfg['has_key_secret'],
                     'mode' => $cfg['mode'],
-                    'key_id' => $cfg['key_id'],
+                    'key_id' => $pricingVisible ? $cfg['key_id'] : '',
                     'business_name' => $cfg['business_name'],
                     'theme_color' => $cfg['theme_color'],
                 ],
-                'bundle_plans' => $bundles,
+                'bundle_plans' => $pricingVisible ? $bundles : [],
                 'orders' => $tOrders,
                 'trial' => evaluateTenantTrialState($pdo, $tenantId),
             ],

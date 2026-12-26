@@ -23,6 +23,7 @@ import {
   Globe
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
+import { useSettings } from '../components/SettingsContext';
 import LanguageSwitcher from '../components/LanguageSwitcher';
 import { useToast } from '../components/NotificationContext';
 import { apiBaseUrl } from '../utils/env.js';
@@ -65,16 +66,25 @@ const currenciesList = [
 const SettingsPage = () => {
   const toast = useToast();
   const { user: currentUser } = useAuth();
+  const { saasVisibility } = useSettings();
   const { t } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
   const isSuperadmin = currentUser?.role === 'Superadmin';
   const isAdminOrManager = currentUser?.role === 'Admin' || currentUser?.role === 'Manager';
+  const showTenantBilling = Boolean(saasVisibility?.public_pricing_visible);
 
   // Read initial tab from URL param (e.g. /settings?tab=SMTP)
   const initialTab = searchParams.get('tab') || 'Profile';
   const [activeTab, setActiveTab] = useState(initialTab);
+
+  useEffect(() => {
+    if (saasVisibility?.loaded && !showTenantBilling && activeTab === 'Billing' && !isSuperadmin) {
+      setActiveTab('Profile');
+      setSearchParams({ tab: 'Profile' }, { replace: true });
+    }
+  }, [saasVisibility?.loaded, showTenantBilling, activeTab, isSuperadmin, setSearchParams]);
 
   // Sync tab with URL search parameter
   const handleTabChange = (tab) => {
@@ -431,7 +441,9 @@ const SettingsPage = () => {
     tabs.push({ id: 'Company', icon: Building2, label: 'Company Identity', desc: 'Organization profile & currency' });
     tabs.push({ id: 'Site Branding', icon: Monitor, label: 'Site Branding', desc: 'App logos & visual theme' });
     tabs.push({ id: 'SMTP', icon: Server, label: 'Email Server (SMTP)', desc: 'Outgoing mail server configuration' });
-    tabs.push({ id: 'Billing', icon: CreditCard, label: 'Billing & Subscriptions', desc: 'Plan status and billing records' });
+    if (showTenantBilling) {
+      tabs.push({ id: 'Billing', icon: CreditCard, label: 'Billing & Subscriptions', desc: 'Plan status and billing records' });
+    }
   } else if (isSuperadmin) {
     tabs.push({ id: 'Site Branding', icon: Monitor, label: 'Site Branding', desc: 'Global branding and logo' });
     tabs.push({ id: 'Payment Gateway', icon: CreditCard, label: 'Razorpay Payments', desc: 'Keys, webhooks & payment ledger' });
@@ -892,7 +904,7 @@ const SettingsPage = () => {
           )}
 
           {/* TAB 5: BILLING & SUBSCRIPTIONS */}
-          {activeTab === 'Billing' && isAdminOrManager && (
+          {activeTab === 'Billing' && isAdminOrManager && showTenantBilling && (
             <Card className="border-neutral-200/80 shadow-xs bg-white">
               <CardContent className="p-6">
                 <TenantBillingSettings />

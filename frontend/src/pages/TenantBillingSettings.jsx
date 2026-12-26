@@ -13,12 +13,15 @@ import { useToast } from '../components/NotificationContext';
 import { apiBaseUrl, basePath, crmFetch } from '../utils/env';
 import { startRazorpayBundleCheckout } from '../utils/razorpay';
 import { useAuth } from '../context/AuthContext';
+import { useSettings } from '../components/SettingsContext';
 import { useI18n } from '../i18n/I18nContext';
 import { Button, Badge } from '../components/ui';
 
 const TenantBillingSettings = () => {
   const { t: _t } = useI18n();
   const { user, fetchUser } = useAuth();
+  const { saasVisibility } = useSettings();
+  const pricingVisible = Boolean(saasVisibility?.public_pricing_visible);
   const currency = user?.currency_symbol || '₹';
   const currencyCode = currency === '$' ? 'USD' : 'INR';
   const toast = useToast();
@@ -138,7 +141,9 @@ const TenantBillingSettings = () => {
             {_t('Billing, Subscriptions & Razorpay Checkout')}
           </h3>
           <p className="text-xs text-slate-300">
-            {_t('Upgrade your workspace instantly with UPI, Credit/Debit Cards, or NetBanking powered by Razorpay.')}
+            {pricingVisible
+              ? _t('Upgrade your workspace instantly with UPI, Credit/Debit Cards, or NetBanking powered by Razorpay.')
+              : _t('Workspace modules and seat allocation are managed directly by your platform administrator.')}
           </p>
         </div>
 
@@ -161,7 +166,17 @@ const TenantBillingSettings = () => {
       </div>
 
       {/* All-in-One ERP Upgrade Cards with Razorpay Checkout */}
-      {bundles.length > 0 && canPay && (
+      {!pricingVisible ? (
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-6 shadow-xs flex items-start gap-3 text-xs text-slate-600">
+          <Info className="h-4 w-4 text-blue-600 shrink-0 mt-0.5" />
+          <div>
+            <div className="font-bold text-slate-900 text-sm">{_t('Plan Upgrades Currently Managed Offline')}</div>
+            <p className="mt-1">
+              {_t('Self-serve pricing and online Razorpay checkout are disabled for tenant workspaces until enabled by Superadmin.')}
+            </p>
+          </div>
+        </div>
+      ) : bundles.length > 0 && canPay && (
         <div className="bg-white border border-slate-200/80 rounded-2xl p-6 shadow-xs space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -194,7 +209,7 @@ const TenantBillingSettings = () => {
             </div>
           </div>
 
-          {!rzpEnabled && (
+          {!rzpEnabled && Boolean(localStorage.getItem('crm_superadmin_token')) && (
             <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950">
               <div className="flex items-start gap-2.5">
                 <AlertCircle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
@@ -302,7 +317,7 @@ const TenantBillingSettings = () => {
                       )}
                     </Button>
 
-                    {!rzpEnabled && (
+                    {!rzpEnabled && Boolean(localStorage.getItem('crm_superadmin_token')) && (
                       <Button
                         type="button"
                         variant="outline"
