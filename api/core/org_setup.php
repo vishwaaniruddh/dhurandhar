@@ -93,8 +93,8 @@ function buildOrgSetupState($pdo, $tenant_id) {
 
     $smtp = [
         'host' => '',
-        'port' => 587,
-        'encryption' => 'tls',
+        'port' => 465,
+        'encryption' => 'ssl',
         'username' => '',
         'password' => '',
         'from_name' => $company['name'] ?: 'SAR CRM Support',
@@ -102,12 +102,26 @@ function buildOrgSetupState($pdo, $tenant_id) {
         'configured' => false,
     ];
     try {
-        $sStmt = $pdo->prepare("SELECT host, port, encryption, username, password, from_name, from_email FROM smtp_configs WHERE tenant_id = ? LIMIT 1");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS smtp_settings (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            tenant_id INT NOT NULL,
+            host VARCHAR(255) NOT NULL DEFAULT '',
+            port INT NOT NULL DEFAULT 465,
+            encryption VARCHAR(20) NOT NULL DEFAULT 'ssl',
+            username VARCHAR(255) NOT NULL DEFAULT '',
+            password VARCHAR(255) NOT NULL DEFAULT '',
+            from_name VARCHAR(255) NOT NULL DEFAULT '',
+            from_email VARCHAR(255) NOT NULL DEFAULT '',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uq_smtp_tenant (tenant_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $sStmt = $pdo->prepare("SELECT host, port, encryption, username, password, from_name, from_email FROM smtp_settings WHERE tenant_id = ? LIMIT 1");
         $sStmt->execute([$tenant_id]);
         $sRow = $sStmt->fetch(PDO::FETCH_ASSOC);
         if ($sRow) {
             $smtp = array_merge($smtp, $sRow);
-            $smtp['port'] = intval($smtp['port'] ?: 587);
+            $smtp['port'] = intval($smtp['port'] ?: 465);
             $smtp['configured'] = (!empty(trim((string)$smtp['host'])) && (!empty(trim((string)$smtp['username'])) || !empty(trim((string)$smtp['from_email']))));
         }
     } catch (\Throwable $e) {}
@@ -406,8 +420,8 @@ try {
 
             case 'save_smtp':
                 $host = trim((string)($input['host'] ?? ''));
-                $port = intval($input['port'] ?? 587) ?: 587;
-                $encryption = trim((string)($input['encryption'] ?? 'tls'));
+                $port = intval($input['port'] ?? 465) ?: 465;
+                $encryption = strtolower(trim((string)($input['encryption'] ?? 'ssl')));
                 $username = trim((string)($input['username'] ?? ''));
                 $password = (string)($input['password'] ?? '');
                 $fromName = trim((string)($input['from_name'] ?? ''));
@@ -419,15 +433,20 @@ try {
                     exit();
                 }
 
-                $stmt = $pdo->prepare("SELECT id, password FROM smtp_configs WHERE tenant_id = ? LIMIT 1");
+                $stmt = $pdo->prepare("SELECT id, password FROM smtp_settings WHERE tenant_id = ? LIMIT 1");
                 $stmt->execute([$tenant_id]);
                 $existing = $stmt->fetch(PDO::FETCH_ASSOC);
                 if ($existing) {
                     $finalPass = ($password !== '') ? $password : ($existing['password'] ?? '');
-                    $upd = $pdo->prepare("UPDATE smtp_configs SET host = ?, port = ?, encryption = ?, username = ?, password = ?, from_name = ?, from_email = ? WHERE tenant_id = ?");
+                    $upd = $pdo->prepare("UPDATE smtp_settings SET host = ?, port = ?, encryption = ?, username = ?, password = ?, from_name = ?, from_email = ? WHERE tenant_id = ?");
                     $upd->execute([$host, $port, $encryption, $username, $finalPass, $fromName, $fromEmail, $tenant_id]);
                 } else {
-                    $ins = $pdo->prepare("INSERT INTO smtp_configs (tenant_id, host, port, encryption, username, password, from_name, from_email) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+                    if ($password === '') {
+                        http_response_code(400);
+                        echo json_encode(["success" => false, "error" => "SMTP password is required."]);
+                        exit();
+                    }
+                    $ins = $pdo->prepare("INSERT INTO smtp_settings (tenant_id, host, port, encryption, username, password, from_name, from_email) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
                     $ins->execute([$tenant_id, $host, $port, $encryption, $username, $password, $fromName, $fromEmail]);
                 }
 
@@ -436,10 +455,17 @@ try {
 
             case 'test_smtp':
                 $host = trim((string)($input['host'] ?? ''));
-                $port = intval($input['port'] ?? 587) ?: 587;
-                $encryption = trim((string)($input['encryption'] ?? 'tls'));
+                $port = intval($input['port'] ?? 465) ?: 465;
+                $encryption = strtolower(trim((string)($input['encryption'] ?? 'ssl')));
                 $username = trim((string)($input['username'] ?? ''));
                 $password = (string)($input['password'] ?? '');
+
+                if ($password === '') {
+                    $pStmt = $pdo->prepare("SELECT password FROM smtp_settings WHERE tenant_id = ? LIMIT 1");
+                    $pStmt->execute([$tenant_id]);
+                    $savedPass = $pStmt->fetchColumn();
+                    if ($savedPass) $password = (string)$savedPass;
+                }
 
                 $mail = new PHPMailer(true);
                 $mail->isSMTP();
@@ -447,18 +473,35 @@ try {
                 $mail->SMTPAuth = true;
                 $mail->Username = $username;
                 $mail->Password = $password;
-                if ($encryption === 'ssl') $mail->SMTPSecure = PHPMailer::ENCRYPTION_SMTPS;
-                elseif ($encryption === 'tls') $mail->SMTPSecure = PHPMailer::ENCRYPTION_STARTTLS;
-                else $mail->SMTPSecure = '';
+                if ($encryption === 'ssl' || $port === 465) {
+                    $mail->SMTPSecure = PHPMailer::ENCRYPTION_SMTPS;
+                } elseif ($encryption === 'tls' || $port === 587) {
+                    $mail->SMTPSecure = PHPMailer::ENCRYPTION_STARTTLS;
+                } else {
+                    $mail->SMTPAutoTLS = false;
+                    $mail->SMTPSecure = '';
+                }
+                $mail->SMTPOptions = [
+                    'ssl' => [
+                        'verify_peer' => false,
+                        'verify_peer_name' => false,
+                        'allow_self_signed' => true,
+                    ],
+                ];
                 $mail->Port = $port;
                 $mail->Timeout = 10;
 
-                if ($mail->smtpConnect()) {
-                    $mail->smtpClose();
-                    echo json_encode(["success" => true, "message" => "SMTP connection verified successfully."]);
-                } else {
+                try {
+                    if ($mail->smtpConnect()) {
+                        $mail->smtpClose();
+                        echo json_encode(["success" => true, "message" => "SMTP connection verified successfully."]);
+                    } else {
+                        http_response_code(400);
+                        echo json_encode(["success" => false, "error" => "Unable to connect to SMTP host ({$host}:{$port})."]);
+                    }
+                } catch (\Throwable $smtpErr) {
                     http_response_code(400);
-                    echo json_encode(["success" => false, "error" => "Unable to connect to SMTP host."]);
+                    echo json_encode(["success" => false, "error" => $smtpErr->getMessage() ?: "SMTP connection failed."]);
                 }
                 break;
 
@@ -469,13 +512,18 @@ try {
                     echo json_encode(["success" => false, "error" => "Enter a valid recipient email address."]);
                     exit();
                 }
-                $mail = getMailer($pdo, $tenant_id);
-                $mail->addAddress($toEmail);
-                $mail->Subject = 'Organization Mail Setup Verified';
-                $mail->isHTML(true);
-                $mail->Body = "<div style='font-family:sans-serif;padding:16px'><h3>Mail Setup Confirmed</h3><p>Your outgoing organization SMTP configuration is working properly.</p></div>";
-                $mail->send();
-                echo json_encode(["success" => true, "message" => "Test email sent to {$toEmail}."]);
+                try {
+                    $mail = getMailer($pdo, $tenant_id);
+                    $mail->addAddress($toEmail);
+                    $mail->Subject = 'Organization Mail Setup Verified';
+                    $mail->isHTML(true);
+                    $mail->Body = "<div style='font-family:sans-serif;padding:16px'><h3>Mail Setup Confirmed</h3><p>Your outgoing organization SMTP configuration is working properly.</p></div>";
+                    $mail->send();
+                    echo json_encode(["success" => true, "message" => "Test email sent to {$toEmail}."]);
+                } catch (\Throwable $mailErr) {
+                    http_response_code(400);
+                    echo json_encode(["success" => false, "error" => $mailErr->getMessage() ?: "Failed to send test email."]);
+                }
                 break;
 
             case 'save_department':
