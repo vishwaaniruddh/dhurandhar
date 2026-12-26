@@ -288,7 +288,8 @@ const OrgSetupWizard = () => {
 
   const handleSendTestMail = async () => {
     if (!testEmailTo.trim()) return toast.warning('Enter a recipient email address.');
-    await postAction({ action: 'save_smtp', ...smtpForm });
+    const saveRes = await postAction({ action: 'save_smtp', ...smtpForm });
+    if (!saveRes?.success) return;
     setSmtpTestBusy(true);
     try {
       const res = await fetch(`${apiBaseUrl}/org-setup`, {
