@@ -103,8 +103,7 @@ function buildOrgSetupState($pdo, $tenant_id) {
     ];
     try {
         $pdo->exec("CREATE TABLE IF NOT EXISTS smtp_settings (
-            id INT AUTO_INCREMENT PRIMARY KEY,
-            tenant_id INT NOT NULL,
+            tenant_id INT NOT NULL PRIMARY KEY,
             host VARCHAR(255) NOT NULL DEFAULT '',
             port INT NOT NULL DEFAULT 465,
             encryption VARCHAR(20) NOT NULL DEFAULT 'ssl',
@@ -113,8 +112,7 @@ function buildOrgSetupState($pdo, $tenant_id) {
             from_name VARCHAR(255) NOT NULL DEFAULT '',
             from_email VARCHAR(255) NOT NULL DEFAULT '',
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-            UNIQUE KEY uq_smtp_tenant (tenant_id)
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $sStmt = $pdo->prepare("SELECT host, port, encryption, username, password, from_name, from_email FROM smtp_settings WHERE tenant_id = ? LIMIT 1");
         $sStmt->execute([$tenant_id]);
@@ -433,21 +431,29 @@ try {
                     exit();
                 }
 
-                $stmt = $pdo->prepare("SELECT id, password FROM smtp_settings WHERE tenant_id = ? LIMIT 1");
+                $stmt = $pdo->prepare("SELECT tenant_id, password FROM smtp_settings WHERE tenant_id = ? LIMIT 1");
                 $stmt->execute([$tenant_id]);
                 $existing = $stmt->fetch(PDO::FETCH_ASSOC);
+                $finalPass = ($password !== '') ? $password : ($existing['password'] ?? '');
+                if ($finalPass === '') {
+                    http_response_code(400);
+                    echo json_encode(["success" => false, "error" => "SMTP password is required."]);
+                    exit();
+                }
+
                 if ($existing) {
-                    $finalPass = ($password !== '') ? $password : ($existing['password'] ?? '');
                     $upd = $pdo->prepare("UPDATE smtp_settings SET host = ?, port = ?, encryption = ?, username = ?, password = ?, from_name = ?, from_email = ? WHERE tenant_id = ?");
                     $upd->execute([$host, $port, $encryption, $username, $finalPass, $fromName, $fromEmail, $tenant_id]);
                 } else {
-                    if ($password === '') {
-                        http_response_code(400);
-                        echo json_encode(["success" => false, "error" => "SMTP password is required."]);
-                        exit();
-                    }
-                    $ins = $pdo->prepare("INSERT INTO smtp_settings (tenant_id, host, port, encryption, username, password, from_name, from_email) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
-                    $ins->execute([$tenant_id, $host, $port, $encryption, $username, $password, $fromName, $fromEmail]);
+                    $ins = $pdo->prepare("
+                        INSERT INTO smtp_settings (tenant_id, host, port, encryption, username, password, from_name, from_email)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        ON DUPLICATE KEY UPDATE
+                        host = VALUES(host), port = VALUES(port), encryption = VALUES(encryption),
+                        username = VALUES(username), password = VALUES(password),
+                        from_name = VALUES(from_name), from_email = VALUES(from_email)
+                    ");
+                    $ins->execute([$tenant_id, $host, $port, $encryption, $username, $finalPass, $fromName, $fromEmail]);
                 }
 
                 echo json_encode(["success" => true, "message" => "Organization mail server configured.", "state" => buildOrgSetupState($pdo, $tenant_id)]);
