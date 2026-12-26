@@ -588,6 +588,12 @@ if (!function_exists('computeUserWorkUpdateStatus')) {
 if (!function_exists('evaluateAndEmitWorkUpdateNotification')) {
     function evaluateAndEmitWorkUpdateNotification($pdo, $tenant_id, $userId, $userRole) {
         try {
+            $tid = intval($tenant_id ?: 1);
+            $hrmsChk = $pdo->prepare("SELECT 1 FROM tenant_apps WHERE tenant_id = ? AND LOWER(TRIM(app_id)) = 'hrms' LIMIT 1");
+            $hrmsChk->execute([$tid]);
+            if (!$hrmsChk->fetchColumn()) {
+                return false;
+            }
             $settings = getWorkUpdateSettings($pdo, $tenant_id);
             if (!$settings['enabled'] || !$settings['notify_on_overdue']) {
                 return false;

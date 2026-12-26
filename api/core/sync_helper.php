@@ -435,8 +435,17 @@ function provisionEmployeeUserAccount($pdo, $tenant_id, $employee_id, $email, $f
         $updParams[] = $targetUid;
         $pdo->prepare("UPDATE users SET " . implode(', ', $updFields) . " WHERE id = ?")->execute($updParams);
 
+        $tenantAppsStmt = $pdo->prepare("SELECT app_id FROM tenant_apps WHERE tenant_id = ? AND LOWER(app_id) != 'array' AND TRIM(app_id) != ''");
+        $tenantAppsStmt->execute([$tenant_id]);
+        $tenantGrantedApps = array_values(array_unique(array_map('strtolower', $tenantAppsStmt->fetchAll(PDO::FETCH_COLUMN) ?: [])));
+
         if (!empty($options['sync_role_and_apps']) && isset($options['assigned_apps']) && is_array($options['assigned_apps']) && !$isSuperadminUser) {
-            $validApps = sanitizeAssignedApps($options['assigned_apps'], ['hrms']);
+            $fallbackApps = !empty($tenantGrantedApps) ? $tenantGrantedApps : ['hrms'];
+            $validApps = sanitizeAssignedApps($options['assigned_apps'], $fallbackApps);
+            if (!empty($tenantGrantedApps)) {
+                $scoped = array_values(array_intersect($validApps, $tenantGrantedApps));
+                $validApps = !empty($scoped) ? $scoped : $tenantGrantedApps;
+            }
             $pdo->prepare("DELETE FROM user_apps WHERE user_id = ?")->execute([$targetUid]);
             $insApp = $pdo->prepare("INSERT INTO user_apps (user_id, app_id, tenant_id) VALUES (?, ?, ?)");
             foreach ($validApps as $aid) {
@@ -479,7 +488,16 @@ function provisionEmployeeUserAccount($pdo, $tenant_id, $employee_id, $email, $f
         $role = 'Manager';
     }
 
-    $assignedApps = sanitizeAssignedApps($options['assigned_apps'] ?? ['hrms'], ['hrms']);
+    $tenantAppsStmtNew = $pdo->prepare("SELECT app_id FROM tenant_apps WHERE tenant_id = ? AND LOWER(app_id) != 'array' AND TRIM(app_id) != ''");
+    $tenantAppsStmtNew->execute([$tenant_id]);
+    $tenantGrantedNew = array_values(array_unique(array_map('strtolower', $tenantAppsStmtNew->fetchAll(PDO::FETCH_COLUMN) ?: [])));
+    $defaultFallbackApps = !empty($tenantGrantedNew) ? $tenantGrantedNew : ['hrms'];
+
+    $assignedApps = sanitizeAssignedApps($options['assigned_apps'] ?? $defaultFallbackApps, $defaultFallbackApps);
+    if (!empty($tenantGrantedNew)) {
+        $scopedNew = array_values(array_intersect($assignedApps, $tenantGrantedNew));
+        $assignedApps = !empty($scopedNew) ? $scopedNew : $tenantGrantedNew;
+    }
     $isGeneratedPassword = false;
     if ($requestedPassword !== '') {
         $plainPassword = $requestedPassword;
@@ -491,6 +509,27 @@ function provisionEmployeeUserAccount($pdo, $tenant_id, $employee_id, $email, $f
     $isActive = array_key_exists('is_active', $options) && $options['is_active'] !== null
         ? (!empty($options['is_active']) ? 1 : 0)
         : 1;
+
+    if ($isActive === 1) {
+        try {
+            $limStmt = $pdo->prepare("SELECT subscription_status, trial_user_limit FROM tenants WHERE id = ? LIMIT 1");
+            $limStmt->execute([$tenant_id]);
+            $tLimRow = $limStmt->fetch(PDO::FETCH_ASSOC);
+            if ($tLimRow && strtolower((string)($tLimRow['subscription_status'] ?? '')) === 'trialing' && !empty($tLimRow['trial_user_limit'])) {
+                $cntStmt = $pdo->prepare("SELECT COUNT(*) FROM users WHERE tenant_id = ? AND COALESCE(is_active, 1) = 1");
+                $cntStmt->execute([$tenant_id]);
+                if (intval($cntStmt->fetchColumn()) >= intval($tLimRow['trial_user_limit'])) {
+                    return [
+                        'status' => 'conflict_other_tenant',
+                        'linked' => false,
+                        'created' => false,
+                        'user_id' => null,
+                        'error' => "Free trial active seat limit ({$tLimRow['trial_user_limit']} users) reached. Upgrade your plan to provision more login accounts.",
+                    ];
+                }
+            }
+        } catch (\Throwable $e) {}
+    }
 
     $ins = $pdo->prepare("INSERT INTO users (first_name, last_name, email, contact, gender, address, password, role, is_active, tenant_id, is_first_login) VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, 1)");
     $ins->execute([$first_name, $last_name, $email, (string)$phone, (string)($gender ?: 'Other'), $hashedPassword, $role, $isActive, $tenant_id]);

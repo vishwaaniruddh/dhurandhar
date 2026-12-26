@@ -5,6 +5,7 @@ require_once __DIR__ . '/jwt.php';
 require_once __DIR__ . '/language_helper.php';
 require_once __DIR__ . '/location_tracking.php';
 require_once __DIR__ . '/device_security.php';
+require_once __DIR__ . '/trial_helper.php';
 
 header('Content-Type: application/json');
 
@@ -94,18 +95,30 @@ try {
     unset($user['password']); // security
     $user['location_config'] = getEffectiveUserLocationConfig($pdo, intval($user['id']), intval($user['tenant_id'] ?: 1));
 
-    // Fetch allowed apps
+    // Fetch allowed apps (and full tenant licensed modules)
     if ($user['role'] === 'Superadmin') {
-        $user['apps'] = ['crm', 'hrms', 'accounting', 'inventory', 'servicedesk'];
-    } else if ($user['role'] === 'Admin') {
-        $astmt = $pdo->prepare("SELECT app_id FROM tenant_apps WHERE tenant_id = ?");
-        $astmt->execute([$user['tenant_id']]);
-        $user['apps'] = $astmt->fetchAll(PDO::FETCH_COLUMN);
+        $allApps = ['crm', 'hrms', 'accounting', 'inventory', 'servicedesk'];
+        $user['tenant_apps'] = $allApps;
+        $user['apps'] = $allApps;
     } else {
-        $astmt = $pdo->prepare("SELECT app_id FROM user_apps WHERE user_id = ?");
-        $astmt->execute([$user['id']]);
-        $user['apps'] = $astmt->fetchAll(PDO::FETCH_COLUMN);
+        $tastmt = $pdo->prepare("SELECT app_id FROM tenant_apps WHERE tenant_id = ? AND LOWER(app_id) != 'array' AND TRIM(app_id) != ''");
+        $tastmt->execute([$user['tenant_id']]);
+        $tenantApps = array_values(array_unique(array_map('strtolower', $tastmt->fetchAll(PDO::FETCH_COLUMN) ?: [])));
+        $user['tenant_apps'] = $tenantApps;
+
+        if ($user['role'] === 'Admin') {
+            $user['apps'] = $tenantApps;
+        } else {
+            $astmt = $pdo->prepare("SELECT app_id FROM user_apps WHERE user_id = ? AND LOWER(app_id) != 'array' AND TRIM(app_id) != ''");
+            $astmt->execute([$user['id']]);
+            $uApps = array_values(array_unique(array_map('strtolower', $astmt->fetchAll(PDO::FETCH_COLUMN) ?: [])));
+            $user['apps'] = !empty($tenantApps) ? array_values(array_intersect($uApps, $tenantApps)) : $uApps;
+        }
     }
+
+    $user['tenant_trial'] = (!empty($user['tenant_id']) && ($user['role'] ?? '') !== 'Superadmin')
+        ? evaluateTenantTrialState($pdo, intval($user['tenant_id']))
+        : null;
 
     echo json_encode([
         "success" => true,

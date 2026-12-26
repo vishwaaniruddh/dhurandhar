@@ -26,6 +26,7 @@ $route = trim($route, '/');
 require_once __DIR__ . '/core/db.php';
 require_once __DIR__ . '/core/jwt.php';
 require_once __DIR__ . '/core/device_security.php';
+require_once __DIR__ . '/core/trial_helper.php';
 
 if (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(200);
@@ -33,7 +34,7 @@ if (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'OPTIONS
 }
 
 // Global check: Block all non-exempt requests if the tenant is soft-deleted (suspended)
-$route_exempt = ['auth', 'change-password', 'reset-password', 'tenants', 'superadmin/analytics', 'superadmin/apps', 'superadmin/db-sync', 'superadmin/app-releases', 'app-version', 'app-notices', 'app-notice', 'apps', 'settings', 'subscriptions/plans', 'web-to-lead', 'webtolead', 'w2l'];
+$route_exempt = ['auth', 'change-password', 'reset-password', 'tenants', 'superadmin/analytics', 'superadmin/apps', 'superadmin/db-sync', 'superadmin/app-releases', 'superadmin/trial-controls', 'app-version', 'app-notices', 'app-notice', 'apps', 'settings', 'subscriptions/plans', 'subscriptions/tenant_billing', 'trial-status', 'public/signup', 'public/pricing', 'payments/razorpay', 'payments/razorpay/webhook', 'web-to-lead', 'webtolead', 'w2l'];
 if (!in_array($route, $route_exempt)) {
     $tid = getTenantId();
     $chk = $pdo->prepare("SELECT is_deleted FROM tenants WHERE id = ?");
@@ -43,6 +44,27 @@ if (!in_array($route, $route_exempt)) {
         http_response_code(403);
         echo json_encode(["success" => false, "error" => "This organization workspace has been suspended. Please contact system administrator."]);
         exit();
+    }
+
+    // Expired trial read-only guard for mutating requests (non-Superadmin)
+    $reqMethod = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
+    if (in_array($reqMethod, ['POST', 'PUT', 'PATCH', 'DELETE'], true) && !in_array($route, ['me', 'user-language', 'language'], true)) {
+        $bearerTokTrial = getBearerToken();
+        $decTrial = $bearerTokTrial ? jwt_decode($bearerTokTrial) : null;
+        $isSuperadminReq = ($decTrial && ($decTrial['role'] ?? '') === 'Superadmin');
+        if (!$isSuperadminReq && $tid > 0) {
+            $tState = evaluateTenantTrialState($pdo, $tid);
+            if ($tState && !empty($tState['is_readonly'])) {
+                http_response_code(402);
+                echo json_encode([
+                    "success" => false,
+                    "code" => "TRIAL_EXPIRED",
+                    "error_code" => "TRIAL_EXPIRED",
+                    "error" => "Your free trial has expired. Your workspace is in read-only mode — please upgrade your plan to continue adding or editing records."
+                ]);
+                exit();
+            }
+        }
     }
 
     // Single active session enforcement: check if current device session was revoked by a newer login or device reset
@@ -220,6 +242,9 @@ switch ($route) {
     case 'smtp-config':
         require_once __DIR__ . '/core/smtp_config.php';
         break;
+    case 'org-setup':
+        require_once __DIR__ . '/core/org_setup.php';
+        break;
     case 'email-templates':
     case 'send-lead-email':
         require_once __DIR__ . '/modules/leads/email_templates.php';
@@ -256,11 +281,27 @@ switch ($route) {
     case 'app-notice':
         require_once __DIR__ . '/core/app_notices.php';
         break;
+    case 'public/signup':
+    case 'public/pricing':
+        require_once __DIR__ . '/core/public_signup.php';
+        break;
+    case 'trial-status':
+        require_once __DIR__ . '/core/trial_status.php';
+        break;
+    case 'superadmin/trial-controls':
+        require_once __DIR__ . '/modules/superadmin/trial_controls.php';
+        break;
     case 'subscriptions/plans':
         require_once __DIR__ . '/core/subscriptions/plans.php';
         break;
     case 'subscriptions/tenant_billing':
         require_once __DIR__ . '/core/subscriptions/tenant_billing.php';
+        break;
+    case 'payments/razorpay':
+        require_once __DIR__ . '/core/payments/razorpay.php';
+        break;
+    case 'payments/razorpay/webhook':
+        require_once __DIR__ . '/core/payments/razorpay_webhook.php';
         break;
     // HRMS Module Routes
     case 'hrms/departments':
