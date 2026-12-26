@@ -1,0 +1,10 @@
+User-agent: *
+Allow: /
+Allow: /pricing
+Allow: /signup
+Allow: /login
+Disallow: /superadmin/
+Disallow: /feature/
+Disallow: /api/
+
+Sitemap: https://workforce.sarsspl.com/sitemap.xml

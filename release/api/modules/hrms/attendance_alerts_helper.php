@@ -66,6 +66,39 @@ if (!function_exists('evaluateMissedAttendanceAlertsForTenant')) {
         if ($curSec === null) return 0;
 
         try {
+            // Only evaluate HRMS attendance alerts for tenants that actively license HRMS and have workspace setup (offices/shifts) configured
+            $hrmsAppStmt = $pdo->prepare("SELECT 1 FROM tenant_apps WHERE tenant_id = ? AND LOWER(TRIM(app_id)) = 'hrms' LIMIT 1");
+            $hrmsAppStmt->execute([$tid]);
+            $hasHrmsApp = (bool)$hrmsAppStmt->fetchColumn();
+
+            $hasConfiguredWorkspace = false;
+            if ($hasHrmsApp) {
+                $officeCnt = 0;
+                $shiftCnt = 0;
+                try {
+                    $oStmt = $pdo->prepare("SELECT COUNT(*) FROM hrms_offices WHERE tenant_id = ? AND is_active = 1");
+                    $oStmt->execute([$tid]);
+                    $officeCnt = intval($oStmt->fetchColumn());
+                } catch (\Throwable $e) {}
+                try {
+                    $sStmt = $pdo->prepare("SELECT COUNT(*) FROM hrms_shifts WHERE tenant_id = ? AND is_active = 1");
+                    $sStmt->execute([$tid]);
+                    $shiftCnt = intval($sStmt->fetchColumn());
+                } catch (\Throwable $e) {}
+                $hasConfiguredWorkspace = ($officeCnt > 0 || $shiftCnt > 0);
+            }
+
+            if (!$hasHrmsApp || !$hasConfiguredWorkspace) {
+                try {
+                    if (!$hasHrmsApp) {
+                        $pdo->prepare("DELETE FROM notifications WHERE tenant_id = ? AND type IN ('attendance_missed', 'attendance_punch', 'work_update_due')")->execute([$tid]);
+                    } else {
+                        $pdo->prepare("DELETE FROM notifications WHERE tenant_id = ? AND type = 'attendance_missed' AND message LIKE '%Default Shift%'")->execute([$tid]);
+                    }
+                } catch (\Throwable $e) {}
+                return 0;
+            }
+
             // Skip holidays
             $hStmt = $pdo->prepare("SELECT id FROM hrms_holidays WHERE tenant_id = ? AND date = ? LIMIT 1");
             $hStmt->execute([$tid, $today]);

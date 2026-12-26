@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useId, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   Mail,
   Lock,
@@ -13,20 +13,24 @@ import {
   CheckCircle2,
   KeyRound,
   RefreshCw,
+  Sparkles,
 } from 'lucide-react';
 import { basePath, apiBaseUrl } from '../utils/env.js';
 import { useSettings } from '../components/SettingsContext';
 import { useAuth } from '../context/AuthContext';
 import { useI18n } from '../i18n/I18nContext';
 import AuthSplitShell, { BrandMarkSvg } from '../components/auth/AuthSplitShell';
+import SeoMeta from '../components/SeoMeta';
 import { Button, Input } from '../components/ui';
 
 const REMEMBER_EMAIL_KEY = 'crm_remember_email';
 
 const Login = () => {
   const navigate = useNavigate();
-  const { settings, refetchSettings } = useSettings();
+  const { settings, saasVisibility, refetchSettings } = useSettings();
   const { login: authLogin } = useAuth();
+  const showTrial = Boolean(saasVisibility?.public_trial_visible);
+  const showPricing = Boolean(saasVisibility?.public_pricing_visible);
   const { t } = useI18n();
 
   const uid = useId();
@@ -378,6 +382,11 @@ const Login = () => {
 
   return (
     <AuthSplitShell>
+      <SeoMeta
+        canonicalPath="/login"
+        title="Sign In — SAR Workforce ERP"
+        description="Sign in to your SAR Workforce ERP workspace or launch a 14-day free trial."
+      />
       {/* Polite screen-reader live region for accessible error announcements */}
       <div role="status" aria-live="polite" className="visually-hidden">
         {liveAnnouncement}
@@ -385,16 +394,16 @@ const Login = () => {
 
       <section
         aria-label={currentStepTitle}
-        className="bg-white border border-neutral-200/90 rounded-2xl shadow-[0_14px_40px_-14px_rgba(15,23,42,0.12)] overflow-hidden"
+        className="bg-white border border-[#E4E4E7] rounded-xl shadow-[0_4px_20px_-4px_rgba(24,24,27,0.06)] overflow-hidden"
       >
-        {/* Top Accent Hairline */}
-        <div className="h-1 w-full bg-gradient-to-r from-neutral-900 via-blue-600 to-emerald-500" />
+        {/* Top Cobalt & Ink Accent Hairline */}
+        <div className="h-1 w-full bg-gradient-to-r from-[#09090B] via-[#1D4ED8] to-[#059669]" />
 
-        <div className="p-7 sm:p-8">
+        <div className="p-6 sm:p-7">
           {/* Card Heading */}
-          <div className="mb-6">
-            <div className="flex items-center justify-between gap-2 mb-3">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-neutral-100 border border-neutral-200 text-[11px] font-semibold text-neutral-700">
+          <div className="mb-5">
+            <div className="flex items-center justify-between gap-2 mb-2.5">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#EFF6FF] text-[#1D4ED8] font-headline text-[10.5px] font-bold uppercase tracking-wider">
                 {is2FA ? (
                   <>
                     <ShieldCheck className="h-3 w-3 text-emerald-600" />
@@ -402,12 +411,12 @@ const Login = () => {
                   </>
                 ) : isForgotPassword ? (
                   <>
-                    <KeyRound className="h-3 w-3 text-blue-600" />
+                    <KeyRound className="h-3 w-3 text-[#1D4ED8]" />
                     <span>{t('Account Recovery')}</span>
                   </>
                 ) : (
                   <>
-                    <Lock className="h-3 w-3 text-neutral-600" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#1D4ED8]" />
                     <span>{t('Workspace Sign In')}</span>
                   </>
                 )}
@@ -425,11 +434,11 @@ const Login = () => {
             <h2
               ref={stepHeadingRef}
               tabIndex={-1}
-              className="text-2xl font-bold tracking-tight text-neutral-900 outline-none"
+              className="font-headline text-2xl font-bold tracking-tight text-[#18181B] outline-none"
             >
               {currentStepTitle}
             </h2>
-            <p className="mt-1.5 text-xs text-neutral-500 leading-relaxed">
+            <p className="mt-1 text-[13px] text-[#52525B] leading-relaxed">
               {currentStepSubtitle}
             </p>
           </div>
@@ -661,18 +670,20 @@ const Login = () => {
             <form onSubmit={handleSubmit} method="POST" noValidate className="space-y-4">
               {/* Email Input */}
               <div className="auth-field">
-                <label
-                  htmlFor={emailId}
-                  className="block text-xs font-semibold text-neutral-800 mb-1"
-                >
-                  {t('Email Address')} <span aria-hidden="true" className="text-red-500">*</span>
-                </label>
-                <span id={emailHintId} className="block text-[11px] text-neutral-500 mb-1.5">
-                  {t('Format: name@company.com')}
-                </span>
+                <div className="flex items-center justify-between mb-1">
+                  <label
+                    htmlFor={emailId}
+                    className="font-headline text-[11px] font-bold uppercase tracking-wider text-[#71717A]"
+                  >
+                    {t('Email Address')} <span aria-hidden="true" className="text-red-600">*</span>
+                  </label>
+                  <span id={emailHintId} className="text-[11px] text-[#71717A]">
+                    {t('Format: name@company.com')}
+                  </span>
+                </div>
                 <div className="relative">
                   <Mail
-                    className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-neutral-400 pointer-events-none"
+                    className="absolute left-1 top-1/2 -translate-y-1/2 h-4 w-4 text-[#71717A] pointer-events-none"
                     aria-hidden="true"
                   />
                   <Input
@@ -698,7 +709,7 @@ const Login = () => {
                       clearFieldOnEdit('email', e.target);
                     }}
                     onBlur={(e) => syncFieldBlur('email', e.target, email)}
-                    className="auth-input pl-10 min-h-[46px] bg-white border-neutral-300 rounded-xl focus-visible:border-neutral-900"
+                    className="auth-input pl-7 h-10 text-sm focus-visible:border-[#1D4ED8]"
                   />
                 </div>
                 <div id={emailErrId} className="auth-field-error">
@@ -709,12 +720,12 @@ const Login = () => {
 
               {/* Password Input */}
               <div className="auth-field">
-                <div className="flex items-center justify-between mb-1.5">
+                <div className="flex items-center justify-between mb-1">
                   <label
                     htmlFor={passwordId}
-                    className="block text-xs font-semibold text-neutral-800"
+                    className="font-headline text-[11px] font-bold uppercase tracking-wider text-[#71717A]"
                   >
-                    {t('Password')} <span aria-hidden="true" className="text-red-500">*</span>
+                    {t('Password')} <span aria-hidden="true" className="text-red-600">*</span>
                   </label>
                   <button
                     type="button"
@@ -724,14 +735,14 @@ const Login = () => {
                       setError('');
                       setForgotSuccess('');
                     }}
-                    className="text-xs font-semibold text-blue-600 hover:text-blue-800 transition-colors cursor-pointer"
+                    className="text-xs font-semibold text-[#1D4ED8] hover:text-blue-800 transition-colors cursor-pointer"
                   >
                     {t('Forgot Password?')}
                   </button>
                 </div>
                 <div className="relative">
                   <Lock
-                    className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-neutral-400 pointer-events-none"
+                    className="absolute left-1 top-1/2 -translate-y-1/2 h-4 w-4 text-[#71717A] pointer-events-none"
                     aria-hidden="true"
                   />
                   <Input
@@ -751,7 +762,7 @@ const Login = () => {
                       clearFieldOnEdit('password', e.target);
                     }}
                     onBlur={(e) => syncFieldBlur('password', e.target, password)}
-                    className="auth-input pl-10 pr-11 min-h-[46px] bg-white border-neutral-300 rounded-xl focus-visible:border-neutral-900 font-mono"
+                    className="auth-input pl-7 pr-10 h-10 font-mono focus-visible:border-[#1D4ED8]"
                   />
                   <button
                     type="button"
@@ -759,7 +770,7 @@ const Login = () => {
                     aria-label={showPassword ? t('Hide password') : t('Show password')}
                     aria-describedby={toggleWarnId}
                     onClick={() => setShowPassword((v) => !v)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-neutral-900 p-2 rounded-lg cursor-pointer transition-colors"
+                    className="absolute right-0 top-1/2 -translate-y-1/2 text-[#71717A] hover:text-[#18181B] p-1.5 rounded-lg cursor-pointer transition-colors"
                   >
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
@@ -780,11 +791,11 @@ const Login = () => {
                   type="checkbox"
                   checked={rememberEmail}
                   onChange={(e) => setRememberEmail(e.target.checked)}
-                  className="h-4 w-4 rounded border-neutral-300 accent-neutral-900 cursor-pointer"
+                  className="h-4 w-4 rounded border-zinc-300 accent-[#1D4ED8] cursor-pointer"
                 />
                 <label
                   htmlFor={rememberId}
-                  className="text-xs font-medium text-neutral-600 cursor-pointer select-none"
+                  className="text-[13px] font-medium text-[#52525B] cursor-pointer select-none"
                 >
                   {t('Remember my work email on this device')}
                 </label>
@@ -794,7 +805,7 @@ const Login = () => {
               <Button
                 type="submit"
                 disabled={loading}
-                className="w-full min-h-[48px] text-sm font-semibold bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl shadow-sm flex items-center justify-center gap-2 cursor-pointer transition-all mt-1"
+                className="w-full h-11 text-sm font-headline font-semibold bg-[#09090B] hover:bg-[#18181B] text-white rounded-lg shadow-sm flex items-center justify-center gap-2 cursor-pointer transition-all"
               >
                 {loading ? (
                   <>
@@ -808,6 +819,34 @@ const Login = () => {
                   </>
                 )}
               </Button>
+
+              {/* 2-Step OTP Notice & Trial Footer */}
+              <div className="flex items-start gap-2.5 p-3 rounded-lg bg-[#F4F1EA] border border-[#E4E4E7]">
+                <ShieldCheck className="h-4 w-4 text-[#1D4ED8] shrink-0 mt-0.5" />
+                <p className="text-[11.5px] text-[#52525B] leading-snug">
+                  <span className="font-semibold text-[#18181B]">{t('2-Step OTP Protection')}:</span>{' '}
+                  {t('Unrecognized browsers verify with a 6-digit email code after password sign-in.')}
+                </p>
+              </div>
+
+              {(showTrial || showPricing) && (
+                <div className="pt-3 border-t border-[#E4E4E7] flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
+                  {showTrial && (
+                    <Link
+                      to="/signup"
+                      className="font-semibold text-[#1D4ED8] hover:text-blue-800 inline-flex items-center gap-1 transition-colors"
+                    >
+                      <span>{t('New organization? Start 14-day free trial')}</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Link>
+                  )}
+                  {showPricing && (
+                    <Link to="/pricing" className="font-medium text-[#52525B] hover:text-[#18181B]">
+                      {t('Compare Plans')}
+                    </Link>
+                  )}
+                </div>
+              )}
             </form>
           )}
         </div>

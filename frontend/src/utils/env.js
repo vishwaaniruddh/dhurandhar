@@ -12,6 +12,9 @@ export function getAppBasePath() {
   const topLevelSegments = [
     'login',
     'login2',
+    'signup',
+    'start-trial',
+    'pricing',
     'reset-password',
     'select-app',
     'employees',

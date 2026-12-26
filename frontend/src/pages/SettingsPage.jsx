@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { 
   User, 
@@ -28,6 +28,7 @@ import { useToast } from '../components/NotificationContext';
 import { apiBaseUrl } from '../utils/env.js';
 import SiteBrandingSettings from './SiteBrandingSettings';
 import TenantBillingSettings from './TenantBillingSettings';
+import RazorpayGatewayPanel from '../features/superadmin/components/RazorpayGatewayPanel';
 import LoginActivityTab from '../features/settings/components/LoginActivityTab';
 import SecurityPoliciesTab from '../features/settings/components/SecurityPoliciesTab';
 import AutoDelegationTab from '../features/settings/components/AutoDelegationTab';
@@ -66,6 +67,7 @@ const SettingsPage = () => {
   const { user: currentUser } = useAuth();
   const { t } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
 
   const isSuperadmin = currentUser?.role === 'Superadmin';
   const isAdminOrManager = currentUser?.role === 'Admin' || currentUser?.role === 'Manager';
@@ -432,39 +434,52 @@ const SettingsPage = () => {
     tabs.push({ id: 'Billing', icon: CreditCard, label: 'Billing & Subscriptions', desc: 'Plan status and billing records' });
   } else if (isSuperadmin) {
     tabs.push({ id: 'Site Branding', icon: Monitor, label: 'Site Branding', desc: 'Global branding and logo' });
+    tabs.push({ id: 'Payment Gateway', icon: CreditCard, label: 'Razorpay Payments', desc: 'Keys, webhooks & payment ledger' });
   }
 
   return (
     <div className="space-y-6 pb-16">
       
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-2 border-b border-neutral-200/80 dark:border-neutral-800">
+      {/* Executive Page Header */}
+      <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-neutral-900 dark:text-neutral-100">
+            <h1 className="font-headline text-2xl font-extrabold tracking-tight text-slate-900">
               {t('Account & System Settings')}
             </h1>
-            <Badge variant="outline" className="text-xs px-2.5 py-0.5 border-neutral-200 dark:border-neutral-800">
+            <Badge variant="outline" className="text-xs px-2.5 py-0.5 border-blue-200 bg-blue-50 text-blue-700 font-semibold">
               {currentUser?.role || 'User'}
             </Badge>
           </div>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400">
-            {t('Manage your personal profile, security credentials, organization identity, and mailer integrations.')}
+          <p className="text-xs sm:text-sm text-slate-500">
+            {t('Manage your personal profile, security credentials, organization identity, white-label branding, and mailer integrations.')}
           </p>
         </div>
 
-        {/* User Context Pill */}
-        <div className="flex items-center gap-3 bg-neutral-50 dark:bg-neutral-900 px-3.5 py-2 rounded-xl border border-neutral-200/80 dark:border-neutral-800 shrink-0">
-          <div className="h-9 w-9 rounded-full bg-neutral-900 dark:bg-white text-white dark:text-neutral-900 font-bold text-xs flex items-center justify-center shadow-xs">
+        {/* User Context Pill & Setup Wizard CTA */}
+        <div className="flex items-center gap-3 shrink-0 flex-wrap">
+          {isAdminOrManager && (
+            <Button
+              type="button"
+              onClick={() => navigate('/setup-wizard')}
+              className="bg-[#0A0F1C] hover:bg-slate-800 text-white text-xs h-10 px-4 rounded-xl"
+            >
+              <Sparkles className="h-3.5 w-3.5 mr-1.5 text-blue-400" />
+              {t('Setup Wizard')}
+            </Button>
+          )}
+          <div className="flex items-center gap-3 bg-slate-50 px-4 py-2.5 rounded-xl border border-slate-200/80 shrink-0">
+          <div className="h-9 w-9 rounded-full bg-slate-900 text-white font-headline font-bold text-xs flex items-center justify-center shadow-xs">
             {getProfileInitials()}
           </div>
           <div className="text-xs">
-            <span className="font-semibold text-neutral-900 dark:text-neutral-100 block">
+            <span className="font-semibold text-slate-900 block">
               {profileForm.first_name} {profileForm.last_name}
             </span>
-            <span className="text-[11px] text-neutral-500">
+            <span className="text-[11px] text-slate-500">
               {companyForm.name || 'Workspace'}
             </span>
+          </div>
           </div>
         </div>
       </div>
@@ -883,6 +898,11 @@ const SettingsPage = () => {
                 <TenantBillingSettings />
               </CardContent>
             </Card>
+          )}
+
+          {/* TAB: SUPERADMIN RAZORPAY PAYMENT GATEWAY */}
+          {activeTab === 'Payment Gateway' && isSuperadmin && (
+            <RazorpayGatewayPanel />
           )}
 
           {/* TAB 6: SMTP EMAIL SERVER CONFIGURATION */}

@@ -34,9 +34,19 @@ try {
             // Opportunistically purge any broken legacy mock notifications (e.g. referencing broken route /feature/leads/table)
             purgeLegacyDummyNotifications($pdo, $tenant_id, $userId);
 
-            // Opportunistically evaluate periodic HRMS Work Update overdue reminders & +15m missed attendance alerts
-            evaluateAndEmitWorkUpdateNotification($pdo, $tenant_id, $userId, $userRole);
-            evaluateMissedAttendanceAlertsForTenant($pdo, $tenant_id, $userId, $userRole);
+            // Check whether tenant actually licenses HRMS; purge stale HRMS alerts for non-HRMS tenants
+            $hrmsEnabledStmt = $pdo->prepare("SELECT 1 FROM tenant_apps WHERE tenant_id = ? AND LOWER(TRIM(app_id)) = 'hrms' LIMIT 1");
+            $hrmsEnabledStmt->execute([$tenant_id]);
+            $hasHrmsModule = (bool)$hrmsEnabledStmt->fetchColumn();
+            if ($hasHrmsModule) {
+                // Opportunistically evaluate periodic HRMS Work Update overdue reminders & +15m missed attendance alerts
+                evaluateAndEmitWorkUpdateNotification($pdo, $tenant_id, $userId, $userRole);
+                evaluateMissedAttendanceAlertsForTenant($pdo, $tenant_id, $userId, $userRole);
+            } else {
+                try {
+                    $pdo->prepare("DELETE FROM notifications WHERE tenant_id = ? AND type IN ('attendance_missed', 'attendance_punch', 'work_update_due')")->execute([$tenant_id]);
+                } catch (\Throwable $e) {}
+            }
 
             // Opportunistically sync real records if user has zero notifications
             $chkCountStmt = $pdo->prepare("SELECT COUNT(*) FROM notifications WHERE user_id = ?");

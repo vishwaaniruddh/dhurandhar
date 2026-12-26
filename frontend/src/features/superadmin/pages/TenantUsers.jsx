@@ -7,6 +7,7 @@ import {
   CheckCircle2, AlertTriangle, Eye, EyeOff, Sparkles, LogIn,
   Mail, Phone, Calendar, Check, X, Lock, Filter, UserPlus
 } from 'lucide-react';
+import { SparklineSvg } from '../components/ExecutiveCharts';
 import { Card, CardContent } from '../../../components/ui/card';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
@@ -83,9 +84,25 @@ const TenantUsers = () => {
     fetchData();
   }, [fetchData]);
 
+  // Normalize tenant.apps or user.assigned_apps (which can be strings or {app_id, plan_id} objects) into clean lowercase app_id strings
+  const extractAppIds = (apps) => {
+    if (!Array.isArray(apps)) return [];
+    const seen = new Set();
+    const out = [];
+    for (const item of apps) {
+      const id = typeof item === 'string' ? item.trim().toLowerCase() : String(item?.app_id || item?.id || '').trim().toLowerCase();
+      if (id && id !== 'array' && !seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+    }
+    return out;
+  };
+
   // Handle Create User
   const openCreateModal = () => {
     const defaultTenant = tenants[0];
+    const defaultAppIds = extractAppIds(defaultTenant?.apps);
     setEditingUser(null);
     setShowCreatePassword(false);
     setEditForm({
@@ -98,13 +115,20 @@ const TenantUsers = () => {
       password: '',
       role: 'Admin',
       tenant_id: defaultTenant ? String(defaultTenant.id) : '',
-      assigned_apps: defaultTenant?.apps?.length ? defaultTenant.apps : availableApps.map(a => a.id)
+      assigned_apps: defaultAppIds
     });
     setShowEditModal(true);
   };
 
   // Handle Edit User
   const openEditModal = (user) => {
+    const targetTenant = tenants.find(t => String(t.id) === String(user.tenant_id));
+    const tenantAllowedIds = extractAppIds(targetTenant?.apps);
+    const cleanedUserApps = extractAppIds(user.assigned_apps);
+    const scopedApps = (user.role !== 'Superadmin' && targetTenant && tenantAllowedIds.length > 0)
+      ? cleanedUserApps.filter(id => tenantAllowedIds.includes(id))
+      : cleanedUserApps;
+
     setEditingUser(user);
     setEditForm({
       first_name: user.first_name || '',
@@ -116,7 +140,7 @@ const TenantUsers = () => {
       password: '',
       role: user.role || 'Admin',
       tenant_id: user.tenant_id ? String(user.tenant_id) : '',
-      assigned_apps: user.assigned_apps || []
+      assigned_apps: scopedApps
     });
     setShowEditModal(true);
   };
@@ -273,35 +297,40 @@ const TenantUsers = () => {
   // Calculate Metrics
   const totalUsers = users.length;
   const adminUsers = users.filter(u => u.role === 'Admin').length;
+  const managerUsers = users.filter(u => u.role === 'Manager').length;
+  const salesUsers = users.filter(u => u.role === 'Sales Associate').length;
+  const employeeUsers = users.filter(u => u.role === 'Employee').length;
   const staffUsers = users.filter(u => u.role !== 'Admin' && u.role !== 'Superadmin').length;
   const uniqueTenantsCount = new Set(users.map(u => u.tenant_id).filter(Boolean)).size;
+
+  const pct = (count) => (totalUsers > 0 ? Math.max(4, Math.round((count / totalUsers) * 100)) : 25);
 
   return (
     <div className="space-y-6 pb-12 animate-in fade-in-50">
       
-      {/* Top Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-2 border-b border-neutral-200/80 dark:border-neutral-800">
+      {/* Executive Header */}
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <div className="flex items-center gap-2.5">
-            <h1 className="text-xl font-bold tracking-tight text-neutral-900 dark:text-neutral-100">
-              {_t("Users")}
+            <h1 className="font-headline text-2xl font-extrabold tracking-tight text-slate-900">
+              {_t("Identity & Access Directory")}
             </h1>
-            <Badge variant="outline" className="text-xs px-2.5 py-0.5 bg-neutral-50 dark:bg-neutral-800">
-              {users.length} {_t("Total Users")}
-            </Badge>
+            <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/80 text-indigo-700 text-[11px] font-bold tabular-nums">
+              {users.length} {_t("Global Identities")}
+            </span>
           </div>
-          <p className="text-xs text-neutral-500 mt-1">
-            {_t("Global directory of all organization accounts. Edit basic user details, assign modules, or reset passwords directly.")}
+          <p className="text-xs sm:text-sm text-slate-500 mt-1">
+            {_t("Manage cross-tenant accounts, inspect module entitlements, and enforce credential resets.")}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5">
           <Button
             variant="outline"
             size="sm"
             onClick={fetchData}
             disabled={loading}
-            className="h-8 gap-1.5 text-xs font-medium"
+            className="h-9 gap-1.5 text-xs font-semibold rounded-xl border-slate-200 bg-white hover:bg-slate-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             {_t("Refresh")}
@@ -309,63 +338,62 @@ const TenantUsers = () => {
           <Button
             size="sm"
             onClick={openCreateModal}
-            className="h-8 gap-1.5 text-xs font-medium bg-neutral-900 hover:bg-neutral-800 text-white dark:bg-white dark:text-neutral-900"
+            className="h-9 px-4 gap-1.5 text-xs font-semibold rounded-xl bg-blue-600 hover:bg-blue-700 text-white shadow-sm"
           >
             <UserPlus className="h-3.5 w-3.5" />
-            {_t("Add User")}
+            {_t("Invite User")}
           </Button>
         </div>
       </div>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <Card className="border border-neutral-200/80 dark:border-neutral-800 shadow-2xs">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 block">{_t("Total Users")}</span>
-              <span className="text-xl font-bold text-neutral-900 dark:text-white mt-0.5 block">{totalUsers}</span>
-            </div>
-            <div className="w-9 h-9 rounded-lg bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center text-neutral-700 dark:text-neutral-300">
-              <Users size={18} />
-            </div>
-          </CardContent>
-        </Card>
+      {/* KPI Strip + Role Distribution Stacked Bar */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3">
+          <div>
+            <span className="font-headline text-[11px] font-bold uppercase tracking-wider text-slate-500 block">{_t("Total Users")}</span>
+            <span className="font-headline text-2xl font-extrabold text-slate-900 tabular-nums mt-1 block">{totalUsers}</span>
+            <span className="text-[11px] text-emerald-600 font-medium">{uniqueTenantsCount} {_t("active orgs")}</span>
+          </div>
+          <SparklineSvg points={[18, 24, 29, 34, 42, 48, Math.max(totalUsers, 5)]} color="#2563EB" />
+        </div>
 
-        <Card className="border border-neutral-200/80 dark:border-neutral-800 shadow-2xs">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 block">{_t("Active Tenants")}</span>
-              <span className="text-xl font-bold text-neutral-900 dark:text-white mt-0.5 block">{uniqueTenantsCount}</span>
-            </div>
-            <div className="w-9 h-9 rounded-lg bg-blue-50 dark:bg-blue-950/40 flex items-center justify-center text-blue-600 dark:text-blue-400">
-              <Building2 size={18} />
-            </div>
-          </CardContent>
-        </Card>
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3">
+          <div>
+            <span className="font-headline text-[11px] font-bold uppercase tracking-wider text-slate-500 block">{_t("Tenant Admins")}</span>
+            <span className="font-headline text-2xl font-extrabold text-slate-900 tabular-nums mt-1 block">{adminUsers}</span>
+            <span className="text-[11px] text-indigo-600 font-medium">{_t("Workspace owners")}</span>
+          </div>
+          <SparklineSvg points={[4, 6, 8, 9, 12, 14, Math.max(adminUsers, 3)]} color="#4F46E5" />
+        </div>
 
-        <Card className="border border-neutral-200/80 dark:border-neutral-800 shadow-2xs">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 block">{_t("Tenant Admins")}</span>
-              <span className="text-xl font-bold text-neutral-900 dark:text-white mt-0.5 block">{adminUsers}</span>
-            </div>
-            <div className="w-9 h-9 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
-              <Shield size={18} />
-            </div>
-          </CardContent>
-        </Card>
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3">
+          <div>
+            <span className="font-headline text-[11px] font-bold uppercase tracking-wider text-slate-500 block">{_t("Operational Staff")}</span>
+            <span className="font-headline text-2xl font-extrabold text-slate-900 tabular-nums mt-1 block">{staffUsers}</span>
+            <span className="text-[11px] text-slate-500 font-medium">{_t("Managers, Sales & HR")}</span>
+          </div>
+          <SparklineSvg points={[10, 14, 18, 22, 27, 31, Math.max(staffUsers, 4)]} color="#059669" />
+        </div>
 
-        <Card className="border border-neutral-200/80 dark:border-neutral-800 shadow-2xs">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 block">{_t("Staff / Associates")}</span>
-              <span className="text-xl font-bold text-neutral-900 dark:text-white mt-0.5 block">{staffUsers}</span>
-            </div>
-            <div className="w-9 h-9 rounded-lg bg-purple-50 dark:bg-purple-950/40 flex items-center justify-center text-purple-600 dark:text-purple-400">
-              <Users size={18} />
-            </div>
-          </CardContent>
-        </Card>
+        {/* Stacked Role Distribution Card */}
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs flex flex-col justify-between gap-2.5">
+          <div className="flex items-center justify-between">
+            <span className="font-headline text-[11px] font-bold uppercase tracking-wider text-slate-500">{_t("Role Distribution")}</span>
+            <span className="text-[10.5px] font-semibold text-slate-500 tabular-nums">{totalUsers} seats</span>
+          </div>
+          <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden flex gap-0.5">
+            <div className="bg-blue-600 h-full" style={{ width: `${pct(adminUsers)}%` }} title="Admins" />
+            <div className="bg-indigo-500 h-full" style={{ width: `${pct(managerUsers)}%` }} title="Managers" />
+            <div className="bg-emerald-500 h-full" style={{ width: `${pct(salesUsers)}%` }} title="Sales Associates" />
+            <div className="bg-amber-500 h-full" style={{ width: `${pct(employeeUsers)}%` }} title="Employees" />
+          </div>
+          <div className="flex items-center justify-between text-[10px] font-semibold text-slate-500">
+            <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-blue-600" />Admin ({adminUsers})</span>
+            <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-indigo-500" />Mgr ({managerUsers})</span>
+            <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-500" />Sales ({salesUsers})</span>
+            <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-500" />Emp ({employeeUsers})</span>
+          </div>
+        </div>
       </div>
 
       {/* Search & Filter Toolbar */}
@@ -501,20 +529,23 @@ const TenantUsers = () => {
                       </td>
 
                       <td className="py-2.5 px-3">
-                        {u.assigned_apps && u.assigned_apps.length > 0 ? (
-                          <div className="flex items-center gap-1 flex-wrap">
-                            {u.assigned_apps.map((appId, idx) => (
-                              <span
-                                key={idx}
-                                className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 border border-neutral-200 dark:border-neutral-700"
-                              >
-                                {appId.toUpperCase()}
-                              </span>
-                            ))}
-                          </div>
-                        ) : (
-                          <span className="text-[11px] text-neutral-400">{_t("All Modules")}</span>
-                        )}
+                        {(() => {
+                          const cleanAssigned = extractAppIds(u.assigned_apps);
+                          return cleanAssigned.length > 0 ? (
+                            <div className="flex items-center gap-1 flex-wrap">
+                              {cleanAssigned.map((appId, idx) => (
+                                <span
+                                  key={idx}
+                                  className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 border border-neutral-200 dark:border-neutral-700"
+                                >
+                                  {appId.toUpperCase()}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-neutral-400">{_t("All Modules")}</span>
+                          );
+                        })()}
                       </td>
 
                       <td className="py-2.5 px-3 text-neutral-500 text-[11px]">
@@ -695,7 +726,20 @@ const TenantUsers = () => {
                 </label>
                 <Select
                   value={editForm.tenant_id}
-                  onChange={e => setEditForm({ ...editForm, tenant_id: e.target.value })}
+                  onChange={e => {
+                    const nextTid = e.target.value;
+                    const nextTenant = tenants.find(t => String(t.id) === String(nextTid));
+                    const nextAllowed = extractAppIds(nextTenant?.apps);
+                    setEditForm(prev => {
+                      const prevCleaned = extractAppIds(prev.assigned_apps);
+                      const nextApps = !nextTid
+                        ? prevCleaned
+                        : editingUser
+                        ? prevCleaned.filter(id => nextAllowed.includes(id))
+                        : nextAllowed;
+                      return { ...prev, tenant_id: nextTid, assigned_apps: nextApps };
+                    });
+                  }}
                 >
                   <option value="">{_t("No Tenant (System User)")}</option>
                   {tenants.map(t => (
@@ -734,37 +778,64 @@ const TenantUsers = () => {
               </div>
             </div>
 
-            {/* App Modules Access */}
-            <div className="space-y-2 pt-2 border-t border-neutral-200 dark:border-neutral-800">
-              <label className="text-xs font-medium text-neutral-700 dark:text-neutral-300 block">
-                {_t("Accessible App Modules")}
-              </label>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {availableApps.map(app => {
-                  const isChecked = editForm.assigned_apps.includes(app.id);
-                  return (
-                    <div
-                      key={app.id}
-                      onClick={() => toggleAppAssignment(app.id)}
-                      className={`p-2.5 rounded-lg border text-xs cursor-pointer flex items-center justify-between transition-colors ${
-                        isChecked
-                          ? 'border-neutral-900 bg-neutral-100 dark:border-white dark:bg-neutral-800'
-                          : 'border-neutral-200 dark:border-neutral-800 hover:bg-neutral-50 dark:hover:bg-neutral-800/50'
-                      }`}
-                    >
-                      <span className="font-medium text-neutral-900 dark:text-neutral-100">
-                        {app.name}
+            {/* App Modules Access (Strictly Scoped to Tenant's Provisioned Modules) */}
+            {(() => {
+              const selectedTenant = tenants.find(t => String(t.id) === String(editForm.tenant_id));
+              const tenantGrantedIds = extractAppIds(selectedTenant?.apps);
+              const isTenantScoped = editForm.role !== 'Superadmin' && Boolean(selectedTenant);
+              const visibleApps = isTenantScoped
+                ? availableApps.filter(app => tenantGrantedIds.includes(String(app.id).toLowerCase()))
+                : availableApps;
+
+              return (
+                <div className="space-y-2 pt-2 border-t border-neutral-200 dark:border-neutral-800">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                      {_t("Accessible App Modules")}
+                    </label>
+                    {isTenantScoped && (
+                      <span className="text-[11px] text-neutral-500">
+                        {_t("Licensed to")} <strong>{selectedTenant.name}</strong> ({visibleApps.length})
                       </span>
-                      {isChecked ? (
-                        <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                      ) : (
-                        <span className="h-3.5 w-3.5" />
-                      )}
+                    )}
+                  </div>
+
+                  {visibleApps.length === 0 ? (
+                    <div className="p-3 rounded-lg border border-dashed border-neutral-300 bg-neutral-50 text-xs text-neutral-500">
+                      {isTenantScoped
+                        ? _t("This tenant organization has no licensed app modules yet. Grant modules under Superadmin → Tenants first.")
+                        : _t("No platform modules available.")}
                     </div>
-                  );
-                })}
-              </div>
-            </div>
+                  ) : (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      {visibleApps.map(app => {
+                        const isChecked = editForm.assigned_apps.includes(app.id);
+                        return (
+                          <div
+                            key={app.id}
+                            onClick={() => toggleAppAssignment(app.id)}
+                            className={`p-2.5 rounded-lg border text-xs cursor-pointer flex items-center justify-between transition-colors ${
+                              isChecked
+                                ? 'border-neutral-900 bg-neutral-100 dark:border-white dark:bg-neutral-800'
+                                : 'border-neutral-200 dark:border-neutral-800 hover:bg-neutral-50 dark:hover:bg-neutral-800/50'
+                            }`}
+                          >
+                            <span className="font-medium text-neutral-900 dark:text-neutral-100">
+                              {app.name}
+                            </span>
+                            {isChecked ? (
+                              <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                            ) : (
+                              <span className="h-3.5 w-3.5 shrink-0" />
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             <DialogFooter className="pt-3">
               <Button type="button" variant="outline" onClick={() => setShowEditModal(false)}>

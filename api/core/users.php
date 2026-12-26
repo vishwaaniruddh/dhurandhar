@@ -3,6 +3,7 @@
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/mailer.php';
 require_once __DIR__ . '/sync_helper.php';
+require_once __DIR__ . '/trial_helper.php';
 require_once __DIR__ . '/crm_team_helper.php';
 require_once __DIR__ . '/../modules/hrms/offices_helper.php';
 
@@ -35,7 +36,7 @@ switch ($method) {
                 $stmt->execute([$id]);
                 $user = $stmt->fetch();
                 if ($user) {
-                    $astmt = $pdo->prepare("SELECT app_id FROM user_apps WHERE user_id = ?");
+                    $astmt = $pdo->prepare("SELECT app_id FROM user_apps WHERE user_id = ? AND LOWER(app_id) != 'array' AND TRIM(app_id) != ''");
                     $astmt->execute([$user['id']]);
                     $user['assigned_apps'] = $astmt->fetchAll(PDO::FETCH_COLUMN);
 
@@ -96,7 +97,11 @@ switch ($method) {
                 $users = $stmt->fetchAll();
             }
 
-            $astmt = $pdo->prepare("SELECT app_id FROM user_apps WHERE user_id = ?");
+            try {
+                $pdo->exec("DELETE FROM user_apps WHERE LOWER(app_id) = 'array' OR TRIM(app_id) = ''");
+            } catch (\Throwable $e) {}
+
+            $astmt = $pdo->prepare("SELECT app_id FROM user_apps WHERE user_id = ? AND LOWER(app_id) != 'array' AND TRIM(app_id) != ''");
             foreach ($users as &$u) {
                 $astmt->execute([$u['id']]);
                 $u['assigned_apps'] = $astmt->fetchAll(PDO::FETCH_COLUMN);
@@ -237,12 +242,28 @@ switch ($method) {
         $rawApps = $src['assigned_apps'] ?? [];
         if (is_string($rawApps)) {
             $decodedApps = json_decode($rawApps, true);
-            $assigned_apps = is_array($decodedApps) ? $decodedApps : [];
+            $rawAppsList = is_array($decodedApps) ? $decodedApps : [];
         } elseif (is_array($rawApps)) {
-            $assigned_apps = $rawApps;
+            $rawAppsList = $rawApps;
         } else {
-            $assigned_apps = [];
+            $rawAppsList = [];
         }
+
+        // Normalize strictly to valid lowercase string app IDs (never insert PHP 'Array' strings)
+        $assigned_apps = [];
+        foreach ($rawAppsList as $item) {
+            $aid = '';
+            if (is_array($item)) {
+                $aid = trim((string)($item['app_id'] ?? $item['id'] ?? ''));
+            } elseif (is_string($item) || is_numeric($item)) {
+                $aid = trim((string)$item);
+            }
+            $aid = strtolower($aid);
+            if ($aid !== '' && $aid !== 'array' && preg_match('/^[a-z0-9_-]{2,32}$/', $aid)) {
+                $assigned_apps[] = $aid;
+            }
+        }
+        $assigned_apps = array_values(array_unique($assigned_apps));
 
         if (!$is_caller_manager && ($id === null || $id !== $callerId)) {
             http_response_code(403);
@@ -435,16 +456,27 @@ switch ($method) {
                 $actual_tenant_id = $t_now_stmt->fetchColumn();
                 $actual_tenant_id = $actual_tenant_id !== false && $actual_tenant_id !== null ? intval($actual_tenant_id) : null;
 
-                if ($is_caller_manager && is_array($assigned_apps)) {
+                if ($is_caller_manager && is_array($rawAppsList)) {
                     $delStmt = $pdo->prepare("DELETE FROM user_apps WHERE user_id = ?");
                     $delStmt->execute([$id]);
 
-                    if (!empty($assigned_apps) && $actual_tenant_id) {
+                    $scopedApps = $assigned_apps;
+                    if ($actual_tenant_id && $role !== 'Superadmin') {
+                        $taStmt = $pdo->prepare("SELECT app_id FROM tenant_apps WHERE tenant_id = ? AND LOWER(app_id) != 'array' AND TRIM(app_id) != ''");
+                        $taStmt->execute([$actual_tenant_id]);
+                        $tenantAllowed = array_map('strtolower', $taStmt->fetchAll(PDO::FETCH_COLUMN) ?: []);
+                        if (!empty($tenantAllowed)) {
+                            $scopedApps = array_values(array_intersect($scopedApps, $tenantAllowed));
+                        }
+                    }
+
+                    if (!empty($scopedApps) && $actual_tenant_id) {
                         $insStmt = $pdo->prepare("INSERT INTO user_apps (user_id, app_id, tenant_id) VALUES (?, ?, ?)");
-                        foreach ($assigned_apps as $app_id) {
+                        foreach ($scopedApps as $app_id) {
                             $insStmt->execute([$id, $app_id, $actual_tenant_id]);
                         }
                     }
+                    $assigned_apps = $scopedApps;
                 }
 
                 if ($actual_tenant_id) {
@@ -494,16 +526,42 @@ switch ($method) {
                     $tenant_id = getTenantId();
                 }
 
+                if ($tenant_id && $is_active_val === 1) {
+                    $tState = evaluateTenantTrialState($pdo, $tenant_id);
+                    if ($tState && $tState['subscription_status'] === 'trialing' && !empty($tState['trial_user_limit']) && $tState['active_users_count'] >= intval($tState['trial_user_limit'])) {
+                        http_response_code(402);
+                        echo json_encode([
+                            "success" => false,
+                            "code" => "TRIAL_USER_LIMIT_REACHED",
+                            "error" => "Free trial user limit ({$tState['trial_user_limit']} active seats) reached. Upgrade your plan or ask Superadmin to increase your seat limit."
+                        ]);
+                        exit();
+                    }
+                }
+
                 $stmt = $pdo->prepare("INSERT INTO users (first_name, last_name, email, contact, gender, address, profile_photo, password, role, is_active, tenant_id, reports_to_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
                 $stmt->execute([$first_name, $last_name, $email, $contact, $gender, $address, $profile_photo_path, $hashed_password, $role, $is_active_val, $tenant_id, $reports_to_user_id]);
                 $newId = $pdo->lastInsertId();
                 
-                if (is_array($assigned_apps) && !empty($assigned_apps) && $tenant_id) {
+                $scopedApps = $assigned_apps;
+                if ($tenant_id && $role !== 'Superadmin') {
+                    $taStmt = $pdo->prepare("SELECT app_id FROM tenant_apps WHERE tenant_id = ? AND LOWER(app_id) != 'array' AND TRIM(app_id) != ''");
+                    $taStmt->execute([$tenant_id]);
+                    $tenantAllowed = array_map('strtolower', $taStmt->fetchAll(PDO::FETCH_COLUMN) ?: []);
+                    if (!empty($tenantAllowed)) {
+                        $scopedApps = array_values(array_intersect($scopedApps, $tenantAllowed));
+                        if (empty($scopedApps)) {
+                            $scopedApps = $tenantAllowed;
+                        }
+                    }
+                }
+                if (!empty($scopedApps) && $tenant_id) {
                     $insStmt = $pdo->prepare("INSERT INTO user_apps (user_id, app_id, tenant_id) VALUES (?, ?, ?)");
-                    foreach ($assigned_apps as $app_id) {
+                    foreach ($scopedApps as $app_id) {
                         $insStmt->execute([$newId, $app_id, $tenant_id]);
                     }
                 }
+                $assigned_apps = $scopedApps;
                 
                 $linkedEmployeeId = null;
                 if ($tenant_id) {

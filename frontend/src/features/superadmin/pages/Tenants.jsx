@@ -23,11 +23,15 @@ import {
   DollarSign,
   Layers,
   Check,
-  AlertCircle
+  AlertCircle,
+  Clock,
+  Sliders
 } from 'lucide-react';
-import { basePath, apiBaseUrl } from '../../../utils/env.js';
+import { basePath, apiBaseUrl, crmFetch } from '../../../utils/env.js';
+import { GlobalTrialControlsModal, TenantTrialEditorModal } from './TrialControlModal';
 import { useToast, useConfirm } from '../../../components/NotificationContext';
 import { cn } from '../../../utils/cn';
+import { SparklineSvg, RadialRing } from '../components/ExecutiveCharts';
 import {
   Card,
   CardHeader,
@@ -136,7 +140,11 @@ const Tenants = () => {
   const [securityLoading, setSecurityLoading] = useState(false);
   const [securitySaving, setSecuritySaving] = useState(false);
 
-  // Tenant + Admin Creation Form
+  // Tenant + Admin Creation Form (2-step separated workflow: Step 1 Create Tenant -> Step 2 Assign Apps)
+  const [createStep, setCreateStep] = useState(1);
+  const [createdTenant, setCreatedTenant] = useState(null);
+  const [creatingTenant, setCreatingTenant] = useState(false);
+  const [assigningApps, setAssigningApps] = useState(false);
   const [form, setForm] = useState({
     tenant_name: '',
     first_name: '',
@@ -146,11 +154,14 @@ const Tenants = () => {
     contact: '',
     gender: 'Male',
     address: '',
-    apps: [{ app_id: 'crm', plan_id: null }]
+    apps: []
   });
 
   const [formErrors, setFormErrors] = useState({});
   const [openActionMenu, setOpenActionMenu] = useState(null);
+  const [trialFilter, setTrialFilter] = useState('all');
+  const [showGlobalTrialModal, setShowGlobalTrialModal] = useState(false);
+  const [trialEditTenant, setTrialEditTenant] = useState(null);
 
   // Close action menus when clicking outside
   useEffect(() => {
@@ -279,7 +290,7 @@ const Tenants = () => {
       });
   };
 
-  const handleOpenConfig = (tenant) => {
+  const handleOpenConfig = (tenant, initialTab = 'Organization') => {
     setSelectedTenant(tenant);
     setTenantForm({
       name: tenant.name || '',
@@ -297,7 +308,7 @@ const Tenants = () => {
       from_email: ''
     });
     setIsConfigModalOpen(true);
-    setConfigTab('Organization');
+    setConfigTab(initialTab);
 
     fetch(`${apiBaseUrl}/smtp-config?tenant_id=${tenant.id}`)
       .then(res => res.json())
@@ -497,6 +508,8 @@ const Tenants = () => {
   }, []);
 
   const handleOpenModal = () => {
+    setCreateStep(1);
+    setCreatedTenant(null);
     setForm({
       tenant_name: '',
       first_name: '',
@@ -506,7 +519,7 @@ const Tenants = () => {
       contact: '',
       gender: 'Male',
       address: '',
-      apps: [{ app_id: 'crm', plan_id: null }]
+      apps: []
     });
     setFormErrors({});
     setIsModalOpen(true);
@@ -544,21 +557,38 @@ const Tenants = () => {
       return;
     }
     setFormErrors({});
+    setCreatingTenant(true);
+
+    const createPayload = {
+      tenant_name: form.tenant_name.trim(),
+      first_name: form.first_name.trim(),
+      last_name: form.last_name.trim(),
+      email: form.email.trim(),
+      password: form.password,
+      contact: form.contact,
+      gender: form.gender,
+      address: form.address,
+      apps: []
+    };
 
     fetch(`${apiBaseUrl}/tenants`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify(form)
+      body: JSON.stringify(createPayload)
     })
       .then(res => res.json())
       .then(data => {
         if (data.success) {
-          toast.success(_t("Organization & Administrator created successfully!"));
+          toast.success(_t("Tenant created! Now assign licensed applications in Step 2."));
+          setCreatedTenant({
+            id: data.tenant_id,
+            name: form.tenant_name.trim(),
+          });
+          setForm(prev => ({ ...prev, apps: [] }));
+          setCreateStep(2);
           fetchTenants();
-          setIsModalOpen(false);
-          window.location.reload();
         } else {
           toast.error('Error: ' + data.error);
           if (data.error && data.error.toLowerCase().includes('email')) {
@@ -569,10 +599,53 @@ const Tenants = () => {
       .catch((err) => {
         console.warn('API error creating tenant:', err);
         toast.error(_t("Failed to connect to the backend server to create tenant."));
-      });
+      })
+      .finally(() => setCreatingTenant(false));
+  };
+
+  const handleAssignAppsAfterCreate = (e) => {
+    e.preventDefault();
+    if (!createdTenant?.id) return;
+    setAssigningApps(true);
+
+    fetch(`${apiBaseUrl}/tenants`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Tenant-ID': String(createdTenant.id)
+      },
+      body: JSON.stringify({
+        name: createdTenant.name,
+        currency_name: 'Indian Rupee',
+        currency_symbol: '₹',
+        apps: form.apps
+      })
+    })
+      .then(res => res.json())
+      .then(data => {
+        if (data.success) {
+          toast.success(_t("Apps assigned to organization and primary admin!"));
+          fetchTenants();
+          setIsModalOpen(false);
+        } else {
+          toast.error(data.error || _t("Failed to assign apps to tenant."));
+        }
+      })
+      .catch(() => {
+        toast.error(_t("Network error while assigning apps."));
+      })
+      .finally(() => setAssigningApps(false));
   };
 
   const filteredTenants = tenants.filter(t => {
+    const sub = String(t.subscription_status || 'active').toLowerCase();
+    const isOnboard = Number(t.trial_onboard) === 1;
+    if (trialFilter === 'trialing' && sub !== 'trialing') return false;
+    if (trialFilter === 'onboarded' && !isOnboard) return false;
+    if (trialFilter === 'expired' && sub !== 'expired') return false;
+    if (trialFilter === 'active' && sub !== 'active') return false;
+    if (trialFilter === 'self_serve' && t.signup_source !== 'self_serve') return false;
+
     const term = searchTerm.toLowerCase();
     const nameMatch = (t.name || '').toLowerCase().includes(term);
     const idMatch = (t.id || '').toString() === term;
@@ -605,116 +678,189 @@ const Tenants = () => {
 
   const activeTenantsCount = tenants.filter(t => !(t.is_deleted === 1 || t.is_deleted === '1')).length;
   const suspendedTenantsCount = tenants.filter(t => t.is_deleted === 1 || t.is_deleted === '1').length;
-  const withAdminCount = tenants.filter(t => t.admin).length;
+  const trialingTenantsCount = tenants.filter(t => String(t.subscription_status || '').toLowerCase() === 'trialing').length;
+  const onboardedTenantsCount = tenants.filter(t => Number(t.trial_onboard) === 1).length;
+  const paidActiveCount = tenants.filter(t => String(t.subscription_status || 'active').toLowerCase() === 'active' && !(t.is_deleted === 1 || t.is_deleted === '1')).length;
+  const onboardPct = tenants.length > 0 ? Math.round((onboardedTenantsCount / tenants.length) * 100) : 0;
 
   return (
-    <div className="space-y-6">
-      {/* Header & Controls */}
+    <div className="space-y-6 pb-10">
+      {/* Executive Header & Controls */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-neutral-900">
-              {_t("Superadmin Tenant Management")}
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h1 className="font-headline text-2xl sm:text-[26px] font-extrabold tracking-tight text-slate-900">
+              {_t("Tenants & Trial Command")}
             </h1>
-            <Badge variant="outline" className="font-semibold text-xs bg-neutral-100 text-neutral-700">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200/80 text-blue-700 text-[11px] font-bold tabular-nums">
+              <span className="w-1.5 h-1.5 rounded-full bg-blue-600" />
               {tenants.length} {_t("Organizations")}
-            </Badge>
+            </span>
           </div>
-          <p className="text-xs sm:text-sm text-neutral-500 mt-1">
-            {_t("Manage client organizations, allocate application access, configure SMTP mailers, and oversee administrators.")}
+          <p className="text-xs sm:text-sm text-slate-500 mt-1">
+            {_t("Manage SaaS tenant lifecycles, 14-day free trial timelines, onboarding milestones, SMTP mailers, and 2FA policies.")}
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <Button
+            variant="outline"
+            onClick={() => setShowGlobalTrialModal(true)}
+            className="h-9 px-3.5 text-xs font-semibold rounded-xl border-slate-200 bg-white hover:bg-slate-50 text-slate-800 shadow-xs flex items-center gap-1.5 cursor-pointer"
+          >
+            <Sliders className="h-3.5 w-3.5 text-blue-600" />
+            <span>{_t("Global Trial & Bundle Rules")}</span>
+          </Button>
           <Button
             onClick={handleOpenModal}
-            className="h-9 px-4 text-xs font-semibold bg-neutral-900 hover:bg-neutral-800 text-white rounded-lg shadow-sm flex items-center gap-1.5 cursor-pointer"
+            className="h-9 px-4 text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white rounded-xl shadow-sm flex items-center gap-1.5 cursor-pointer"
           >
             <Plus className="h-4 w-4" />
-            <span>{_t("Add Tenant")}</span>
+            <span>{_t("Provision Tenant")}</span>
           </Button>
         </div>
       </div>
 
-      {/* Summary KPI Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <Card className="p-4 bg-white border border-neutral-200/80 shadow-xs rounded-xl flex items-center gap-3.5">
-          <div className="h-10 w-10 rounded-lg bg-blue-50 text-blue-600 border border-blue-200/60 flex items-center justify-center flex-shrink-0">
-            <Building className="h-5 w-5" />
-          </div>
-          <div>
-            <div className="text-2xl font-bold text-neutral-900 tracking-tight leading-none">
+      {/* Executive KPI Strip with Sparklines & Radial Gauge */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white border border-slate-200/80 shadow-xs rounded-2xl p-5 flex items-center justify-between gap-3">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2">
+              <div className="h-8 w-8 rounded-xl bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center">
+                <Building className="h-4 w-4" />
+              </div>
+              <span className="font-headline text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                {_t("Total Tenants")}
+              </span>
+            </div>
+            <div className="font-headline text-3xl font-extrabold text-slate-900 tabular-nums leading-none pt-1">
               {tenants.length}
             </div>
-            <div className="text-xs text-neutral-500 font-medium mt-1">
-              {_t("Total Organizations")}
+            <div className="text-[11px] font-medium text-emerald-600">
+              {activeTenantsCount} {_t("active")} · {suspendedTenantsCount} {_t("paused")}
             </div>
           </div>
-        </Card>
+          <SparklineSvg points={[8, 12, 11, 15, 19, 22, Math.max(tenants.length, 4)]} color="#2563EB" />
+        </div>
 
-        <Card className="p-4 bg-white border border-neutral-200/80 shadow-xs rounded-xl flex items-center gap-3.5">
-          <div className="h-10 w-10 rounded-lg bg-emerald-50 text-emerald-600 border border-emerald-200/60 flex items-center justify-center flex-shrink-0">
-            <ShieldCheck className="h-5 w-5" />
+        <div className="bg-white border border-slate-200/80 shadow-xs rounded-2xl p-5 flex items-center justify-between gap-3">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2">
+              <div className="h-8 w-8 rounded-xl bg-amber-50 text-amber-600 border border-amber-100 flex items-center justify-center">
+                <Clock className="h-4 w-4" />
+              </div>
+              <span className="font-headline text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                {_t("Active 14d Trials")}
+              </span>
+            </div>
+            <div className="font-headline text-3xl font-extrabold text-slate-900 tabular-nums leading-none pt-1">
+              {trialingTenantsCount}
+            </div>
+            <div className="text-[11px] font-medium text-amber-600">
+              {_t("Self-serve SaaS sandbox")}
+            </div>
+          </div>
+          <RadialRing
+            percent={tenants.length > 0 ? Math.round((trialingTenantsCount / Math.max(tenants.length, 1)) * 100) : 0}
+            color="#D97706"
+          />
+        </div>
+
+        <div className="bg-white border border-slate-200/80 shadow-xs rounded-2xl p-5 flex flex-col justify-between gap-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <div className="h-8 w-8 rounded-xl bg-indigo-50 text-indigo-600 border border-indigo-100 flex items-center justify-center">
+                <CheckCircle2 className="h-4 w-4" />
+              </div>
+              <span className="font-headline text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                {_t("Onboarded")}
+              </span>
+            </div>
+            <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[10.5px] font-bold tabular-nums">
+              {onboardPct}%
+            </span>
           </div>
           <div>
-            <div className="text-2xl font-bold text-neutral-900 tracking-tight leading-none">
-              {activeTenantsCount}
+            <div className="flex items-baseline justify-between mb-1.5">
+              <span className="font-headline text-2xl font-extrabold text-slate-900 tabular-nums">
+                {onboardedTenantsCount} / {tenants.length}
+              </span>
+              <span className="text-[11px] text-slate-500 font-mono">trial_onboard</span>
             </div>
-            <div className="text-xs text-neutral-500 font-medium mt-1">
-              {_t("Active Tenants")}
+            <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+              <div className="h-full rounded-full bg-indigo-600 transition-all" style={{ width: `${onboardPct}%` }} />
             </div>
           </div>
-        </Card>
+        </div>
 
-        <Card className="p-4 bg-white border border-neutral-200/80 shadow-xs rounded-xl flex items-center gap-3.5">
-          <div className="h-10 w-10 rounded-lg bg-rose-50 text-rose-600 border border-rose-200/60 flex items-center justify-center flex-shrink-0">
-            <Ban className="h-5 w-5" />
-          </div>
-          <div>
-            <div className="text-2xl font-bold text-neutral-900 tracking-tight leading-none">
-              {suspendedTenantsCount}
+        <div className="bg-white border border-slate-200/80 shadow-xs rounded-2xl p-5 flex items-center justify-between gap-3">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2">
+              <div className="h-8 w-8 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100 flex items-center justify-center">
+                <ShieldCheck className="h-4 w-4" />
+              </div>
+              <span className="font-headline text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                {_t("Paid Active")}
+              </span>
             </div>
-            <div className="text-xs text-neutral-500 font-medium mt-1">
-              {_t("Suspended")}
+            <div className="font-headline text-3xl font-extrabold text-slate-900 tabular-nums leading-none pt-1">
+              {paidActiveCount}
             </div>
-          </div>
-        </Card>
-
-        <Card className="p-4 bg-white border border-neutral-200/80 shadow-xs rounded-xl flex items-center gap-3.5">
-          <div className="h-10 w-10 rounded-lg bg-cyan-50 text-cyan-700 border border-cyan-200/60 flex items-center justify-center flex-shrink-0">
-            <UserCheck className="h-5 w-5" />
-          </div>
-          <div>
-            <div className="text-2xl font-bold text-neutral-900 tracking-tight leading-none">
-              {withAdminCount}
-            </div>
-            <div className="text-xs text-neutral-500 font-medium mt-1">
-              {_t("With Admins")}
+            <div className="text-[11px] font-medium text-emerald-600">
+              {_t("Verified production orgs")}
             </div>
           </div>
-        </Card>
+          <SparklineSvg points={[4, 7, 9, 10, 14, 17, Math.max(paidActiveCount, 3)]} color="#059669" />
+        </div>
       </div>
 
       {/* Directory Table Card */}
-      <Card className="bg-white border border-neutral-200/80 shadow-xs rounded-xl overflow-hidden">
+      <Card className="bg-white border border-slate-200/80 shadow-xs rounded-2xl overflow-hidden">
         {/* Table Top Toolbar */}
-        <div className="p-4 border-b border-neutral-200/80 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-neutral-50/50">
+        <div className="p-4 sm:px-5 border-b border-slate-200/80 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 bg-slate-50/70">
           <div>
-            <h2 className="text-sm font-bold text-neutral-900">{_t("Tenant Directory")}</h2>
-            <p className="text-xs text-neutral-500 mt-0.5">
+            <h2 className="font-headline text-sm font-bold text-slate-900">{_t("Tenant & Trial Lifecycle Roster")}</h2>
+            <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
               {_t("Showing")} {filteredTenants.length} {_t("of")} {tenants.length} {_t("registered organizations")}
             </p>
           </div>
 
-          <div className="relative w-full sm:w-72">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-neutral-400" />
-            <Input
-              type="text"
-              placeholder={_t("Search tenant name, admin, or email...")}
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="pl-9 h-9 bg-white text-xs border-neutral-200"
-            />
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex flex-wrap p-1 rounded-xl bg-slate-100 border border-slate-200/80 gap-0.5">
+              {[
+                { id: 'all', label: 'All' },
+                { id: 'trialing', label: 'Trialing' },
+                { id: 'onboarded', label: 'Onboarded' },
+                { id: 'expired', label: 'Expired' },
+                { id: 'active', label: 'Paid Active' },
+                { id: 'self_serve', label: 'Self-Serve' },
+              ].map(f => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setTrialFilter(f.id)}
+                  className={cn(
+                    "px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer",
+                    trialFilter === f.id
+                      ? "bg-white text-slate-900 shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  )}
+                >
+                  {_t(f.label)}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative w-full sm:w-64">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-neutral-400" />
+              <Input
+                type="text"
+                placeholder={_t("Search tenant name, admin, or email...")}
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="pl-9 h-9 bg-white text-xs border-neutral-200"
+              />
+            </div>
           </div>
         </div>
 
@@ -729,6 +875,8 @@ const Tenants = () => {
               <TableHead className="whitespace-nowrap">{_t("Email Address")}</TableHead>
               <TableHead className="whitespace-nowrap">{_t("Phone Number")}</TableHead>
               <TableHead className="whitespace-nowrap">{_t("Allocated Apps")}</TableHead>
+              <TableHead className="whitespace-nowrap">{_t("Trial Dates")}</TableHead>
+              <TableHead className="whitespace-nowrap text-center">{_t("Onboarded")}</TableHead>
               <TableHead className="whitespace-nowrap">{_t("Currency")}</TableHead>
               <TableHead className="whitespace-nowrap">{_t("Registered")}</TableHead>
               <TableHead className="whitespace-nowrap text-center">{_t("Status")}</TableHead>
@@ -850,6 +998,43 @@ const Tenants = () => {
                       </div>
                     </TableCell>
 
+                    {/* Trial Start & End Dates */}
+                    <TableCell className="whitespace-nowrap text-xs">
+                      {tenant.trial_start_date || tenant.trial_end_date ? (
+                        <div className="space-y-0.5">
+                          <div className="text-[11px] text-neutral-700 font-mono">
+                            {tenant.trial_start_date ? String(tenant.trial_start_date).slice(0, 10) : '—'} → {tenant.trial_end_date ? String(tenant.trial_end_date).slice(0, 10) : '—'}
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <Badge
+                              variant={tenant.subscription_status === 'expired' ? 'destructive' : tenant.subscription_status === 'trialing' ? 'warning' : 'success'}
+                              className="text-[9.5px] px-1.5 py-0"
+                            >
+                              {(tenant.subscription_status || 'active').toUpperCase()}
+                            </Badge>
+                            {tenant.signup_source === 'self_serve' && (
+                              <span className="text-[9.5px] px-1.5 py-0 rounded bg-blue-50 text-blue-700 border border-blue-200 font-semibold">
+                                Self-Serve
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <Badge variant="outline" className="text-[10px]">
+                          {String(tenant.plan_tier || 'Paid / Custom').toUpperCase()}
+                        </Badge>
+                      )}
+                    </TableCell>
+
+                    {/* trial_onboard Status */}
+                    <TableCell className="whitespace-nowrap text-center">
+                      {Number(tenant.trial_onboard) === 1 ? (
+                        <Badge variant="success" className="text-[10px] px-2 py-0.5">Onboarded</Badge>
+                      ) : (
+                        <Badge variant="outline" className="text-[10px] px-2 py-0.5 text-neutral-500">Pending</Badge>
+                      )}
+                    </TableCell>
+
                     {/* Currency */}
                     <TableCell className="whitespace-nowrap text-xs text-neutral-600">
                       <span className="font-medium text-neutral-800 mr-1">{tenant.currency_symbol || '₹'}</span>
@@ -885,7 +1070,33 @@ const Tenants = () => {
                           size="icon"
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleOpenConfig(tenant);
+                            setTrialEditTenant(tenant);
+                          }}
+                          className="h-8 w-8 text-neutral-500 hover:text-amber-700 hover:bg-amber-50 cursor-pointer"
+                          title={_t("Manage Trial Dates & Onboarding")}
+                        >
+                          <Clock className="h-4 w-4" />
+                        </Button>
+
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenConfig(tenant, 'Apps');
+                          }}
+                          className="h-8 w-8 text-neutral-500 hover:text-blue-700 hover:bg-blue-50 cursor-pointer"
+                          title={_t("Assign Apps to Tenant")}
+                        >
+                          <Layers className="h-4 w-4" />
+                        </Button>
+
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenConfig(tenant, 'Organization');
                           }}
                           className="h-8 w-8 text-neutral-500 hover:text-neutral-900 hover:bg-neutral-100 cursor-pointer"
                           title={_t("Configure Organization & SMTP")}
@@ -932,7 +1143,18 @@ const Tenants = () => {
                             >
                               <button
                                 onClick={() => {
-                                  handleOpenConfig(tenant);
+                                  handleOpenConfig(tenant, 'Apps');
+                                  setOpenActionMenu(null);
+                                }}
+                                className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer text-left"
+                              >
+                                <Layers className="h-3.5 w-3.5 text-blue-600" />
+                                <span>{_t("Assign Apps")}</span>
+                              </button>
+
+                              <button
+                                onClick={() => {
+                                  handleOpenConfig(tenant, 'Organization');
                                   setOpenActionMenu(null);
                                 }}
                                 className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100 rounded-lg transition-colors cursor-pointer text-left"
@@ -999,28 +1221,42 @@ const Tenants = () => {
         </Table>
       </Card>
 
-      {/* CREATE TENANT & PRIMARY ADMIN MODAL */}
+      {/* CREATE TENANT & ASSIGN APPS (SEPARATED 2-STEP FLOW) */}
       <Dialog 
         open={isModalOpen} 
         onClose={() => setIsModalOpen(false)} 
         maxWidth="2xl"
       >
         <DialogHeader>
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-lg bg-neutral-100 text-neutral-800">
-              <Building className="h-5 w-5" />
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 rounded-lg bg-neutral-100 text-neutral-800">
+                {createStep === 1 ? <Building className="h-5 w-5" /> : <Layers className="h-5 w-5 text-blue-600" />}
+              </div>
+              <div>
+                <DialogTitle className="text-base font-bold text-neutral-900">
+                  {createStep === 1 ? _t("Create Tenant Organization") : `${_t("Assign Apps to")} ${createdTenant?.name || ''}`}
+                </DialogTitle>
+                <DialogDescription className="text-xs text-neutral-500">
+                  {createStep === 1
+                    ? _t("Step 1 of 2: Register the organization and primary administrator account.")
+                    : _t("Step 2 of 2: Grant application licenses for this workspace. Users will default to these granted apps.")}
+                </DialogDescription>
+              </div>
             </div>
-            <div>
-              <DialogTitle className="text-base font-bold text-neutral-900">
-                {_t("Create Tenant Organization")}
-              </DialogTitle>
-              <DialogDescription className="text-xs text-neutral-500">
-                {_t("Provision a new enterprise tenant workspace and create the primary administrator account.")}
-              </DialogDescription>
+            <div className="flex items-center gap-1.5 text-[11px] font-bold">
+              <span className={cn("px-2.5 py-1 rounded-full border", createStep === 1 ? "bg-neutral-900 text-white border-neutral-900" : "bg-emerald-50 text-emerald-700 border-emerald-200")}>
+                1. Create Tenant
+              </span>
+              <span className="text-neutral-400">→</span>
+              <span className={cn("px-2.5 py-1 rounded-full border", createStep === 2 ? "bg-blue-600 text-white border-blue-600" : "bg-neutral-100 text-neutral-500 border-neutral-200")}>
+                2. Assign Apps
+              </span>
             </div>
           </div>
         </DialogHeader>
 
+        {createStep === 1 ? (
         <form onSubmit={handleSubmit} className="space-y-4">
           {/* Section 1: Organization Details */}
           <div className="space-y-2">
@@ -1173,10 +1409,35 @@ const Tenants = () => {
             </div>
           </div>
 
-          {/* Section 3: Applications & Module Provisioning */}
-          <div className="space-y-2 pt-2 border-t border-neutral-100">
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setIsModalOpen(false)}
+              className="text-xs cursor-pointer"
+            >
+              {_t("Cancel")}
+            </Button>
+            <Button
+              type="submit"
+              disabled={creatingTenant}
+              className="text-xs bg-neutral-900 hover:bg-neutral-800 text-white font-semibold cursor-pointer shadow-sm"
+            >
+              {creatingTenant ? _t("Creating Tenant...") : _t("Create Tenant & Next: Assign Apps →")}
+            </Button>
+          </DialogFooter>
+        </form>
+        ) : (
+        <form onSubmit={handleAssignAppsAfterCreate} className="space-y-4">
+          <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs text-emerald-900 flex items-center justify-between gap-2">
+            <div>
+              <strong>{createdTenant?.name}</strong> (Tenant #{createdTenant?.id}) created cleanly. Now choose which application modules are licensed to this workspace.
+            </div>
+          </div>
+
+          <div className="space-y-2">
             <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-700">
-              {_t("Provision Application Modules")}
+              {_t("Assign Applications to Tenant")}
             </h4>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -1210,6 +1471,7 @@ const Tenants = () => {
                       />
                       <span>{app.name}</span>
                     </label>
+                    <p className="pl-6 text-[11px] text-neutral-500">{app.desc}</p>
 
                     {isSelected && availablePlans.length > 0 && (
                       <div className="pl-6 pt-1">
@@ -1241,16 +1503,18 @@ const Tenants = () => {
               onClick={() => setIsModalOpen(false)}
               className="text-xs cursor-pointer"
             >
-              {_t("Cancel")}
+              {_t("Skip for Now")}
             </Button>
             <Button
               type="submit"
-              className="text-xs bg-neutral-900 hover:bg-neutral-800 text-white font-semibold cursor-pointer shadow-sm"
+              disabled={assigningApps}
+              className="text-xs bg-blue-600 hover:bg-blue-700 text-white font-semibold cursor-pointer shadow-sm"
             >
-              {_t("Create Tenant & Administrator")}
+              {assigningApps ? _t("Saving Apps...") : _t("Save Assigned Apps & Finish")}
             </Button>
           </DialogFooter>
         </form>
+        )}
       </Dialog>
 
       {/* CONFIGURE TENANT MODAL (SETTINGS, SMTP & APPS) */}
@@ -1846,6 +2110,19 @@ const Tenants = () => {
           </DialogFooter>
         </form>
       </Dialog>
+
+      <GlobalTrialControlsModal
+        isOpen={showGlobalTrialModal}
+        onClose={() => setShowGlobalTrialModal(false)}
+        onSaved={fetchTenants}
+      />
+
+      <TenantTrialEditorModal
+        isOpen={Boolean(trialEditTenant)}
+        onClose={() => setTrialEditTenant(null)}
+        tenant={trialEditTenant}
+        onSaved={fetchTenants}
+      />
     </div>
   );
 };

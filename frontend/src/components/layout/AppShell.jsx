@@ -10,7 +10,7 @@ import {
   Settings, UserCheck, CheckSquare, IndianRupee, Building, LogOut, Menu, ChevronDown, ChevronRight, Shield, LayoutGrid,
   Clock, CalendarDays, Wallet, CalendarHeart, Warehouse, Truck, Package, ClipboardList, History, Upload, UserPlus, ShoppingBag, Laptop,
   Receipt, Headphones, Ticket, MessageSquare, MessageCircle, Scale, Video, Mail, Phone, Send, Zap, GitMerge,
-  Sliders, Tag, Globe, ShieldAlert, Code2, Trophy, Bot, Timer, Briefcase, MapPin, Smartphone, ClipboardCheck, X
+  Sliders, Tag, Globe, ShieldAlert, Code2, Trophy, Bot, Timer, Briefcase, MapPin, Smartphone, ClipboardCheck, X, Sparkles
 } from 'lucide-react';
 import { useSettings } from '../SettingsContext';
 import { useI18n } from '../../i18n/I18nContext';
@@ -18,6 +18,8 @@ import LanguageSwitcher from '../LanguageSwitcher';
 import ImpersonationBanner from './ImpersonationBanner';
 import NotificationBell from './NotificationBell';
 import WorkUpdateReminderBanner from './WorkUpdateReminderBanner';
+import TrialBanner from './TrialBanner';
+import OrgSetupBanner from './OrgSetupBanner';
 
 const adminNavItems = [
   { isHeader: true, label: 'Sales Workspace' },
@@ -42,6 +44,7 @@ const adminNavItems = [
   { to: '/feature/leads/mails', icon: Mail, label: 'Email Templates' },
 
   { isHeader: true, label: 'Administration' },
+  { to: '/setup-wizard', icon: Sparkles, label: 'Setup Wizard' },
   { to: '/employees', icon: Users, label: 'Employees' },
   { to: '/offices', icon: MapPin, label: 'Office Locations' },
   {
@@ -73,6 +76,7 @@ const saNavItems = [
 
   { isHeader: true, label: 'System' },
   { to: '/tracking', icon: MapPin, label: 'Live Location Map' },
+  { to: '/setup-wizard', icon: Sparkles, label: 'Setup Wizard' },
   { to: '/settings', icon: Settings, label: 'Settings' }
 ];
 
@@ -128,6 +132,7 @@ const hrmsNavItems = [
     ]
   },
   { to: '/tracking', icon: MapPin, label: 'Live Location Map' },
+  { to: '/setup-wizard', icon: Sparkles, label: 'Setup Wizard' },
   { to: '/settings', icon: Settings, label: 'Settings' }
 ];
 
@@ -148,6 +153,7 @@ const hrmsEmployeeNavItems = [
 
   { isHeader: true, label: 'System' },
   { to: '/tracking', icon: MapPin, label: 'Live Location Map' },
+  { to: '/setup-wizard', icon: Sparkles, label: 'Setup Wizard' },
   { to: '/settings', icon: Settings, label: 'Settings' }
 ];
 
@@ -171,6 +177,7 @@ const inventoryNavItems = [
   { to: '/tracking', icon: MapPin, label: 'Live Location Map' },
 
   { isHeader: true, label: 'Administration' },
+  { to: '/setup-wizard', icon: Sparkles, label: 'Setup Wizard' },
   { to: '/employees', icon: Users, label: 'Employees' },
   { to: '/offices', icon: MapPin, label: 'Office Locations' },
   { to: '/settings', icon: Settings, label: 'Settings' }
@@ -195,6 +202,7 @@ const accountingNavItems = [
   { to: '/tracking', icon: MapPin, label: 'Live Location Map' },
 
   { isHeader: true, label: 'Administration' },
+  { to: '/setup-wizard', icon: Sparkles, label: 'Setup Wizard' },
   { to: '/employees', icon: Users, label: 'Employees' },
   { to: '/offices', icon: MapPin, label: 'Office Locations' },
   { to: '/settings', icon: Settings, label: 'Settings' }
@@ -210,6 +218,7 @@ const servicedeskNavItems = [
   { to: '/tracking', icon: MapPin, label: 'Live Location Map' },
 
   { isHeader: true, label: 'Administration' },
+  { to: '/setup-wizard', icon: Sparkles, label: 'Setup Wizard' },
   { to: '/employees', icon: Users, label: 'Employees' },
   { to: '/offices', icon: MapPin, label: 'Office Locations' },
   { to: '/settings', icon: Settings, label: 'Settings' }
@@ -502,6 +511,7 @@ const AppShell = () => {
     if (path === '/chat') return 'Team Chat & Direct Messages';
     if (path === '/meetings' || path.startsWith('/meetings')) return 'Video Meetings & Calls';
     if (path === '/settings') return 'System Settings';
+    if (path === '/setup-wizard') return 'Organization Setup Wizard';
     if (path === '/tracking') return 'Live Location Map';
 
     // Inventory Routes
@@ -578,8 +588,10 @@ const AppShell = () => {
     return (first + last).toUpperCase();
   };
 
+  const isSuperadminShell = activeRole === 'Superadmin';
+
   return (
-    <div className="app-layout">
+    <div className={`app-layout ${isSuperadminShell ? 'superadmin-shell' : ''}`}>
       {/* Sidebar Overlay */}
       {isMobileMenuOpen && (
         <div className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm lg:hidden" onClick={() => setIsMobileMenuOpen(false)}></div>
@@ -606,7 +618,17 @@ const AppShell = () => {
               {settings?.software_name || 'SAR Workforce'}
             </span>
             <span className="text-[10.5px] text-neutral-400 truncate font-medium">
-              {activeApp === 'hrms' ? t("HRMS Module") : activeApp === 'inventory' ? 'Inventory' : activeApp === 'accounting' ? 'Accounting' : activeApp === 'messaging' ? 'Messaging' : 'CRM'} 
+              {isSuperadminShell
+                ? t('Superadmin Console')
+                : activeApp === 'hrms'
+                ? t('HRMS Module')
+                : activeApp === 'inventory'
+                ? 'Inventory'
+                : activeApp === 'accounting'
+                ? 'Accounting'
+                : activeApp === 'messaging'
+                ? 'Messaging'
+                : 'CRM'}
             </span>
           </div>
         </div>
@@ -675,6 +697,26 @@ const AppShell = () => {
             );
           })}
         </nav>
+
+        {isSuperadminShell && (
+          <div className="mt-3 pt-3 border-t border-white/10">
+            <div className="rounded-xl bg-white/[0.04] border border-white/10 px-3 py-2.5 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[10.5px] font-semibold text-slate-200 truncate">
+                  {t('Platform Telemetry')}
+                </div>
+                <div className="text-[10px] text-slate-400 truncate">
+                  {socketInstance?.connected ? t('Socket Sync Online') : t('Cloud API Healthy')}
+                </div>
+              </div>
+              <span
+                className={`h-2 w-2 rounded-full shrink-0 ${
+                  socketInstance?.connected ? 'bg-emerald-400 animate-pulse' : 'bg-blue-400'
+                }`}
+              />
+            </div>
+          </div>
+        )}
       </aside>
 
       {/* Main Area */}
@@ -836,6 +878,8 @@ const AppShell = () => {
 
         {/* Page Content */}
         <div className="page-content">
+          <TrialBanner />
+          <OrgSetupBanner />
           <WorkUpdateReminderBanner />
           <Outlet context={{ activeRole, activeAgent, setCallState, setCallData, socket: socketInstance }} />
         </div>

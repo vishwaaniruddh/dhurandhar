@@ -36,6 +36,7 @@ import { apiBaseUrl, crmFetch } from '../utils/env.js';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../components/NotificationContext';
 import { cn } from '../utils/cn';
+import { SparklineSvg } from '../features/superadmin/components/ExecutiveCharts';
 import {
   Card,
   CardHeader,
@@ -625,79 +626,57 @@ const Contacts = () => {
 
       {/* Top 4 KPI Metrics */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        
-        {/* Total Stakeholders */}
-        <Card className="border-neutral-200/80 dark:border-neutral-800 shadow-xs">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div className="space-y-1">
-              <span className="text-xs font-medium text-neutral-500 uppercase tracking-wider block">
-                {_t("Total Contacts")}
-              </span>
-              <div className="text-2xl font-bold tracking-tight text-neutral-900 dark:text-neutral-100">
-                {stats.totalContacts}
-              </div>
-              <p className="text-[11px] text-neutral-400">{stats.primaryContactsCount} {_t("Key Decision Makers")}</p>
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3">
+          <div className="space-y-1">
+            <span className="font-headline text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
+              {_t("Total Contacts")}
+            </span>
+            <div className="font-headline text-2xl font-extrabold tracking-tight text-slate-900 tabular-nums">
+              {stats.totalContacts}
             </div>
-            <div className="h-10 w-10 rounded-xl bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 flex items-center justify-center border border-blue-100 dark:border-blue-900/50">
-              <Users className="h-5 w-5" />
-            </div>
-          </CardContent>
-        </Card>
+            <p className="text-[11px] text-slate-500">{stats.primaryContactsCount} {_t("Decision Makers")}</p>
+          </div>
+          <SparklineSvg points={[20, 26, 28, 35, 38, 42, Math.max(stats.totalContacts, 5)]} color="#2563EB" />
+        </div>
 
-        {/* B2B Accounts */}
-        <Card className="border-neutral-200/80 dark:border-neutral-800 shadow-xs">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div className="space-y-1">
-              <span className="text-xs font-medium text-neutral-500 uppercase tracking-wider block">
-                {_t("Corporate Accounts")}
-              </span>
-              <div className="text-2xl font-bold tracking-tight text-neutral-900 dark:text-neutral-100">
-                {stats.totalAccounts}
-              </div>
-              <p className="text-[11px] text-neutral-400">{_t("Registered business entities")}</p>
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3">
+          <div className="space-y-1">
+            <span className="font-headline text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
+              {_t("Corporate Accounts")}
+            </span>
+            <div className="font-headline text-2xl font-extrabold tracking-tight text-slate-900 tabular-nums">
+              {stats.totalAccounts}
             </div>
-            <div className="h-10 w-10 rounded-xl bg-violet-50 dark:bg-violet-950/50 text-violet-600 dark:text-violet-400 flex items-center justify-center border border-violet-100 dark:border-violet-900/50">
-              <Building2 className="h-5 w-5" />
-            </div>
-          </CardContent>
-        </Card>
+            <p className="text-[11px] text-slate-500">{_t("Business entities")}</p>
+          </div>
+          <SparklineSvg points={[8, 10, 14, 15, 19, 21, Math.max(stats.totalAccounts, 4)]} color="#7C3AED" />
+        </div>
 
-        {/* Total Associated Deal Value */}
-        <Card className="border-neutral-200/80 dark:border-neutral-800 shadow-xs">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div className="space-y-1">
-              <span className="text-xs font-medium text-neutral-500 uppercase tracking-wider block">
-                {_t("Account Pipeline Value")}
-              </span>
-              <div className="text-2xl font-bold tracking-tight text-emerald-600 dark:text-emerald-400">
-                {currencySymbol}{stats.totalPipelineValue.toLocaleString()}
-              </div>
-              <p className="text-[11px] text-neutral-400">{_t("Total deal volume linked")}</p>
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3">
+          <div className="space-y-1">
+            <span className="font-headline text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
+              {_t("Account Pipeline")}
+            </span>
+            <div className="font-headline text-2xl font-extrabold tracking-tight text-emerald-600 tabular-nums">
+              {currencySymbol}{stats.totalPipelineValue.toLocaleString()}
             </div>
-            <div className="h-10 w-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 flex items-center justify-center border border-emerald-100 dark:border-emerald-900/50">
-              <TrendingUp className="h-5 w-5" />
-            </div>
-          </CardContent>
-        </Card>
+            <p className="text-[11px] text-slate-500">{_t("Deal volume linked")}</p>
+          </div>
+          <SparklineSvg points={[12, 19, 24, 21, 31, 39, 44]} color="#059669" />
+        </div>
 
-        {/* Reachable Channels */}
-        <Card className="border-neutral-200/80 dark:border-neutral-800 shadow-xs">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div className="space-y-1">
-              <span className="text-xs font-medium text-neutral-500 uppercase tracking-wider block">
-                {_t("Direct Reachability")}
-              </span>
-              <div className="text-2xl font-bold tracking-tight text-amber-600 dark:text-amber-400">
-                {stats.withEmail} / {stats.withPhone}
-              </div>
-              <p className="text-[11px] text-neutral-400">{_t("Verified Email / Phone numbers")}</p>
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3">
+          <div className="space-y-1">
+            <span className="font-headline text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
+              {_t("Reachability")}
+            </span>
+            <div className="font-headline text-2xl font-extrabold tracking-tight text-amber-600 tabular-nums">
+              {stats.withEmail} / {stats.withPhone}
             </div>
-            <div className="h-10 w-10 rounded-xl bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 flex items-center justify-center border border-amber-100 dark:border-amber-900/50">
-              <Phone className="h-5 w-5" />
-            </div>
-          </CardContent>
-        </Card>
-
+            <p className="text-[11px] text-slate-500">{_t("Verified Email / Phone")}</p>
+          </div>
+          <SparklineSvg points={[14, 17, 19, 22, 24, 28, Math.max(stats.withEmail, 4)]} color="#D97706" />
+        </div>
       </div>
 
       {/* Main Tab Switcher & Navigation */}

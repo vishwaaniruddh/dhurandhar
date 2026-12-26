@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { apiBaseUrl, crmFetch } from '../../../utils/env.js';
 import { useHRMS } from '../context/HRMSContext';
@@ -43,6 +43,27 @@ export default function EmployeeSettingsPage() {
   const isManagerOrAdmin = isManagementRole(activeRole);
   const isAdmin = ['Admin', 'Superadmin'].includes(activeRole);
   const backTarget = location.pathname.startsWith('/feature/hrms') ? '/feature/hrms/employees' : '/employees';
+
+  const tenantGrantedAppIds = useMemo(() => {
+    const validIds = new Set(APP_OPTIONS.map(a => a.id));
+    if (activeRole === 'Superadmin') {
+      const tApps = Array.isArray(currentUser?.tenant_apps) ? currentUser.tenant_apps : [];
+      const cleaned = tApps.map(a => String(a || '').trim().toLowerCase()).filter(id => validIds.has(id));
+      return cleaned.length > 0 ? cleaned : APP_OPTIONS.map(a => a.id);
+    }
+    const raw = Array.isArray(currentUser?.tenant_apps) && currentUser.tenant_apps.length > 0
+      ? currentUser.tenant_apps
+      : (Array.isArray(currentUser?.apps) ? currentUser.apps : []);
+    const cleaned = Array.from(new Set(
+      raw.map(a => String(a || '').trim().toLowerCase()).filter(id => validIds.has(id))
+    ));
+    return cleaned.length > 0 ? cleaned : ['crm'];
+  }, [activeRole, currentUser]);
+
+  const visibleAppOptions = useMemo(
+    () => APP_OPTIONS.filter(a => tenantGrantedAppIds.includes(a.id)),
+    [tenantGrantedAppIds]
+  );
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -141,10 +162,12 @@ export default function EmployeeSettingsPage() {
       pan_number: bd.pan_number || '',
     });
 
+    const rawEmpApps = Array.isArray(emp.user_apps) ? emp.user_apps.map(a => String(a || '').trim().toLowerCase()) : [];
+    const scopedEmpApps = rawEmpApps.filter(a => tenantGrantedAppIds.includes(a));
     setAccessForm({
       create_login: Boolean(emp.has_login),
       user_role: emp.user_role || 'Employee',
-      assigned_apps: Array.isArray(emp.user_apps) && emp.user_apps.length > 0 ? emp.user_apps : ['hrms'],
+      assigned_apps: scopedEmpApps.length > 0 ? scopedEmpApps : [...tenantGrantedAppIds],
       user_is_active: Number(emp.user_is_active ?? 1) !== 0,
       user_password: '',
     });
@@ -201,7 +224,7 @@ export default function EmployeeSettingsPage() {
         used: String(lb.used ?? 0),
       }))
     );
-  }, []);
+  }, [tenantGrantedAppIds]);
 
   const fetchBundle = useCallback(async () => {
     if (!id) return;
@@ -239,7 +262,11 @@ export default function EmployeeSettingsPage() {
         payload.profile = { ...profileForm, bank_details: bankForm };
       }
       if (includeAll || sectionsToSave === 'access') {
-        payload.access = accessForm;
+        const scopedSaveApps = (accessForm.assigned_apps || []).filter(a => tenantGrantedAppIds.includes(a));
+        payload.access = {
+          ...accessForm,
+          assigned_apps: scopedSaveApps.length > 0 ? scopedSaveApps : [...tenantGrantedAppIds],
+        };
       }
       if (includeAll || sectionsToSave === 'overtime') {
         payload.overtime = otForm;
@@ -710,10 +737,12 @@ export default function EmployeeSettingsPage() {
               <div className="p-4 rounded-xl border border-neutral-200 dark:border-neutral-800 space-y-3">
                 <div>
                   <div className="text-xs font-bold text-neutral-900 dark:text-neutral-100">{_t('Assigned Applications')}</div>
-                  <div className="text-[11px] text-neutral-500">{_t('Modules visible to this employee after login (Admins automatically see all tenant apps).')}</div>
+                  <div className="text-[11px] text-neutral-500">
+                    {_t('Select from apps licensed to this workspace')} ({visibleAppOptions.map(a => a.label).join(', ')}).
+                  </div>
                 </div>
                 <div className="grid grid-cols-2 gap-2 pt-1">
-                  {APP_OPTIONS.map(app => {
+                  {visibleAppOptions.map(app => {
                     const selected = accessForm.assigned_apps.includes(app.id);
                     return (
                       <button

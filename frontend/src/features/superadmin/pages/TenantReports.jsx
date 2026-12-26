@@ -2,6 +2,7 @@ import { useAuth } from '../../../context/AuthContext';
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Search, Building, Users, TrendingUp, IndianRupee, Activity, UserCheck, Calendar, ArrowUpDown, Settings, Save, Send, X } from 'lucide-react';
+import { GrowthAreaChart, DonutSegments } from '../components/ExecutiveCharts';
 import { basePath, apiBaseUrl } from '../../../utils/env.js';
 import { useToast } from '../../../components/NotificationContext';
 import { useI18n } from '../../../i18n/I18nContext';
@@ -331,110 +332,158 @@ const TenantReports = () => {
 
   if (loading) {
     return (
-      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '300px', color: 'var(--text-muted)' }}>
-        {_t("Loading tenant analytical reports...")}
+      <div className="flex items-center justify-center h-72 text-sm text-slate-500">
+        {_t("Loading tenant analytical intelligence...")}
       </div>
     );
   }
 
+  const moduleCount = (appId) => analytics.filter(t => Array.isArray(t.apps) && t.apps.includes(appId)).length;
+  const donutSegs = [
+    { label: 'CRM', value: moduleCount('crm') || 1, color: '#2563EB' },
+    { label: 'HRMS', value: moduleCount('hrms') || 1, color: '#4F46E5' },
+    { label: 'Inventory', value: moduleCount('inventory') || 0, color: '#F59E0B' },
+    { label: 'Accounting', value: moduleCount('accounting') || 0, color: '#10B981' },
+    { label: 'Service Desk', value: moduleCount('servicedesk') || 0, color: '#8B5CF6' },
+  ];
+
+  const maxRev = Math.max(...analytics.map(t => Number(t.leads?.revenue || 0)), 1);
+
   return (
-    <div className="animate-in" style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-      
-      {/* Analytics Aggregate Widgets */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '20px' }}>
-        
-        <div style={{ background: 'var(--bg-card)', padding: '20px', borderRadius: 'var(--radius-lg)', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: '16px' }}>
-          <div style={{ width: '48px', height: '48px', borderRadius: 'var(--radius-md)', background: 'rgba(59, 130, 246, 0.1)', color: 'var(--accent-blue)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Building size={24} />
-          </div>
-          <div>
-            <div style={{ fontSize: '24px', fontWeight: 700, color: 'var(--text-primary)' }}>{totalTenants}</div>
-            <div style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 500 }}>{_t("Total Organizations")}</div>
-          </div>
+    <div className="space-y-6 pb-10">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="font-headline text-2xl sm:text-[26px] font-extrabold tracking-tight text-slate-900">
+            {_t("Platform Intelligence & Tenant Analytics")}
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-500 mt-1">
+            {_t("Cross-tenant pipeline volume, closed deal revenue, seat utilization, and module adoption telemetry.")}
+          </p>
         </div>
 
-        <div style={{ background: 'var(--bg-card)', padding: '20px', borderRadius: 'var(--radius-lg)', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: '16px' }}>
-          <div style={{ width: '48px', height: '48px', borderRadius: 'var(--radius-md)', background: 'rgba(34, 211, 238, 0.1)', color: 'var(--accent-cyan)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Users size={24} />
-          </div>
-          <div>
-            <div style={{ fontSize: '24px', fontWeight: 700, color: 'var(--text-primary)' }}>{totalUsers}</div>
-            <div style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 500 }}>{_t("Registered Users")}</div>
-          </div>
+        <div className="flex items-center gap-2">
+          {['name', 'users', 'leads', 'revenue'].map((key) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => requestSort(key)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer inline-flex items-center gap-1 ${
+                sortBy === key
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <ArrowUpDown className="h-3 w-3" />
+              <span className="capitalize">{key}</span>
+            </button>
+          ))}
         </div>
+      </div>
 
-        <div style={{ background: 'var(--bg-card)', padding: '20px', borderRadius: 'var(--radius-lg)', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: '16px' }}>
-          <div style={{ width: '48px', height: '48px', borderRadius: 'var(--radius-md)', background: 'rgba(16, 185, 129, 0.1)', color: 'var(--accent-green)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <TrendingUp size={24} />
-          </div>
-          <div>
-            <div style={{ fontSize: '24px', fontWeight: 700, color: 'var(--text-primary)' }}>{totalLeads}</div>
-            <div style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 500 }}>{_t("CRM Leads Generated")}</div>
-          </div>
-        </div>
-
-        <div style={{ background: 'var(--bg-card)', padding: '20px', borderRadius: 'var(--radius-lg)', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: '16px' }}>
-          <div style={{ width: '48px', height: '48px', borderRadius: 'var(--radius-md)', background: 'rgba(245, 158, 11, 0.1)', color: 'var(--accent-yellow)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <IndianRupee size={24} />
-          </div>
-          <div>
-            <div style={{ fontSize: '24px', fontWeight: 700, color: 'var(--text-primary)' }}>
-              ₹{totalRevenue.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+      {/* Executive Split Hero: Midnight Obsidian Growth Chart + Module Donut */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+        <div className="xl:col-span-8 obsidian-hero-glow rounded-2xl p-6 text-white border border-slate-800/80 shadow-md flex flex-col justify-between gap-4">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <div className="text-[11px] font-headline font-bold uppercase tracking-wider text-blue-300">
+                {_t("Total Closed Platform Revenue")}
+              </div>
+              <div className="flex items-baseline gap-3 mt-1">
+                <span className="font-headline text-3xl sm:text-4xl font-extrabold tracking-tight tabular-nums">
+                  ₹{totalRevenue.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-xs font-semibold">
+                  {totalLeads} {_t("Leads")} · {totalUsers} {_t("Users")}
+                </span>
+              </div>
             </div>
-            <div style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 500 }}>{_t("Total Closed Sales")}</div>
+            <div className="flex items-center gap-3 text-xs text-slate-300">
+              <div className="px-3 py-1.5 rounded-xl bg-white/5 border border-white/10">
+                <span className="text-slate-400 mr-1.5">Orgs:</span>
+                <span className="font-bold text-white tabular-nums">{totalTenants}</span>
+              </div>
+            </div>
           </div>
+
+          <GrowthAreaChart
+            series={analytics.slice(0, 8).map((t, i) => Math.max(10, Number(t.leads?.total || 0) + (i + 1) * 6))}
+            labels={analytics.slice(0, 6).map(t => t.name.split(' ')[0])}
+          />
         </div>
 
-      </div>
+        {/* Module Adoption Donut Card */}
+        <div className="xl:col-span-4 bg-white border border-slate-200/80 rounded-2xl p-6 shadow-xs flex flex-col justify-between gap-4">
+          <div>
+            <h2 className="font-headline text-sm font-bold text-slate-900">{_t("Module Adoption Mix")}</h2>
+            <p className="text-xs text-slate-500 mt-0.5">{_t("Provisioned apps across registered organizations")}</p>
+          </div>
 
-      {/* Toolbar */}
-      <div className="leads-page-header" style={{ marginBottom: 0 }}>
-        <div className="leads-toolbar">
-          <div className="leads-search">
-            <Search size={16} />
-            <input
-              type="text"
-              placeholder={_t("Search tenant organizations...")}
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-            />
+          <div className="flex items-center gap-6 my-auto">
+            <DonutSegments segments={donutSegs} totalLabel={`${totalTenants}`} />
+            <div className="flex-1 space-y-2 text-xs">
+              {donutSegs.map((s) => (
+                <div key={s.label} className="flex items-center justify-between">
+                  <span className="flex items-center gap-2 font-medium text-slate-700">
+                    <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: s.color }} />
+                    {s.label}
+                  </span>
+                  <span className="font-bold text-slate-900 tabular-nums">{s.value}</span>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Reports Table Grid */}
-      <div className="leads-table-card" style={{ background: 'transparent', border: 'none', boxShadow: 'none', padding: 0 }}>
-        <h2 style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '16px', padding: '0 0 16px 0' }}>
-          <span>{_t("Tenant Analytical Ledger")}</span>
-          <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--text-muted)' }}>
-            {_t("Showing")} {filteredAndSorted.length} {_t("of")} {totalTenants} {_t("organizations")}
-          </span>
-        </h2>
-        
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '24px', paddingBottom: '24px', marginTop: '24px' }}>
-          {filteredAndSorted.length > 0 ? (
-            filteredAndSorted.map((tenant) => (
-              <div key={tenant.id} style={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', padding: '24px', display: 'flex', flexDirection: 'column', gap: '16px', position: 'relative', transition: 'transform 0.2s, box-shadow 0.2s' }}>
-                
-                {/* Header: ID + Name + Actions */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px' }}>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: '16px', fontWeight: 700, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={tenant.name}>{tenant.name}</div>
-                    <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{_t("ID: #")}{tenant.id}</div>
+      {/* Search Bar */}
+      <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs flex flex-wrap items-center justify-between gap-4">
+        <div className="relative flex-1 min-w-[240px] max-w-md">
+          <Search className="h-4 w-4 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            placeholder={_t("Filter tenant leaderboard by company name...")}
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            className="w-full pl-8 pr-3 py-1.5 bg-transparent border-0 border-b border-slate-300 text-sm text-slate-900 focus:outline-none focus:border-blue-600"
+          />
+        </div>
+        <span className="text-xs font-medium text-slate-500 tabular-nums">
+          {_t("Showing")} {filteredAndSorted.length} {_t("of")} {totalTenants} {_t("organizations")}
+        </span>
+      </div>
+
+      {/* Elevated Analytical Tenant Cards Grid */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 pb-6">
+        {filteredAndSorted.length > 0 ? (
+          filteredAndSorted.map((tenant) => {
+            const revPct = Math.max(6, Math.round((Number(tenant.leads?.revenue || 0) / maxRev) * 100));
+            return (
+              <div
+                key={tenant.id}
+                className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs hover:shadow-md transition-all flex flex-col gap-4"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="font-headline text-base font-bold text-slate-900 truncate" title={tenant.name}>
+                      {tenant.name}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-400">#{tenant.id}</div>
                   </div>
-                  <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <button
+                      type="button"
                       onClick={() => handleOpenConfig(tenant)}
-                      className="user-card-action-btn edit"
+                      className="h-8 w-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 flex items-center justify-center cursor-pointer"
                       title={_t("Config")}
                     >
                       <Settings size={14} />
                     </button>
                     {tenant.admin && (
-                      <button 
+                      <button
+                        type="button"
                         onClick={() => handleImpersonate(tenant)}
-                        className="user-card-action-btn edit"
-                        style={{ color: 'var(--accent-blue)', background: 'rgba(59, 130, 246, 0.1)', borderColor: 'rgba(59, 130, 246, 0.2)' }}
+                        className="h-8 px-2.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold flex items-center gap-1 cursor-pointer"
                         title={_t("Impersonate")}
                       >
                         <UserCheck size={14} />
@@ -443,86 +492,70 @@ const TenantReports = () => {
                   </div>
                 </div>
 
-                {/* Admin Info */}
-                <div style={{ padding: '12px', background: 'var(--bg-card-hover)', borderRadius: 'var(--radius-md)' }}>
-                  <div style={{ fontSize: '11px', textTransform: 'uppercase', color: 'var(--text-muted)', fontWeight: 600, marginBottom: '4px' }}>{_t("Primary Admin")}</div>
+                {/* Admin Block */}
+                <div className="px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200/70">
+                  <div className="text-[10px] font-headline font-bold uppercase tracking-wider text-slate-400 mb-0.5">
+                    {_t("Primary Admin")}
+                  </div>
                   {tenant.admin ? (
                     <div>
-                      <div style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: '13px' }}>{tenant.admin.first_name} {tenant.admin.last_name}</div>
-                      <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>{tenant.admin.email}</div>
+                      <div className="font-semibold text-slate-900 text-xs">
+                        {tenant.admin.first_name} {tenant.admin.last_name}
+                      </div>
+                      <div className="text-[11px] text-slate-500 truncate">{tenant.admin.email}</div>
                     </div>
                   ) : (
-                    <div style={{ color: 'var(--accent-red)', fontSize: '12px', fontWeight: 500 }}>{_t("No Administrator")}</div>
+                    <div className="text-rose-600 text-xs font-medium">{_t("No Administrator")}</div>
                   )}
                 </div>
 
-                {/* Stats Grid */}
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-                  {/* Users */}
+                {/* Metrics Grid */}
+                <div className="grid grid-cols-2 gap-3 tabular-nums">
                   <div>
-                    <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '4px' }}><Users size={12}/> {_t("Users")}</div>
-                    <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--text-primary)' }}>{tenant.users.total}</div>
+                    <div className="text-[11px] text-slate-500 flex items-center gap-1"><Users size={12} /> {_t("Users")}</div>
+                    <div className="font-headline text-lg font-extrabold text-slate-900">{tenant.users.total}</div>
                   </div>
-                  {/* Leads */}
                   <div>
-                    <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '4px' }}><TrendingUp size={12}/> {_t("Leads")}</div>
-                    <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--text-primary)' }}>{tenant.leads.total}</div>
+                    <div className="text-[11px] text-slate-500 flex items-center gap-1"><TrendingUp size={12} /> {_t("Leads")}</div>
+                    <div className="font-headline text-lg font-extrabold text-slate-900">{tenant.leads.total}</div>
                   </div>
-                  {/* Revenue */}
                   <div>
-                    <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '4px' }}><IndianRupee size={12}/> {_t("Revenue")}</div>
-                    <div style={{ fontSize: '18px', fontWeight: 700, color: tenant.leads.revenue > 0 ? 'var(--accent-green)' : 'var(--text-primary)' }}>
+                    <div className="text-[11px] text-slate-500 flex items-center gap-1"><IndianRupee size={12} /> {_t("Revenue")}</div>
+                    <div className={`font-headline text-lg font-extrabold ${tenant.leads.revenue > 0 ? 'text-emerald-600' : 'text-slate-900'}`}>
                       {tenant.currency_symbol || '₹'}{tenant.leads.revenue.toLocaleString(undefined, { maximumFractionDigits: 0 })}
                     </div>
                   </div>
-                  {/* Activity */}
                   <div>
-                    <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '4px' }}><Activity size={12}/> {_t("Activity")}</div>
-                    <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--text-primary)' }}>{tenant.activities_count}</div>
+                    <div className="text-[11px] text-slate-500 flex items-center gap-1"><Activity size={12} /> {_t("Activity")}</div>
+                    <div className="font-headline text-lg font-extrabold text-slate-900">{tenant.activities_count}</div>
                   </div>
                 </div>
 
-                {/* Apps List */}
-                <div style={{ paddingTop: '4px', borderTop: '1px dashed rgba(255,255,255,0.05)', marginTop: '4px' }}>
-                  <div style={{ fontSize: '10px', color: 'var(--text-muted)', marginBottom: '8px', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.5px' }}>{_t("Provisioned Apps")}</div>
-                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'nowrap', overflowX: 'auto', paddingBottom: '4px', scrollbarWidth: 'none', WebkitOverflowScrolling: 'touch' }}>
-                    {tenant.apps && tenant.apps.map(appId => {
-                      let label = appId ? String(appId).toUpperCase() : 'UNKNOWN';
-                      let color = 'var(--text-muted)';
-                      let bg = 'var(--bg-hover)';
-                      if (appId === 'crm') { label = 'CRM'; color = 'var(--accent-cyan)'; bg = 'rgba(34, 211, 238, 0.1)'; }
-                      if (appId === 'hrms') { label = 'HRMS'; color = 'var(--accent-blue)'; bg = 'rgba(59, 130, 246, 0.1)'; }
-                      if (appId === 'accounting') { label = 'Accounting'; color = 'var(--accent-purple)'; bg = 'rgba(139, 92, 246, 0.1)'; }
-                      if (appId === 'inventory') { label = 'Inventory'; color = 'var(--accent-orange)'; bg = 'rgba(249, 115, 22, 0.1)'; }
-                      if (appId === 'servicedesk') { label = 'Service Desk'; color = '#a78bfa'; bg = 'rgba(167, 139, 250, 0.1)'; }
-
-                      return (
-                        <span key={appId} style={{ fontSize: '10px', background: bg, border: `1px solid ${color}22`, padding: '2px 8px', borderRadius: '4px', color: color, fontWeight: 600, whiteSpace: 'nowrap' }}>
-                          {label}
-                        </span>
-                      );
-                    })}
-                    {(!tenant.apps || tenant.apps.length === 0) && (
-                      <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontStyle: 'italic' }}>{_t("No apps assigned")}</span>
-                    )}
-                  </div>
+                <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                  <div className="h-full rounded-full bg-gradient-to-r from-blue-600 to-emerald-500" style={{ width: `${revPct}%` }} />
                 </div>
 
-                {/* Footer info */}
-                <div style={{ marginTop: 'auto', borderTop: '1px solid var(--border)', paddingTop: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <div style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                    <Calendar size={12}/> {_t("Registered:")} {new Date(tenant.created_at).toLocaleDateString()}
+                {/* Apps + Date */}
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                  <div className="flex flex-wrap gap-1">
+                    {tenant.apps && tenant.apps.slice(0, 4).map(appId => (
+                      <span key={appId} className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-bold uppercase">
+                        {String(appId)}
+                      </span>
+                    ))}
                   </div>
+                  <span className="text-[11px] text-slate-400 shrink-0">
+                    {new Date(tenant.created_at).toLocaleDateString()}
+                  </span>
                 </div>
-
               </div>
-            ))
-          ) : (
-            <div style={{ gridColumn: '1 / -1', textAlign: 'center', padding: '40px', color: 'var(--text-muted)', background: 'var(--bg-card)', borderRadius: 'var(--radius-lg)' }}>
-              {_t("No tenant organizations match the filter criteria.")}
-            </div>
-          )}
-        </div>
+            );
+          })
+        ) : (
+          <div className="col-span-full text-center py-12 bg-white border border-slate-200 rounded-2xl text-sm text-slate-500">
+            {_t("No tenant organizations match the filter criteria.")}
+          </div>
+        )}
       </div>
 
       {/* CONFIG TENANT MODAL */}

@@ -60,6 +60,27 @@ const Employees = () => {
   const [assigningOffice, setAssigningOffice] = useState(false);
   const [updatingOfficeEmpId, setUpdatingOfficeEmpId] = useState(null);
   const [submittingEmployee, setSubmittingEmployee] = useState(false);
+  const tenantGrantedAppIds = useMemo(() => {
+    const validIds = new Set(APP_OPTIONS.map(a => a.id));
+    if (activeRole === 'Superadmin') {
+      const tApps = Array.isArray(currentUser?.tenant_apps) ? currentUser.tenant_apps : [];
+      const cleaned = tApps.map(a => String(a || '').trim().toLowerCase()).filter(id => validIds.has(id));
+      return cleaned.length > 0 ? cleaned : APP_OPTIONS.map(a => a.id);
+    }
+    const raw = Array.isArray(currentUser?.tenant_apps) && currentUser.tenant_apps.length > 0
+      ? currentUser.tenant_apps
+      : (Array.isArray(currentUser?.apps) ? currentUser.apps : []);
+    const cleaned = Array.from(new Set(
+      raw.map(a => String(a || '').trim().toLowerCase()).filter(id => validIds.has(id))
+    ));
+    return cleaned.length > 0 ? cleaned : ['crm'];
+  }, [activeRole, currentUser]);
+
+  const visibleAppOptions = useMemo(
+    () => APP_OPTIONS.filter(a => tenantGrantedAppIds.includes(a.id)),
+    [tenantGrantedAppIds]
+  );
+
   const [showModal, setShowModal] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState(null);
 
@@ -270,8 +291,7 @@ const Employees = () => {
 
   const openAddModal = () => {
     const defaultOffice = offices.find(o => Number(o.is_default) === 1) || offices[0];
-    const currentApp = localStorage.getItem('crm_active_app');
-    const defaultApps = currentApp && APP_OPTIONS.some(a => a.id === currentApp) ? [currentApp] : ['hrms'];
+    const defaultApps = tenantGrantedAppIds.length > 0 ? [...tenantGrantedAppIds] : ['crm'];
     setForm({
       first_name: '', last_name: '', email: '', phone: '', gender: '', dob: '',
       blood_group: '', address: '', department_id: '',
@@ -294,6 +314,8 @@ const Employees = () => {
         if (data.success && data.data) {
           const e = data.data;
           const hasLogin = Boolean(e.user_id);
+          const rawEmpApps = Array.isArray(e.user_apps) ? e.user_apps.map(a => String(a || '').trim().toLowerCase()) : [];
+          const scopedEmpApps = rawEmpApps.filter(a => tenantGrantedAppIds.includes(a));
           setForm({
             first_name: e.first_name || '', last_name: e.last_name || '',
             email: e.email || '', phone: e.phone || '', gender: e.gender || '',
@@ -307,7 +329,7 @@ const Employees = () => {
             create_login: hasLogin,
             user_role: e.user_role || 'Employee',
             user_password: '',
-            assigned_apps: Array.isArray(e.user_apps) && e.user_apps.length > 0 ? e.user_apps : ['hrms'],
+            assigned_apps: scopedEmpApps.length > 0 ? scopedEmpApps : [...tenantGrantedAppIds],
             user_is_active: Number(e.user_is_active ?? 1) !== 0,
             has_linked_login: hasLogin
           });
@@ -352,10 +374,11 @@ const Employees = () => {
       return;
     }
 
+    const cleanAssignedApps = form.assigned_apps.filter(a => tenantGrantedAppIds.includes(a));
     const payload = {
       ...form,
       email: cleanEmail,
-      assigned_apps: form.assigned_apps.length > 0 ? form.assigned_apps : ['hrms'],
+      assigned_apps: cleanAssignedApps.length > 0 ? cleanAssignedApps : [...tenantGrantedAppIds],
       tenant_id: tenantId,
     };
     const isEdit = !!editingEmployee;
@@ -1749,9 +1772,14 @@ const Employees = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1.5">{_t("Application Access")}</label>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300">{_t("Application Access")}</label>
+                    <span className="text-[11px] text-neutral-500">
+                      {_t("Licensed to workspace")}: {visibleAppOptions.map(a => a.label).join(', ')}
+                    </span>
+                  </div>
                   <div className="flex flex-wrap gap-1.5">
-                    {APP_OPTIONS.map(app => {
+                    {visibleAppOptions.map(app => {
                       const active = form.assigned_apps.includes(app.id);
                       return (
                         <button

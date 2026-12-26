@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import AppShell from './components/layout/AppShell';
 import { basePath, apiBaseUrl } from './utils/env.js';
 import { isStaffRole } from './utils/roles.js';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import { NotificationProvider } from './components/NotificationContext';
 import Dashboard from './features/leads/pages/Dashboard';
 import LeadsTable from './features/leads/pages/LeadsTable';
@@ -9,6 +10,7 @@ import Reports from './features/leads/pages/Reports';
 import Pipeline from './features/leads/pages/Pipeline';
 import Contacts from './pages/Contacts';
 import SettingsPage from './pages/SettingsPage';
+import OrgSetupWizard from './pages/OrgSetupWizard';
 import HelpCenter from './pages/HelpCenter';
 import LeadSources from './features/leads/pages/LeadSources';
 import EmailTemplates from './features/leads/pages/EmailTemplates';
@@ -33,6 +35,9 @@ import GlobalChatPage from './pages/GlobalChatPage';
 import MeetingsPage from './pages/MeetingsPage';
 import MeetingRoom from './pages/MeetingRoom';
 import Login from './pages/Login';
+import LandingPage from './pages/LandingPage';
+import PricingPage from './pages/PricingPage';
+import SignupTrialPage from './pages/SignupTrialPage';
 import ResetPassword from './pages/ResetPassword';
 import SADashboard from './features/leads/pages/SADashboard';
 import SAMyLeads from './features/leads/pages/SAMyLeads';
@@ -60,7 +65,7 @@ import HRMSOrgPolicyHub from './features/hrms/pages/OrgPolicyHub';
 import HRMSLoansAndExit from './features/hrms/pages/LoansAndExit';
 import HRMSPayslipPage from './features/hrms/pages/PayslipPage';
 import SelectApp from './pages/SelectApp';
-import { AuthProvider, useAuth } from './context/AuthContext';
+import { useSettings } from './components/SettingsContext';
 import { I18nProvider, useI18n } from './i18n/I18nContext';
 import LiveTrackingMapV2 from './features/tracking/LiveTrackingMapV2';
 import { CRMProvider } from './features/leads/context/CRMContext';
@@ -261,6 +266,26 @@ const RootRedirect = () => {
   return <Navigate to="/select-app" replace />;
 };
 
+const RootEntry = () => {
+  const { user, loading } = useAuth();
+  const { saasVisibility } = useSettings();
+  if (loading || !saasVisibility?.loaded) return null;
+  if (!user) {
+    return saasVisibility.public_trial_visible ? <LandingPage /> : <Navigate to="/login" replace />;
+  }
+  return <RootRedirect />;
+};
+
+const PublicFeatureGate = ({ feature, children }) => {
+  const { user, loading } = useAuth();
+  const { saasVisibility } = useSettings();
+  if (loading || !saasVisibility?.loaded) return null;
+  if (user?.role === 'Superadmin') return children;
+  if (feature === 'trial' && saasVisibility.public_trial_visible) return children;
+  if (feature === 'pricing' && saasVisibility.public_pricing_visible) return children;
+  return <Navigate to={user ? '/' : '/login'} replace />;
+};
+
 function App() {
   return (
     <AuthProvider>
@@ -268,6 +293,10 @@ function App() {
         <BrowserRouter basename={basePath}>
           <NotificationProvider>
           <Routes>
+            <Route path="/" element={<RootEntry />} />
+            <Route path="/pricing" element={<PublicFeatureGate feature="pricing"><PricingPage /></PublicFeatureGate>} />
+            <Route path="/signup" element={<PublicFeatureGate feature="trial"><SignupTrialPage /></PublicFeatureGate>} />
+            <Route path="/start-trial" element={<PublicFeatureGate feature="trial"><SignupTrialPage /></PublicFeatureGate>} />
             <Route path="/login" element={<Login />} />
           <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="/select-app" element={
@@ -298,13 +327,11 @@ function App() {
             </ProtectedRoute>
           } />
           
-          <Route path="/" element={
+          <Route element={
             <ProtectedRoute>
               <AppShell />
             </ProtectedRoute>
           }>
-            {/* Root index redirect to dynamic app landing */}
-            <Route index element={<RootRedirect />} />
 
             {/* Leads Module Routes */}
             <Route path="feature/leads" element={<CRMLayout />}>
@@ -699,6 +726,11 @@ function App() {
             <Route path="settings" element={
               <ProtectedRoute allowedRoles={['Admin', 'Manager', 'Superadmin', 'Sales Associate', 'Employee']}>
                 <SettingsPage />
+              </ProtectedRoute>
+            } />
+            <Route path="setup-wizard" element={
+              <ProtectedRoute allowedRoles={['Admin', 'Manager', 'Superadmin']}>
+                <OrgSetupWizard />
               </ProtectedRoute>
             } />
             <Route path="tracking" element={

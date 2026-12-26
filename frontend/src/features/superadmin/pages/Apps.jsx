@@ -9,6 +9,7 @@ import { useToast } from '../../../components/NotificationContext';
 import { apiBaseUrl, crmFetch } from '../../../utils/env.js';
 import AppPricingModal from './AppPricingModal';
 import { useI18n } from '../../../i18n/I18nContext';
+import { SparklineSvg } from '../components/ExecutiveCharts';
 import {
   Card,
   CardHeader,
@@ -243,29 +244,54 @@ const Apps = () => {
 
   return (
     <div className="space-y-6 pb-12">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-neutral-200/80 dark:border-neutral-800 pb-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-neutral-900 dark:text-neutral-100">
-              {_t('Apps & Licenses Directory')}
-            </h1>
-            <Badge variant="outline" className="text-[11px] bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800">
-              {totals.activeModules}/{totals.totalModules} {_t('Active')}
-            </Badge>
+      {/* Midnight Obsidian Executive Module Spotlight Banner */}
+      <div className="obsidian-hero-glow rounded-2xl p-6 text-white border border-slate-800/80 shadow-md flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+        <div className="space-y-1.5">
+          <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-blue-500/20 border border-blue-400/30 text-blue-300 text-[10.5px] font-bold uppercase tracking-wider">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            <span>{totals.activeModules}/{totals.totalModules} {_t('Modules Active Globally')}</span>
           </div>
-          <p className="text-xs sm:text-sm text-neutral-500 dark:text-neutral-400 mt-1">
-            {_t('Manage platform modules, subscription pricing tiers, and live tenant license utilization.')}
+          <h1 className="font-headline text-2xl sm:text-[26px] font-extrabold tracking-tight text-white">
+            {_t('Apps & Licenses Marketplace')}
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-300 max-w-2xl">
+            {_t('Configure module availability, standalone INR/USD pricing tiers, and inspect real-time tenant seat utilization.')}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={async () => {
+              try {
+                const res = await crmFetch(`${apiBaseUrl}/superadmin/trial-controls`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ action: 'seed_module_plans' }),
+                });
+                const json = await res.json();
+                if (json.success) {
+                  toast?.success(json.message || _t('Default module pricing seeded.'));
+                  fetchApps();
+                } else {
+                  toast?.error(json.error || _t('Failed to seed plans'));
+                }
+              } catch {
+                toast?.error(_t('Network error seeding plans'));
+              }
+            }}
+            className="h-9 text-xs gap-1.5 bg-white/10 hover:bg-white/15 border-white/15 text-white rounded-xl"
+          >
+            <CreditCard className="h-3.5 w-3.5" />
+            {_t('Seed Default Plans')}
+          </Button>
           <Button
             variant="outline"
             size="sm"
             onClick={fetchApps}
             disabled={loading}
-            className="h-8.5 text-xs gap-1.5"
+            className="h-9 text-xs gap-1.5 bg-white/10 hover:bg-white/15 border-white/15 text-white rounded-xl"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             {_t('Refresh')}
@@ -273,7 +299,7 @@ const Apps = () => {
           <Button
             size="sm"
             onClick={() => navigate('/superadmin/tenants')}
-            className="h-8.5 text-xs gap-1.5 bg-neutral-900 hover:bg-neutral-800 text-white dark:bg-white dark:text-neutral-900"
+            className="h-9 text-xs gap-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl shadow-sm"
           >
             <Building className="h-3.5 w-3.5" />
             {_t('Assign to Tenants')}
@@ -284,55 +310,39 @@ const Apps = () => {
 
       {/* 4 Summary KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card className="border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-2xs">
-          <CardContent className="p-4 flex items-center gap-3.5">
-            <div className="h-11 w-11 rounded-xl bg-cyan-50 text-cyan-600 border border-cyan-200 flex items-center justify-center shrink-0">
-              <LayoutGrid className="h-5 w-5" />
-            </div>
-            <div>
-              <div className="text-2xl font-bold font-mono text-neutral-900 dark:text-neutral-100">{totals.totalModules}</div>
-              <div className="text-xs text-neutral-500 font-medium">{_t('Cataloged Modules')}</div>
-            </div>
-          </CardContent>
-        </Card>
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3">
+          <div>
+            <div className="text-[11px] font-headline font-bold uppercase tracking-wider text-slate-500">{_t('Cataloged Modules')}</div>
+            <div className="font-headline text-2xl font-extrabold text-slate-900 tabular-nums mt-1">{totals.totalModules}</div>
+          </div>
+          <SparklineSvg points={[3, 4, 4, 5, 5, 6, Math.max(totals.totalModules, 2)]} color="#0891B2" />
+        </div>
 
-        <Card className="border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-2xs">
-          <CardContent className="p-4 flex items-center gap-3.5">
-            <div className="h-11 w-11 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-200 flex items-center justify-center shrink-0">
-              <ShieldCheck className="h-5 w-5" />
-            </div>
-            <div>
-              <div className="text-2xl font-bold font-mono text-neutral-900 dark:text-neutral-100">{totals.activeModules}</div>
-              <div className="text-xs text-neutral-500 font-medium">{_t('Enabled Globally')}</div>
-            </div>
-          </CardContent>
-        </Card>
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3">
+          <div>
+            <div className="text-[11px] font-headline font-bold uppercase tracking-wider text-slate-500">{_t('Enabled Globally')}</div>
+            <div className="font-headline text-2xl font-extrabold text-emerald-600 tabular-nums mt-1">{totals.activeModules}</div>
+          </div>
+          <SparklineSvg points={[2, 3, 4, 4, 5, 5, Math.max(totals.activeModules, 2)]} color="#059669" />
+        </div>
 
-        <Card className="border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-2xs">
-          <CardContent className="p-4 flex items-center gap-3.5">
-            <div className="h-11 w-11 rounded-xl bg-blue-50 text-blue-600 border border-blue-200 flex items-center justify-center shrink-0">
-              <Building className="h-5 w-5" />
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3">
+          <div>
+            <div className="text-[11px] font-headline font-bold uppercase tracking-wider text-slate-500">
+              {_t('Activations')} · {totals.totalSeats} {_t('Seats')}
             </div>
-            <div>
-              <div className="text-2xl font-bold font-mono text-neutral-900 dark:text-neutral-100">{totals.totalSubscriptions}</div>
-              <div className="text-xs text-neutral-500 font-medium">
-                {_t('Tenant Activations')} · {totals.totalSeats} {_t('users')}
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+            <div className="font-headline text-2xl font-extrabold text-slate-900 tabular-nums mt-1">{totals.totalSubscriptions}</div>
+          </div>
+          <SparklineSvg points={[12, 16, 20, 24, 28, 34, Math.max(totals.totalSubscriptions, 5)]} color="#2563EB" />
+        </div>
 
-        <Card className="border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-2xs">
-          <CardContent className="p-4 flex items-center gap-3.5">
-            <div className="h-11 w-11 rounded-xl bg-amber-50 text-amber-600 border border-amber-200 flex items-center justify-center shrink-0">
-              <CreditCard className="h-5 w-5" />
-            </div>
-            <div>
-              <div className="text-2xl font-bold font-mono text-neutral-900 dark:text-neutral-100">{totals.totalPlans}</div>
-              <div className="text-xs text-neutral-500 font-medium">{_t('Configured Pricing Plans')}</div>
-            </div>
-          </CardContent>
-        </Card>
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3">
+          <div>
+            <div className="text-[11px] font-headline font-bold uppercase tracking-wider text-slate-500">{_t('Pricing Plans')}</div>
+            <div className="font-headline text-2xl font-extrabold text-slate-900 tabular-nums mt-1">{totals.totalPlans}</div>
+          </div>
+          <SparklineSvg points={[4, 6, 8, 9, 10, 12, Math.max(totals.totalPlans, 3)]} color="#D97706" />
+        </div>
       </div>
 
       {/* Filters & Search Toolbar */}

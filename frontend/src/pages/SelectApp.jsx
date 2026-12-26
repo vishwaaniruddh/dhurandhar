@@ -1,9 +1,22 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  LayoutGrid, Sparkles, Users, Wallet, Package, LogOut,
-  Lock, ShieldCheck, ArrowRight, Headphones, Send,
-  RefreshCw, CheckCircle2, ChevronRight
+  LayoutGrid,
+  Sparkles,
+  Users,
+  Wallet,
+  Package,
+  LogOut,
+  Lock,
+  ShieldCheck,
+  ArrowRight,
+  Headphones,
+  Send,
+  RefreshCw,
+  MessageSquare,
+  Video,
+  MapPin,
+  Settings,
 } from 'lucide-react';
 import { basePath, apiBaseUrl } from '../utils/env.js';
 import { isStaffRole } from '../utils/roles.js';
@@ -13,48 +26,67 @@ import { useAuth } from '../context/AuthContext';
 import { useI18n } from '../i18n/I18nContext';
 import LanguageSwitcher from '../components/LanguageSwitcher';
 import ImpersonationBanner from '../components/layout/ImpersonationBanner';
-import { Card, CardContent } from '../components/ui/card';
-import { Badge } from '../components/ui/badge';
+import TrialBanner from '../components/layout/TrialBanner';
+import { BrandMarkSvg } from '../components/auth/AuthSplitShell';
 import { Button } from '../components/ui/button';
 
 const appVisuals = {
-  'crm': {
+  crm: {
     icon: Sparkles,
-    accent: 'text-sky-400',
-    borderHover: 'hover:border-sky-500/50',
-    launchPath: '/feature/leads'
+    topBar: 'from-cyan-500 to-blue-600',
+    iconBg: 'bg-cyan-50 text-cyan-700 border-cyan-200/80',
+    accentText: 'text-blue-600',
+    highlights: ['Lead Pipeline', 'Site Visits', 'Deal Approvals'],
+    launchPath: '/feature/leads',
   },
-  'hrms': {
+  hrms: {
     icon: Users,
-    accent: 'text-blue-400',
-    borderHover: 'hover:border-blue-500/50',
-    launchPath: '/feature/hrms'
+    topBar: 'from-blue-600 to-indigo-600',
+    iconBg: 'bg-blue-50 text-blue-700 border-blue-200/80',
+    accentText: 'text-indigo-600',
+    highlights: ['Shift Rosters', 'Overtime & OT', 'Payroll & Leaves'],
+    launchPath: '/feature/hrms',
   },
-  'accounting': {
+  accounting: {
     icon: Wallet,
-    accent: 'text-purple-400',
-    borderHover: 'hover:border-purple-500/50',
-    launchPath: '/feature/accounting'
+    topBar: 'from-violet-600 to-purple-600',
+    iconBg: 'bg-violet-50 text-violet-700 border-violet-200/80',
+    accentText: 'text-violet-600',
+    highlights: ['Double-Entry', 'GST Invoices', 'P&L & Ledgers'],
+    launchPath: '/feature/accounting',
   },
-  'inventory': {
+  inventory: {
     icon: Package,
-    accent: 'text-amber-400',
-    borderHover: 'hover:border-amber-500/50',
-    launchPath: '/feature/inventory'
+    topBar: 'from-amber-500 to-orange-600',
+    iconBg: 'bg-amber-50 text-amber-700 border-amber-200/80',
+    accentText: 'text-amber-600',
+    highlights: ['Warehouses', 'Purchase Orders', 'Courier Sync'],
+    launchPath: '/feature/inventory',
   },
-  'servicedesk': {
+  servicedesk: {
     icon: Headphones,
-    accent: 'text-indigo-400',
-    borderHover: 'hover:border-indigo-500/50',
-    launchPath: '/feature/servicedesk'
+    topBar: 'from-indigo-500 to-blue-600',
+    iconBg: 'bg-indigo-50 text-indigo-700 border-indigo-200/80',
+    accentText: 'text-indigo-600',
+    highlights: ['Ticket Queues', 'SLA Escalations', 'Agent Routing'],
+    launchPath: '/feature/servicedesk',
   },
-  'messaging': {
+  messaging: {
     icon: Send,
-    accent: 'text-emerald-400',
-    borderHover: 'hover:border-emerald-500/50',
-    launchPath: '/feature/messaging'
-  }
+    topBar: 'from-emerald-500 to-teal-600',
+    iconBg: 'bg-emerald-50 text-emerald-700 border-emerald-200/80',
+    accentText: 'text-emerald-600',
+    highlights: ['Email Campaigns', 'WhatsApp', 'SMS Broadcast'],
+    launchPath: '/feature/messaging',
+  },
 };
+
+const QUICK_TOOLS = [
+  { label: 'Team Chat', icon: MessageSquare, to: '/chat', tint: 'text-emerald-400' },
+  { label: 'Video Meetings', icon: Video, to: '/meetings', tint: 'text-blue-400' },
+  { label: 'Live GPS Map', icon: MapPin, to: '/tracking', tint: 'text-amber-400' },
+  { label: 'Settings', icon: Settings, to: '/settings', tint: 'text-slate-300' },
+];
 
 const SelectApp = () => {
   const navigate = useNavigate();
@@ -65,25 +97,37 @@ const SelectApp = () => {
 
   const [dbApps, setDbApps] = useState([]);
   const [launchingApp, setLaunchingApp] = useState(null);
+  const [logoFailed, setLogoFailed] = useState(false);
 
   useEffect(() => {
     fetch(`${apiBaseUrl}/apps`)
-      .then(res => res.json())
-      .then(data => {
+      .then((res) => res.json())
+      .then((data) => {
         if (data.success && data.data) {
           setDbApps(data.data);
         }
-      });
+      })
+      .catch(() => {});
   }, []);
+
+  const customLogo = settings?.logo_url
+    ? `${apiBaseUrl}/${settings.logo_url.replace(/^\/?api\//, '')}`
+    : null;
+
+  useEffect(() => {
+    setLogoFailed(false);
+  }, [customLogo]);
 
   if (!user) return null;
 
-  const appsData = dbApps.map(app => {
+  const appsData = dbApps.map((app) => {
     const visuals = appVisuals[app.id] || {
       icon: LayoutGrid,
-      accent: 'text-neutral-300',
-      borderHover: 'hover:border-neutral-600',
-      launchPath: '#'
+      topBar: 'from-slate-600 to-slate-800',
+      iconBg: 'bg-slate-100 text-slate-700 border-slate-200',
+      accentText: 'text-slate-700',
+      highlights: ['Enterprise Module'],
+      launchPath: '#',
     };
     return { ...app, ...visuals };
   });
@@ -116,7 +160,7 @@ const SelectApp = () => {
       } else {
         navigate(app.launchPath);
       }
-    }, 1200);
+    }, 900);
   };
 
   const handleLogout = () => {
@@ -124,196 +168,248 @@ const SelectApp = () => {
     navigate('/login');
   };
 
-  const isImpersonating = !!localStorage.getItem('crm_superadmin_token');
+  const isImpersonating = Boolean(localStorage.getItem('crm_superadmin_token'));
+  const brandName = settings?.software_name || 'SAR Workforce ERP';
+  const showCustomLogo = Boolean(customLogo && !logoFailed);
+  const provisionedCount = isSuperadmin ? sortedApps.length : sortedApps.filter((a) => userApps.includes(a.id)).length;
 
   return (
-    <div className="min-h-screen w-full bg-neutral-950 text-neutral-100 flex flex-col justify-between relative overflow-x-hidden font-sans">
-      {/* Background Subtle Grid Texture */}
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_80%_80%_at_50%_-20%,rgba(120,119,198,0.12),rgba(255,255,255,0))] pointer-events-none" />
-      <div className="absolute inset-0 bg-[linear-gradient(to_right,#1f293715_1px,transparent_1px),linear-gradient(to_bottom,#1f293715_1px,transparent_1px)] bg-[size:32px_32px] pointer-events-none" />
+    <div className="min-h-[calc(100dvh/0.8)] w-full bg-[#F8FAFC] text-[#0F172A] flex flex-col justify-between font-sans">
+      <div className="sticky top-0 z-40">
+        <ImpersonationBanner />
 
-      {/* Top Banner if impersonating */}
-      <ImpersonationBanner />
-
-      {/* Main Container */}
-      <div className="relative z-10 w-full max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8 flex-1 flex flex-col justify-center">
-        {launchingApp ? (
-          /* Sleek Minimal App Launch Transition */
-          <div className="flex flex-col items-center justify-center py-20 text-center animate-in fade-in duration-300">
-            <div className="relative mb-6">
-              <div className="h-16 w-16 rounded-2xl bg-neutral-900 border border-neutral-700 flex items-center justify-center shadow-xl">
-                <launchingApp.icon className={`h-8 w-8 ${launchingApp.accent} animate-pulse`} />
+        {/* Frosted White Executive Topbar */}
+        <header className="h-[64px] bg-white/95 backdrop-blur border-b border-slate-200/80 px-5 sm:px-8 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            {showCustomLogo ? (
+              <div className="h-9 w-9 rounded-xl bg-white border border-slate-200 p-1 flex items-center justify-center shrink-0 shadow-2xs">
+                <img
+                  src={customLogo}
+                  alt={brandName}
+                  onError={() => setLogoFailed(true)}
+                  className="max-h-full max-w-full object-contain"
+                />
               </div>
-              <div className="absolute -inset-2 rounded-2xl bg-neutral-800/40 blur-lg -z-10" />
+            ) : (
+              <BrandMarkSvg className="h-9 w-9 shrink-0 shadow-2xs" />
+            )}
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h1 className="font-headline text-sm sm:text-base font-bold tracking-tight text-slate-900 truncate">
+                  {brandName}
+                </h1>
+                {isImpersonating && (
+                  <span className="px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-rose-700 text-[10px] font-bold uppercase tracking-wider shrink-0">
+                    {t('Impersonating')}
+                  </span>
+                )}
+              </div>
+              <div className="text-[11px] text-slate-500 flex items-center gap-1.5 truncate">
+                <span>{t('Workspace:')}</span>
+                <span className="font-semibold text-slate-800 truncate">
+                  {user.tenant_name || (isSuperadmin ? 'Superadmin Console' : 'Default Workspace')}
+                </span>
+                <span className="text-slate-300">·</span>
+                <span className="text-blue-600 font-semibold">{user.role}</span>
+              </div>
             </div>
-            <h2 className="text-xl font-bold tracking-tight text-neutral-100">
-              {t("Launching")} {launchingApp.name}
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <LanguageSwitcher variant="auth" />
+            {isImpersonating && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const suToken = localStorage.getItem('crm_superadmin_token');
+                  localStorage.setItem('crm_token', suToken);
+                  localStorage.removeItem('crm_superadmin_token');
+                  window.location.href = basePath + '/superadmin/tenants';
+                }}
+                className="h-9 px-3 text-xs border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl gap-1.5 font-semibold"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{t('Return to Superadmin')}</span>
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleLogout}
+              className="h-9 px-3 text-xs border-slate-200 bg-white hover:bg-slate-100 text-slate-700 rounded-xl gap-1.5 font-semibold"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>{t('Sign Out')}</span>
+            </Button>
+          </div>
+        </header>
+      </div>
+
+      {/* Main Content */}
+      <main className="flex-1 w-full max-w-[1360px] mx-auto px-5 sm:px-8 py-6 sm:py-8">
+        <TrialBanner />
+
+        {launchingApp ? (
+          <div className="flex flex-col items-center justify-center py-28 text-center animate-in fade-in duration-300">
+            <div className="h-20 w-20 rounded-2xl bg-[#0A0F1C] border border-slate-800 flex items-center justify-center shadow-xl mb-5">
+              <launchingApp.icon className="h-9 w-9 text-blue-400 animate-pulse" />
+            </div>
+            <h2 className="font-headline text-2xl font-bold tracking-tight text-slate-900">
+              {t('Launching')} {launchingApp.name}
             </h2>
-            <p className="text-xs text-neutral-400 mt-1 flex items-center gap-1.5">
-              <RefreshCw className="h-3.5 w-3.5 animate-spin text-neutral-400" />
-              {t("Preparing your workspace environment...")}
+            <p className="text-xs sm:text-sm text-slate-500 mt-1.5 flex items-center gap-2">
+              <RefreshCw className="h-4 w-4 animate-spin text-blue-600" />
+              <span>{t('Preparing your workspace environment...')}</span>
             </p>
           </div>
         ) : (
-          <div className="flex flex-col gap-6">
-            {/* Header Navigation Bar */}
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-5 border-b border-neutral-800/80">
-              <div className="flex items-center gap-3">
-                <div className="h-10 w-10 rounded-xl bg-neutral-900 border border-neutral-800 p-1.5 flex items-center justify-center flex-shrink-0">
-                  <img
-                    src={settings?.logo_url ? `${apiBaseUrl}/${settings.logo_url.replace(/^\/?api\//, '')}` : `${basePath}/sarlogoremovebg.png`}
-                    alt="Logo"
-                    className="h-full w-full object-contain"
-                  />
+          <div className="space-y-7">
+            {/* Midnight Obsidian Executive Greeting Banner */}
+            <section className="obsidian-hero-glow rounded-2xl p-6 sm:p-8 text-white border border-slate-800/80 shadow-md flex flex-col xl:flex-row xl:items-center justify-between gap-6">
+              <div className="space-y-2 max-w-2xl">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/10 text-[11px] font-headline font-bold uppercase tracking-wider text-blue-300">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  <span>
+                    {provisionedCount} {t('Enterprise Modules Ready')}
+                  </span>
                 </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h1 className="text-base sm:text-lg font-bold tracking-tight text-neutral-100">
-                      {settings?.software_name || 'SAR Enterprise'}
-                    </h1>
-                    {isImpersonating && (
-                      <Badge variant="destructive" className="text-[10px] px-1.5 py-0 uppercase">
-                        {t("Impersonating")}
-                      </Badge>
-                    )}
-                  </div>
-                  <div className="text-xs text-neutral-400 mt-0.5 flex items-center gap-1.5">
-                    <span>{t("Workspace:")}</span>
-                    <span className="font-medium text-neutral-200">
-                      {user.tenant_name || (isSuperadmin ? 'Superadmin Console' : 'Default Workspace')}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* User Action Controls */}
-              <div className="flex items-center gap-2 self-end sm:self-auto">
-                <LanguageSwitcher variant="auth" />
-                {isImpersonating && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      const suToken = localStorage.getItem('crm_superadmin_token');
-                      localStorage.setItem('crm_token', suToken);
-                      localStorage.removeItem('crm_superadmin_token');
-                      window.location.href = basePath + '/superadmin/tenants';
-                    }}
-                    className="h-8 text-xs border-red-500/30 bg-red-500/10 hover:bg-red-500/20 text-red-400 gap-1.5"
-                  >
-                    <LogOut className="h-3.5 w-3.5" /> {t("Return to Superadmin")}
-                  </Button>
-                )}
-
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={handleLogout}
-                  className="h-8 text-xs border-neutral-800 bg-neutral-900/60 hover:bg-neutral-800 text-neutral-300 gap-1.5"
-                >
-                  <LogOut className="h-3.5 w-3.5" /> {t("Sign Out")}
-                </Button>
-              </div>
-            </div>
-
-            {/* Welcome & Directive */}
-            <div>
-              <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-neutral-100">
-                {t('Welcome back')}, {user.first_name || t('User')}
-              </h2>
-              <p className="text-xs sm:text-sm text-neutral-400 mt-1">
-                {t('Select an enterprise application to enter your customized module workspace.')}
-              </p>
-            </div>
-
-            {/* App Grid */}
-            {userApps.length === 0 && !isSuperadmin ? (
-              <Card className="border-neutral-800 bg-neutral-900/40 p-8 text-center">
-                <ShieldCheck className="h-10 w-10 text-neutral-500 mx-auto mb-3" />
-                <h3 className="text-sm font-semibold text-neutral-200">{t("No Applications Provisioned")}</h3>
-                <p className="text-xs text-neutral-400 mt-1 max-w-sm mx-auto">
-                  {t("Your tenant account does not have assigned application modules yet. Please contact your organization administrator.")}
+                <h2 className="font-headline text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+                  {t('Welcome back')}, {user.first_name || t('User')}
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                  {t('Choose a department module below to open its full operational workspace, or jump directly to real-time collaboration tools.')}
                 </p>
-              </Card>
+              </div>
+
+              {/* Quick Cross-Workspace Utility Launchers */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 shrink-0">
+                {QUICK_TOOLS.map((tool) => {
+                  const ToolIcon = tool.icon;
+                  return (
+                    <button
+                      key={tool.to}
+                      type="button"
+                      onClick={() => navigate(tool.to)}
+                      className="px-3.5 py-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-left transition-all flex flex-col gap-1.5 min-w-[125px] cursor-pointer"
+                    >
+                      <ToolIcon className={`h-4 w-4 ${tool.tint}`} />
+                      <span className="text-xs font-semibold text-white">{t(tool.label)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Enterprise Modules Grid */}
+            {userApps.length === 0 && !isSuperadmin ? (
+              <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center shadow-xs">
+                <ShieldCheck className="h-10 w-10 text-slate-400 mx-auto mb-3" />
+                <h3 className="font-headline text-base font-bold text-slate-900">
+                  {t('No Applications Provisioned')}
+                </h3>
+                <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
+                  {t('Your tenant account does not have assigned application modules yet. Please contact your organization administrator.')}
+                </p>
+              </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {sortedApps.map(app => {
+              <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+                {sortedApps.map((app) => {
                   const hasAccess = isSuperadmin || userApps.includes(app.id);
                   const Icon = app.icon;
 
                   return (
-                    <div
+                    <article
                       key={app.id}
                       onClick={() => hasAccess && handleLaunchApp(app)}
-                      className={`group relative rounded-xl border p-4 transition-all duration-200 flex flex-col justify-between ${
+                      className={`group rounded-2xl border bg-white overflow-hidden flex flex-col justify-between transition-all duration-200 ${
                         hasAccess
-                          ? `border-neutral-800 bg-neutral-900/50 hover:bg-neutral-900 ${app.borderHover} cursor-pointer shadow-sm`
-                          : 'border-neutral-800/40 bg-neutral-950/40 opacity-50 cursor-not-allowed'
+                          ? 'border-slate-200/90 shadow-xs hover:shadow-lg hover:border-blue-300 hover:-translate-y-0.5 cursor-pointer'
+                          : 'border-slate-200/60 opacity-60 cursor-not-allowed'
                       }`}
                     >
                       <div>
-                        {/* Top: Icon & Status Badge */}
-                        <div className="flex items-center justify-between mb-3">
-                          <div className="h-9 w-9 rounded-lg bg-neutral-800/80 border border-neutral-700/60 flex items-center justify-center text-neutral-200 group-hover:border-neutral-600 transition-colors">
-                            <Icon className={`h-4.5 w-4.5 ${hasAccess ? app.accent : 'text-neutral-500'}`} />
+                        {/* Top Accent Gradient Hairline */}
+                        <div className={`h-1.5 w-full bg-gradient-to-r ${app.topBar}`} />
+
+                        <div className="p-6 space-y-4">
+                          {/* Icon + Status */}
+                          <div className="flex items-start justify-between gap-3">
+                            <div className={`h-11 w-11 rounded-xl border flex items-center justify-center shrink-0 ${app.iconBg}`}>
+                              <Icon className="h-5 w-5" />
+                            </div>
+
+                            {hasAccess ? (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200/80 text-emerald-700 text-[11px] font-bold">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                                {t('Ready')}
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100 border border-slate-200 text-slate-500 text-[11px] font-semibold">
+                                <Lock className="h-3 w-3" />
+                                {t('Locked')}
+                              </span>
+                            )}
                           </div>
 
-                          {hasAccess ? (
-                            <Badge variant="outline" className="text-[10px] px-2 py-0.5 border-emerald-500/30 text-emerald-400 bg-emerald-500/10">
-                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 mr-1.5 inline-block" />
-                              {t("Ready")}
-                            </Badge>
-                          ) : (
-                            <Badge variant="outline" className="text-[10px] px-2 py-0.5 border-neutral-700 text-neutral-400 bg-neutral-800/40">
-                              <Lock className="h-2.5 w-2.5 mr-1 text-neutral-500 inline-block" />
-                              {t("Locked")}
-                            </Badge>
-                          )}
-                        </div>
-
-                        {/* Middle: Title, Category, Description */}
-                        <div>
-                          <div className="flex items-baseline justify-between">
-                            <h3 className="text-sm font-semibold text-neutral-100 group-hover:text-white transition-colors">
+                          {/* Title, Category, Full Description */}
+                          <div className="space-y-1.5">
+                            <div className={`font-headline text-[10.5px] font-bold uppercase tracking-wider ${app.accentText}`}>
+                              {app.category || 'Enterprise Module'}
+                            </div>
+                            <h3 className="font-headline text-lg font-bold text-slate-900 group-hover:text-blue-700 transition-colors leading-snug">
                               {app.name}
                             </h3>
+                            <p className="text-[13px] text-slate-600 leading-relaxed">
+                              {app.description || 'Unified operational workspace module.'}
+                            </p>
                           </div>
-                          <span className={`text-[10px] font-medium uppercase tracking-wider block mt-0.5 ${hasAccess ? app.accent : 'text-neutral-500'}`}>
-                            {app.category || 'Module'}
-                          </span>
-                          <p className="text-xs text-neutral-400 mt-2 line-clamp-2 leading-relaxed">
-                            {app.description || 'Enterprise workspace module.'}
-                          </p>
+
+                          {/* Key Capability Chips */}
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            {app.highlights.map((tag) => (
+                              <span
+                                key={tag}
+                                className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px] font-medium"
+                              >
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
                         </div>
                       </div>
 
-                      {/* Bottom Action */}
-                      <div className="mt-4 pt-3 border-t border-neutral-800/60">
+                      {/* Bottom Launch CTA Bar */}
+                      <div className="px-6 py-3.5 bg-slate-50/80 border-t border-slate-100 flex items-center justify-between">
                         {hasAccess ? (
-                          <div className="flex items-center justify-between text-xs font-medium text-neutral-300 group-hover:text-neutral-100 transition-colors">
-                            <span>{t("Open Workspace")}</span>
-                            <ArrowRight className="h-3.5 w-3.5 transform group-hover:translate-x-1 transition-transform" />
-                          </div>
+                          <>
+                            <span className="font-headline text-xs font-bold text-slate-800 group-hover:text-blue-700 transition-colors">
+                              {t('Open Workspace')}
+                            </span>
+                            <span className="h-7 w-7 rounded-lg bg-white border border-slate-200 group-hover:bg-blue-600 group-hover:border-blue-600 group-hover:text-white text-slate-700 flex items-center justify-center transition-all">
+                              <ArrowRight className="h-3.5 w-3.5 transform group-hover:translate-x-0.5 transition-transform" />
+                            </span>
+                          </>
                         ) : (
-                          <div className="flex items-center gap-1.5 text-xs text-neutral-500">
-                            <Lock className="h-3 w-3" />
-                            <span>{t("Upgrade to access")}</span>
+                          <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
+                            <Lock className="h-3.5 w-3.5" />
+                            <span>{t('Contact admin to enable')}</span>
                           </div>
                         )}
                       </div>
-                    </div>
+                    </article>
                   );
                 })}
-              </div>
+              </section>
             )}
           </div>
         )}
-      </div>
+      </main>
 
-      {/* Minimal Footer */}
-      <div className="relative z-10 py-4 text-center border-t border-neutral-800/60 text-[11px] text-neutral-400">
-        {t("SAR Software Solutions &copy;")} {new Date().getFullYear()} {t("• Multitenant Enterprise Suite")}
-      </div>
+      {/* Clean Footer */}
+      <footer className="py-4 px-5 sm:px-8 border-t border-slate-200 bg-white text-center text-[11.5px] text-slate-500">
+        © {new Date().getFullYear()} {t('SAR Software Solutions')} · {t('Multitenant Enterprise Cloud Suite')}
+      </footer>
     </div>
   );
 };

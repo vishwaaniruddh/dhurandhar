@@ -1,8 +1,9 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Smartphone, Upload, Download, CheckCircle2, ShieldAlert, Trash2,
   Copy, RefreshCw, Link2, Power, HardDrive, FileArchive, Sparkles, Pencil,
-  Megaphone, Send, Users, Search
+  Megaphone, Send, Users, Search, History
 } from 'lucide-react';
 import { apiBaseUrl, getAuthHeaders } from '../../../utils/env.js';
 import { useToast, useConfirm } from '../../../components/NotificationContext';
@@ -10,6 +11,7 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../..
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
 import { Input } from '../../../components/ui/input';
+import { Select } from '../../../components/ui/select';
 import { useI18n } from '../../../i18n/I18nContext';
 
 function formatBytes(bytes) {
@@ -25,6 +27,15 @@ export default function AppReleases() {
   const toast = useToast();
   const confirm = useConfirm();
   const fileInputRef = useRef(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const validTabs = ['publish', 'banners', 'fleet', 'history'];
+  const initialTab = validTabs.includes(searchParams.get('tab')) ? searchParams.get('tab') : 'publish';
+  const [activeTab, setActiveTab] = useState(initialTab);
+
+  const handleTabChange = (tabId) => {
+    setActiveTab(tabId);
+    setSearchParams({ tab: tabId }, { replace: true });
+  };
 
   const [loading, setLoading] = useState(true);
   const [releases, setReleases] = useState([]);
@@ -499,110 +510,163 @@ export default function AppReleases() {
     }
   };
 
+  const rolloutPct = userVersions.total_users > 0
+    ? Math.round((userVersions.latest_users / userVersions.total_users) * 100)
+    : 0;
+
   return (
-    <div style={{ padding: '24px', maxWidth: 1200, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 20 }}>
-      {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
-        <div>
-          <h1 style={{ fontSize: 22, fontWeight: 700, color: 'var(--text-primary)', margin: 0, display: 'flex', alignItems: 'center', gap: 10 }}>
-            <Smartphone size={22} />
-            {_t('Mobile App Updates & APK Releases')}
-          </h1>
-          <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 4 }}>
-            {_t('Upload signed Android APK builds directly to your server and push optional or forced updates to field devices without Play Store.')}
-          </p>
-        </div>
-        <Button variant="outline" onClick={fetchReleases} disabled={loading}>
-          <RefreshCw size={14} style={{ marginRight: 6 }} />
-          {_t('Refresh')}
-        </Button>
-      </div>
-
-      {/* Active Release & Permanent Team Link Banner */}
-      <Card>
-        <CardContent style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
-          {permanentApkUrl ? (
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                flexWrap: 'wrap',
-                gap: 10,
-                padding: '10px 14px',
-                borderRadius: 10,
-                border: '1px solid var(--border)',
-                background: 'rgba(59, 130, 246, 0.06)',
-              }}
-            >
-              <div style={{ minWidth: 220, flex: 1 }}>
-                <div style={{ fontSize: 11.5, fontWeight: 700, color: '#2563eb', textTransform: 'uppercase', letterSpacing: 0.4 }}>
-                  {_t('Fixed Team Download Link')}
-                </div>
-                <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', wordBreak: 'break-all', marginTop: 2 }}>
-                  {permanentApkUrl}
-                </div>
-              </div>
-              <Button variant="outline" size="sm" onClick={() => copyText(permanentApkUrl)}>
-                <Copy size={13} style={{ marginRight: 6 }} />
-                {_t('Copy Fixed Link')}
-              </Button>
+    <div className="space-y-6 pb-12">
+      {/* Midnight Obsidian Active Production Release Spotlight */}
+      <div className="obsidian-hero-glow rounded-2xl p-6 text-white border border-slate-800/80 shadow-md space-y-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-[10.5px] font-bold uppercase tracking-wider">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              <span>{_t('CI/CD Mobile Release Pipeline')}</span>
             </div>
-          ) : null}
+            <h1 className="font-headline text-2xl sm:text-[26px] font-extrabold tracking-tight text-white flex items-center gap-2.5">
+              <Smartphone className="h-6 w-6 text-blue-400" />
+              {_t('Mobile App Updates & APK Releases')}
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-300 max-w-2xl">
+              {_t('Upload signed Android APK builds directly to your server, monitor fleet version adoption, and push instant banners without Play Store rebuilds.')}
+            </p>
+          </div>
+          <Button
+            variant="outline"
+            onClick={fetchReleases}
+            disabled={loading}
+            className="h-9 rounded-xl bg-white/10 hover:bg-white/15 border-white/15 text-white text-xs font-semibold shrink-0"
+          >
+            <RefreshCw size={14} className={`mr-1.5 ${loading ? 'animate-spin' : ''}`} />
+            {_t('Refresh Fleet')}
+          </Button>
+        </div>
 
-          {activeLatest ? (
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 16 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                <div style={{ width: 46, height: 46, borderRadius: 12, background: 'rgba(16, 185, 129, 0.14)', color: '#10b981', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center pt-2 border-t border-white/10">
+          <div className="lg:col-span-7 flex items-center gap-4">
+            {activeLatest ? (
+              <>
+                <div className="h-12 w-12 rounded-2xl bg-emerald-500/15 border border-emerald-400/30 text-emerald-400 flex items-center justify-center shrink-0">
                   <CheckCircle2 size={24} />
                 </div>
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: 16, fontWeight: 700, color: 'var(--text-primary)' }}>
-                      {_t('Live Android Release')}: v{activeLatest.version_name} (Build #{activeLatest.version_code})
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-headline text-base font-bold text-white">
+                      v{activeLatest.version_name} (Build #{activeLatest.version_code})
                     </span>
-                    <Badge variant={activeLatest.force_update ? 'destructive' : 'secondary'}>
-                      {activeLatest.force_update ? _t('Force Update Enabled') : _t('Optional Prompt')}
-                    </Badge>
-                    <Badge variant="outline">{formatBytes(activeLatest.file_size_bytes)}</Badge>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${activeLatest.force_update ? 'bg-rose-500/20 text-rose-300 border border-rose-400/30' : 'bg-blue-500/20 text-blue-200 border border-blue-400/30'}`}>
+                      {activeLatest.force_update ? _t('Force Update') : _t('Optional')}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-white/10 text-slate-200 text-[10.5px] font-mono">
+                      {formatBytes(activeLatest.file_size_bytes)}
+                    </span>
                   </div>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
-                    {_t('Min Supported Build')}: #{activeLatest.min_supported_version_code}
-                    {activeLatest.sha256 ? ` • SHA-256: ${activeLatest.sha256.slice(0, 14)}...` : ''}
-                  </div>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2, wordBreak: 'break-all' }}>
-                    {activeLatest.apk_url}
+                  <div className="text-xs text-slate-300 font-mono truncate">
+                    Min Build #{activeLatest.min_supported_version_code}
+                    {activeLatest.sha256 ? ` · SHA-256 ${activeLatest.sha256.slice(0, 12)}…` : ''}
                   </div>
                 </div>
+              </>
+            ) : (
+              <div className="flex items-center gap-2 text-slate-300 text-xs">
+                <Sparkles size={18} />
+                <span>{_t('No active Android APK published yet. Upload your first signed APK below.')}</span>
               </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <Button variant="outline" onClick={() => copyText(activeLatest.apk_url)}>
-                  <Copy size={14} style={{ marginRight: 6 }} />
-                  {_t('Copy APK Link')}
-                </Button>
-                <a
-                  href={activeLatest.apk_url}
-                  target="_blank"
-                  rel="noreferrer"
-                  style={{ textDecoration: 'none' }}
-                >
-                  <Button>
-                    <Download size={14} style={{ marginRight: 6 }} />
-                    {_t('Download APK')}
-                  </Button>
-                </a>
-              </div>
-            </div>
-          ) : (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, color: 'var(--text-muted)' }}>
-              <Sparkles size={20} />
-              <span>{_t('No active Android APK release published yet. Upload your first signed APK below to enable in-app updates.')}</span>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+            )}
+          </div>
 
-      {/* Publish New Release Form */}
+          <div className="lg:col-span-5 flex flex-wrap items-center justify-start lg:justify-end gap-2.5">
+            {userVersions.total_users > 0 && (
+              <div className="px-3 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs mr-1">
+                <span className="text-slate-400 mr-1.5">Fleet Adoption:</span>
+                <span className="font-bold text-emerald-400 tabular-nums">{rolloutPct}%</span>
+              </div>
+            )}
+            {permanentApkUrl && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => copyText(permanentApkUrl)}
+                className="h-9 rounded-xl bg-white/10 hover:bg-white/15 border-white/15 text-white text-xs"
+              >
+                <Copy size={13} className="mr-1.5" />
+                {_t('Copy Fixed Link')}
+              </Button>
+            )}
+            {activeLatest && (
+              <a href={activeLatest.apk_url} target="_blank" rel="noreferrer" className="no-underline">
+                <Button size="sm" className="h-9 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">
+                  <Download size={14} className="mr-1.5" />
+                  {_t('Download APK')}
+                </Button>
+              </a>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Segregated Section Tabs */}
+      <div className="bg-white border border-slate-200/80 rounded-2xl p-1.5 shadow-xs flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+        {[
+          { id: 'publish', label: _t('Publish Release'), icon: Upload, badge: null },
+          {
+            id: 'banners',
+            label: _t('In-App Banners'),
+            icon: Megaphone,
+            badge: notices.filter((n) => n.is_active).length || null,
+            badgeClass: 'bg-blue-50 text-blue-700 border-blue-200',
+          },
+          {
+            id: 'fleet',
+            label: _t('Device Fleet & Versions'),
+            icon: Users,
+            badge: userVersions.outdated_users > 0
+              ? `${userVersions.outdated_users} outdated`
+              : (userVersions.total_users ? `${userVersions.total_users} users` : null),
+            badgeClass: userVersions.outdated_users > 0
+              ? 'bg-rose-50 text-rose-700 border-rose-200'
+              : 'bg-emerald-50 text-emerald-700 border-emerald-200',
+          },
+          {
+            id: 'history',
+            label: _t('Release History'),
+            icon: History,
+            badge: releases.length || null,
+            badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
+          },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => handleTabChange(tab.id)}
+              className={`shrink-0 flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                isActive
+                  ? 'bg-[#0A0F1C] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
+              }`}
+            >
+              <Icon size={15} className={isActive ? 'text-blue-400' : 'text-slate-400'} />
+              <span>{tab.label}</span>
+              {tab.badge !== null && (
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                    isActive ? 'bg-white/15 text-white border-white/20' : tab.badgeClass
+                  }`}
+                >
+                  {tab.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* TAB 1: Publish New Release Form */}
+      {activeTab === 'publish' && (
       <Card>
         <CardHeader>
           <CardTitle style={{ fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -854,8 +918,10 @@ export default function AppReleases() {
           </form>
         </CardContent>
       </Card>
+      )}
 
-      {/* Push Instant In-App Header Banner / Notice */}
+      {/* TAB 2: Push Instant In-App Header Banner / Notice */}
+      {activeTab === 'banners' && (
       <Card>
         <CardHeader>
           <CardTitle style={{ fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -926,32 +992,22 @@ export default function AppReleases() {
                 <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', display: 'block', marginBottom: 6 }}>
                   {_t('Tone / Style')}
                 </label>
-                <select
+                <Select
                   value={noticeForm.tone}
                   onChange={(e) => setNoticeForm((p) => ({ ...p, tone: e.target.value }))}
-                  style={{
-                    width: '100%',
-                    height: 38,
-                    borderRadius: 8,
-                    border: '1px solid var(--border)',
-                    background: 'var(--bg-input)',
-                    color: 'var(--text-primary)',
-                    padding: '0 10px',
-                    fontSize: 13,
-                  }}
                 >
                   <option value="update">{_t('App Update Highlight')}</option>
                   <option value="info">{_t('Info (Blue)')}</option>
                   <option value="success">{_t('Success (Green)')}</option>
                   <option value="warning">{_t('Warning (Amber)')}</option>
                   <option value="danger">{_t('Urgent Alert (Red)')}</option>
-                </select>
+                </Select>
               </div>
               <div>
                 <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', display: 'block', marginBottom: 6 }}>
                   {_t('Action Button')}
                 </label>
-                <select
+                <Select
                   value={noticeForm.action_type}
                   onChange={(e) =>
                     setNoticeForm((p) => ({
@@ -965,22 +1021,12 @@ export default function AppReleases() {
                             : p.action_label || 'Open',
                     }))
                   }
-                  style={{
-                    width: '100%',
-                    height: 38,
-                    borderRadius: 8,
-                    border: '1px solid var(--border)',
-                    background: 'var(--bg-input)',
-                    color: 'var(--text-primary)',
-                    padding: '0 10px',
-                    fontSize: 13,
-                  }}
                 >
                   <option value="app_update">{_t('Open App Update Installer')}</option>
                   <option value="route">{_t('Navigate to App Screen')}</option>
                   <option value="url">{_t('Open Web URL')}</option>
                   <option value="none">{_t('No Button (Message Only)')}</option>
-                </select>
+                </Select>
               </div>
             </div>
 
@@ -1046,6 +1092,45 @@ export default function AppReleases() {
                 <Send size={14} style={{ marginRight: 6 }} />
                 {pushingNotice ? _t('Pushing...') : _t('Push Banner Now')}
               </Button>
+            </div>
+
+            {/* Live Mobile Header Mockup Preview */}
+            <div className="rounded-xl bg-[#0A0F1C] p-4 border border-slate-800 space-y-2.5">
+              <div className="flex items-center justify-between text-[11px] text-slate-400">
+                <span className="font-semibold uppercase tracking-wider text-slate-300">
+                  {_t('Live Mobile App Header Preview')}
+                </span>
+                <span className="font-mono text-[10px]">Android · AppShell Header</span>
+              </div>
+              <div className="max-w-md rounded-xl bg-slate-900 border border-white/10 p-3 space-y-2">
+                <div className="flex items-center justify-between text-[11px] text-slate-300">
+                  <span className="font-bold text-white">SAR Workforce</span>
+                  <span className="text-[10px] text-slate-400">9:41 AM</span>
+                </div>
+                <div
+                  className={`rounded-lg px-3 py-2.5 flex items-center justify-between gap-2.5 border ${
+                    noticeForm.tone === 'warning' || noticeForm.tone === 'danger'
+                      ? 'bg-amber-500/15 border-amber-400/35 text-amber-100'
+                      : noticeForm.tone === 'success'
+                      ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-100'
+                      : 'bg-blue-600/25 border-blue-400/40 text-blue-50'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold truncate">
+                      {noticeForm.title || _t('New App Update Available')}
+                    </div>
+                    <div className="text-[11px] opacity-85 truncate">
+                      {noticeForm.message || _t('Tap to install the latest release with GPS and security updates.')}
+                    </div>
+                  </div>
+                  {noticeForm.action_type !== 'none' && (
+                    <span className="px-2.5 py-1 rounded-md bg-white text-slate-900 text-[10.5px] font-bold shrink-0">
+                      {noticeForm.action_label || _t('Update Now')}
+                    </span>
+                  )}
+                </div>
+              </div>
             </div>
           </form>
 
@@ -1113,8 +1198,10 @@ export default function AppReleases() {
           ) : null}
         </CardContent>
       </Card>
+      )}
 
-      {/* Installed App Versions by User */}
+      {/* TAB 3: Installed App Versions by User */}
+      {activeTab === 'fleet' && (
       <Card>
         <CardHeader>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
@@ -1206,43 +1293,27 @@ export default function AppReleases() {
                 style={{ paddingLeft: 32 }}
               />
             </div>
-            <select
+            <Select
               value={verStatusFilter}
               onChange={(e) => setVerStatusFilter(e.target.value)}
-              style={{
-                height: 38,
-                borderRadius: 8,
-                border: '1px solid var(--border)',
-                background: 'var(--bg-input)',
-                color: 'var(--text-primary)',
-                padding: '0 10px',
-                fontSize: 12.5,
-              }}
+              className="w-auto min-w-[180px]"
             >
               <option value="all">{_t('All Version Statuses')}</option>
               <option value="outdated">{_t('Outdated Only')}</option>
               <option value="latest">{_t('Latest Only')}</option>
               <option value="unknown">{_t('Unknown / Unrecorded')}</option>
-            </select>
+            </Select>
             {tenantVersionOptions.length > 1 ? (
-              <select
+              <Select
                 value={verTenantFilter}
                 onChange={(e) => setVerTenantFilter(e.target.value)}
-                style={{
-                  height: 38,
-                  borderRadius: 8,
-                  border: '1px solid var(--border)',
-                  background: 'var(--bg-input)',
-                  color: 'var(--text-primary)',
-                  padding: '0 10px',
-                  fontSize: 12.5,
-                }}
+                className="w-auto min-w-[180px]"
               >
                 <option value="">{_t('All Organizations')}</option>
                 {tenantVersionOptions.map((tn) => (
                   <option key={tn} value={tn}>{tn}</option>
                 ))}
-              </select>
+              </Select>
             ) : null}
           </div>
 
@@ -1326,8 +1397,10 @@ export default function AppReleases() {
           )}
         </CardContent>
       </Card>
+      )}
 
-      {/* Release History */}
+      {/* TAB 4: Release History */}
+      {activeTab === 'history' && (
       <Card>
         <CardHeader>
           <CardTitle style={{ fontSize: 16 }}>{_t('Release History')}</CardTitle>
@@ -1511,6 +1584,7 @@ export default function AppReleases() {
           )}
         </CardContent>
       </Card>
+      )}
     </div>
   );
 }
